@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Force bump kind"
+        type: choice
+        options: [major]
+
+jobs:
+  publish:
+    # Image first: the manifest points at ghcr.io/fredericowu/aw-app-dj, so the
+    # catalog must never name a version whose image is not pushed yet.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build and push
+        run: |
+          docker build -t ghcr.io/fredericowu/aw-app-dj:latest container
+          docker push ghcr.io/fredericowu/aw-app-dj:latest
+
+  release:
+    needs: publish
+    permissions:
+      contents: write
+    uses: fredericowu/aw-marketplace/.github/workflows/app-release.yml@master
+    with:
+      bump: ${{ inputs.bump || '' }}
+    # Explicit mapping, not `secrets: inherit`: the called workflow lives in
+    # another account, and inherit only crosses within one org.
+    secrets:
+      MARKETPLACE_SYNC_TOKEN: ${{ secrets.MARKETPLACE_SYNC_TOKEN }}
+      SKILLS_SYNC_TOKEN: ${{ secrets.SKILLS_SYNC_TOKEN }}

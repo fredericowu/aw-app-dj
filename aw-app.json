@@ -1,0 +1,44 @@
+{
+  "manifest_version": 1,
+  "id": "dj",
+  "name": "DJ",
+  "version": "0.1.0",
+  "description": "A DJ for your workspace. Early skeleton: installs a small service and registers its routes; the mixer and the DJ agent land in later releases.",
+  "icon": "music",
+  "tier": "container",
+  "requires_ui_refresh": true,
+  "publisher": "Frederico Wu",
+  "resource_estimate": {
+    "cpu": "low",
+    "memory": "~64 MB",
+    "disk": "low"
+  },
+  "runtime": {
+    "image": "ghcr.io/fredericowu/aw-app-dj:latest",
+    "port": 8080,
+    "resources": {
+      "cpus": 0.5,
+      "mem_mb": 256
+    }
+  },
+  "permissions": [
+    "containers:manage",
+    "fs:workspace-data",
+    "routes:register",
+    "routes:public",
+    "agents:contribute"
+  ],
+  "contributes": {
+    "routes": [
+      {
+        "prefix": "/api/apps/dj",
+        "public_paths": [
+          "/api/apps/dj/public/ping"
+        ]
+      }
+    ],
+    "agents": {}
+  },
+  "dependencies": {},
+  "migrations": {}
+}

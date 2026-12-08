@@ -1,0 +1,15 @@
+aw-app-dj
+Copyright (C) 2026 Frederico Wu
+
+Licensing
+---------
+Unless stated otherwise, everything in this repository is licensed under the
+GNU General Public License, version 3 or (at your option) any later version
+(GPL-3.0-or-later). See LICENSE.
+
+The directory strudel-harness/ is licensed under the GNU Affero General Public
+License, version 3 (AGPL-3.0). See strudel-harness/LICENSE. It is reserved for
+code that wraps or derives from Strudel (https://strudel.cc, AGPL-3.0). It is
+empty in this release.
+
+No music, samples or other audio assets are distributed with this repository.
