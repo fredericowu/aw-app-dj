@@ -2,7 +2,10 @@
 
 Plain HTML, CSS and JavaScript, no build step. The page is shown in one workspace window as an iframe on the
 API host, so the page, the stream and the JSON are the same origin and the session cookie authenticates all of
-them. Only files directly under container/ui and container/ui/vendor are served; nothing is listed."""
+them. Only files directly under container/ui and container/ui/vendor are served; nothing is listed.
+
+Served under /panel/, not /ui/: core reserves /api/apps/<slug>/ui/* for component-mode bundles and matches it before
+the app's own routes, so /ui/ answered 404 on a real install (v0.3.0)."""
 from __future__ import annotations
 
 import os
@@ -21,7 +24,7 @@ def ui_dir() -> Path:
 
 
 def resolve(root: Path, rest: str) -> Path | None:
-    """The file for /ui/<rest>, or None. One level of directory (vendor/) at most, no dotfiles, no traversal."""
+    """The file for /panel/<rest>, or None. One level of directory (vendor/) at most, no dotfiles, no traversal."""
     rel = rest.strip("/") or "index.html"
     parts = rel.split("/")
     if len(parts) > 2 or any(p in ("", ".", "..") or p.startswith(".") or "\\" in p or "\0" in p for p in parts):
@@ -49,6 +52,6 @@ def register(router, root: Path | None = None) -> None:
     def slash(req):
         req.send(301, b"", None, {"Location": req.raw_path.rstrip("/") + "/"})
 
-    router.add(("GET", "HEAD"), "/ui", slash)
-    router.add(("GET", "HEAD"), "/ui/", serve)
-    router.add(("GET", "HEAD"), "/ui/", serve, prefix=True)
+    router.add(("GET", "HEAD"), "/panel", slash)
+    router.add(("GET", "HEAD"), "/panel/", serve)
+    router.add(("GET", "HEAD"), "/panel/", serve, prefix=True)
