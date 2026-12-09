@@ -11,8 +11,7 @@ from tests.test_checks import SR, music
 def make_song(tmp_path, engine="fake", song_id="t1"):
     d = tmp_path / "songs" / song_id
     d.mkdir(parents=True)
-    (d / "song.json").write_text(json.dumps({"id": song_id, "title": "T", "engine": engine, "entry": "x", "seed": 1,
-                                             "cleared_for_broadcast": False}))
+    (d / "song.json").write_text(json.dumps({"id": song_id, "title": "T", "engine": engine, "entry": "x", "seed": 1}))
     (d / "x").write_text("")
     return d
 

@@ -1,0 +1,182 @@
+"""Capped LRU cache of rendered audio, keyed by (song, revision, source hash, toolchain fingerprint).
+
+Never keyed or validated by render hash: three of four engines are not bit-reproducible, so the
+recorded sha256 identifies one rendered file and nothing more. A hit needs the index row, the file,
+and the file's sha256 equal to the one recorded when it was rendered (file integrity, not
+reproducibility). Layout: <data>/renders/<song>/<NNNN>-<fingerprint12>/<song>.wav + .render.json.
+
+A render and a mirror push never run at the same time: both take <data>/locks/exclusive.lock.
+"""
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import time
+from pathlib import Path
+
+from dj import library as libmod
+from dj import render as render_mod
+
+DEFAULT_IMAGE_ID = Path("/opt/dj/assets/image-id.json")
+DEFAULT_MAX_MB = 2048
+
+
+def load_image_id(path: Path = DEFAULT_IMAGE_ID) -> dict:
+    try:
+        doc = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        doc = {}
+    sha = doc.get("toolchain_sha256") or os.environ.get("DJ_TOOLCHAIN_SHA256") or "unknown"
+    return {"git_sha": doc.get("git_sha", "unknown"), "toolchain_sha256": sha, "fingerprint": sha[:16],
+            "image_digest": os.environ.get("DJ_IMAGE_DIGEST") or None}
+
+
+@contextlib.contextmanager
+def exclusive(locks: Path):
+    locks.mkdir(parents=True, exist_ok=True)
+    with open(locks / "exclusive.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class RenderCache:
+    def __init__(self, conn: sqlite3.Connection, lib: libmod.Library, image_id: dict | None = None,
+                 max_mb: float | None = None, assets: Path = render_mod.DEFAULT_ASSETS, render_fn=None):
+        self.conn, self.lib = conn, lib
+        self.renders = lib.data / "renders"
+        self.image_id = image_id or load_image_id()
+        self.fingerprint = self.image_id["fingerprint"]
+        self.max_bytes = int(float(max_mb if max_mb is not None else (os.environ.get("DJ_RENDER_CACHE_MAX_MB") or DEFAULT_MAX_MB)) * 1024 * 1024)
+        self.assets = assets
+        self.render_fn = render_fn or render_mod.render
+
+    def _dir(self, song_id: str, revision: int) -> Path:
+        return self.renders / song_id / f"{int(revision):04d}-{self.fingerprint[:12]}"
+
+    def _row(self, song_id, revision, sha):
+        return self.conn.execute("SELECT * FROM render_cache WHERE song_id=? AND revision=? AND source_sha256=? AND fingerprint=?",
+                                 (song_id, int(revision), sha, self.fingerprint)).fetchone()
+
+    def lookup(self, song_id: str, revision: int) -> dict | None:
+        """A valid cached render or None. Touches last_used_at on a hit."""
+        sha = libmod.dir_source_sha256(self.lib.revision_dir(song_id, revision))
+        row = self._row(song_id, revision, sha)
+        if row is None:
+            return None
+        wav = self.renders / row["path"] / f"{song_id}.wav"
+        if not wav.is_file() or file_sha256(wav) != row["sha256"]:
+            self._drop(row)
+            return None
+        self.conn.execute("UPDATE render_cache SET last_used_at=? WHERE song_id=? AND revision=? AND source_sha256=? AND fingerprint=?",
+                          (time.time(), song_id, int(revision), sha, self.fingerprint))
+        report = json.loads((self.renders / row["path"] / f"{song_id}.render.json").read_text())
+        return {"hit": True, "path": wav, "report": report}
+
+    def get_or_render(self, song_id: str, revision: int) -> dict:
+        found = self.lookup(song_id, revision)
+        if found:
+            return found
+        rev_dir = self.lib.revision_dir(song_id, revision)
+        if not (rev_dir / "song.json").is_file():
+            raise libmod.LibraryError(f"no revision {revision} of {song_id}")
+        sha = libmod.dir_source_sha256(rev_dir)
+        with exclusive(self.lib.locks):
+            found = self.lookup(song_id, revision)      # another caller may have rendered while we waited
+            if found:
+                return found
+            final = self._dir(song_id, revision)
+            tmp = final.with_name(final.name + ".partial")
+            shutil.rmtree(tmp, ignore_errors=True)
+            report = self.render_fn(rev_dir, tmp, self.assets)
+            if not report["pass"]:
+                shutil.rmtree(tmp, ignore_errors=True)
+                return {"hit": False, "path": None, "report": report}
+            old = self._row(song_id, revision, sha)
+            if old is not None:
+                self._drop(old)
+            shutil.rmtree(final, ignore_errors=True)
+            final.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(tmp, final)
+            wav = final / f"{song_id}.wav"
+            rel = final.relative_to(self.renders).as_posix()
+            (final / "cache.json").write_text(json.dumps({"song_id": song_id, "revision": int(revision), "source_sha256": sha,
+                                                          "fingerprint": self.fingerprint, "created_at": time.time()}))
+            now = time.time()
+            self.conn.execute("INSERT OR REPLACE INTO render_cache VALUES (?,?,?,?,?,?,?,?,?,?,?,0)",
+                              (song_id, int(revision), sha, self.fingerprint, rel, report["sha256"], wav.stat().st_size,
+                               report.get("duration_s"), report.get("loudness_lufs"), now, now))
+            self.lib.record_render(song_id, revision, self.fingerprint, {
+                "engine_version": report.get("engine_version"), "toolchain_fingerprint": self.fingerprint,
+                "git_sha": self.image_id.get("git_sha"), "image_digest": self.image_id.get("image_digest"),
+                "params": self.lib.revision_info(song_id, revision).get("params"), "seed": report.get("seed"),
+                "sha256": report["sha256"], "loudness_lufs": report.get("loudness_lufs"),
+                "peak_dbfs": report.get("peak_dbfs"), "duration_s": report.get("duration_s"),
+                "rendered_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "run": None})
+            self.evict()
+            return {"hit": False, "path": wav, "report": report}
+
+    # -- eviction ------------------------------------------------------------
+    def _drop(self, row) -> None:
+        shutil.rmtree(self.renders / row["path"], ignore_errors=True)
+        self.conn.execute("DELETE FROM render_cache WHERE song_id=? AND revision=? AND source_sha256=? AND fingerprint=?",
+                          (row["song_id"], row["revision"], row["source_sha256"], row["fingerprint"]))
+
+    def total_bytes(self) -> int:
+        return self.conn.execute("SELECT COALESCE(SUM(size_bytes),0) FROM render_cache").fetchone()[0]
+
+    def evict(self) -> int:
+        """Evict least recently used unpinned rows until the total is under the cap. Rows from an
+        older toolchain fingerprint go first. Returns the number of rows removed."""
+        removed = 0
+        for row in self.conn.execute("SELECT * FROM render_cache WHERE pinned=0 AND fingerprint<>?", (self.fingerprint,)).fetchall():
+            self._drop(row)
+            removed += 1
+        while self.total_bytes() > self.max_bytes:
+            row = self.conn.execute("SELECT * FROM render_cache WHERE pinned=0 ORDER BY last_used_at ASC LIMIT 1").fetchone()
+            if row is None:
+                break      # only pinned rows left: the cap is soft for them
+            self._drop(row)
+            removed += 1
+        return removed
+
+    def pin(self, song_id: str, revision: int) -> None:
+        self.conn.execute("UPDATE render_cache SET pinned=1 WHERE song_id=? AND revision=? AND fingerprint=?",
+                          (song_id, int(revision), self.fingerprint))
+
+    def unpin(self, song_id: str, revision: int) -> None:
+        self.conn.execute("UPDATE render_cache SET pinned=0 WHERE song_id=? AND revision=? AND fingerprint=?",
+                          (song_id, int(revision), self.fingerprint))
+
+    def rescan(self) -> int:
+        """Rebuild the render_cache index from the cache.json files beside the audio (after station.db is lost)."""
+        self.conn.execute("DELETE FROM render_cache")
+        n = 0
+        for cj in self.renders.glob("*/*/cache.json"):
+            try:
+                c = json.loads(cj.read_text())
+                rep = json.loads((cj.parent / f"{c['song_id']}.render.json").read_text())
+                wav = cj.parent / f"{c['song_id']}.wav"
+                self.conn.execute("INSERT OR REPLACE INTO render_cache VALUES (?,?,?,?,?,?,?,?,?,?,?,0)",
+                                  (c["song_id"], c["revision"], c["source_sha256"], c["fingerprint"],
+                                   cj.parent.relative_to(self.renders).as_posix(), rep["sha256"], wav.stat().st_size,
+                                   rep.get("duration_s"), rep.get("loudness_lufs"), c["created_at"], c["created_at"]))
+                n += 1
+            except (OSError, ValueError, KeyError):
+                continue
+        return n

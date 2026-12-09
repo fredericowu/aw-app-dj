@@ -1,0 +1,367 @@
+"""The song library: plain files, immutable numbered revisions, separate clearance.
+
+Layout under <data>/library (a git worktree, see dj.mirror):
+
+    .agents-fm-library.json                  schema_version, station_id, created_at
+    songs/<id>/meta.json
+    songs/<id>/revisions/<NNNN>/song.json    + source files (a render-contract song dir)
+    songs/<id>/revisions/<NNNN>/revision.json   author, provenance, params, seed, source_sha256
+    songs/<id>/revisions/<NNNN>/renders.json    latest render per toolchain fingerprint
+    songs/<id>/clearance.jsonl               append-only clear / revoke events
+    lineups/<slug>.json   history/<yyyy-mm>.jsonl   dj-notes/<session>.md
+
+A revision directory is never modified once written, except renders.json. Every
+write goes through this module under an flock on <data>/locks/library.lock.
+"""
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import threading
+import time
+import uuid
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+MARKER = ".agents-fm-library.json"
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+NOT_HASHED = ("revision.json", "renders.json")
+
+
+class LibraryError(Exception):
+    pass
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _iso(ts: float | None = None) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts if ts is not None else _now()))
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def _write_json(path: Path, doc) -> None:
+    _atomic_write(path, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode())
+
+
+def _read_json(path: Path, default=None):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def check_slug(value: str, what: str = "id") -> str:
+    if not isinstance(value, str) or not SLUG_RE.match(value):
+        raise LibraryError(f"invalid {what} {value!r}: lowercase letters, digits and dashes only")
+    return value
+
+
+def dir_source_sha256(d: Path) -> str:
+    """sha256 over song.json and every source file of a revision directory: sorted
+    relative path plus bytes. renders.json and revision.json are excluded."""
+    h = hashlib.sha256()
+    files = sorted(p for p in d.rglob("*") if p.is_file() and p.relative_to(d).as_posix() not in NOT_HASHED
+                   and not p.name.endswith(".tmp"))
+    for p in files:
+        data = p.read_bytes()
+        h.update(p.relative_to(d).as_posix().encode() + b"\0" + str(len(data)).encode() + b"\0")
+        h.update(data)
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+class Library:
+    def __init__(self, data: Path):
+        self.data = Path(data)
+        self.root = self.data / "library"
+        self.locks = self.data / "locks"
+        self.last_write = 0.0          # wall clock of the last write through this object
+        self._tl = threading.local()
+        self._thread_lock = threading.RLock()
+
+    # -- locking / paths -------------------------------------------------
+    @contextlib.contextmanager
+    def lock(self):
+        with self._thread_lock:
+            depth = getattr(self._tl, "depth", 0)
+            if depth:
+                self._tl.depth = depth + 1
+                try:
+                    yield
+                finally:
+                    self._tl.depth -= 1
+                return
+            self.locks.mkdir(parents=True, exist_ok=True)
+            with open(self.locks / "library.lock", "a") as f:
+                fcntl.flock(f, fcntl.LOCK_EX)
+                self._tl.depth = 1
+                try:
+                    yield
+                finally:
+                    self._tl.depth = 0
+                    fcntl.flock(f, fcntl.LOCK_UN)
+
+    def _touch(self) -> None:
+        self.last_write = _now()
+
+    def song_dir(self, song_id: str) -> Path:
+        return self.root / "songs" / check_slug(song_id, "song id")
+
+    def revision_dir(self, song_id: str, revision: int) -> Path:
+        return self.song_dir(song_id) / "revisions" / f"{int(revision):04d}"
+
+    # -- init ------------------------------------------------------------
+    def init(self) -> dict:
+        with self.lock():
+            marker = self.root / MARKER
+            doc = _read_json(marker)
+            if doc is None:
+                doc = {"schema_version": SCHEMA_VERSION, "station_id": str(uuid.uuid4()), "created_at": _iso()}
+                _write_json(marker, doc)
+                self._touch()
+            for sub in ("songs", "lineups", "history", "dj-notes"):
+                (self.root / sub).mkdir(parents=True, exist_ok=True)
+            return doc
+
+    def marker(self) -> dict | None:
+        return _read_json(self.root / MARKER)
+
+    # -- songs and revisions ---------------------------------------------
+    def song_ids(self) -> list[str]:
+        d = self.root / "songs"
+        return sorted(p.name for p in d.iterdir() if (p / "meta.json").is_file()) if d.is_dir() else []
+
+    def meta(self, song_id: str) -> dict | None:
+        return _read_json(self.song_dir(song_id) / "meta.json")
+
+    def revisions(self, song_id: str) -> list[int]:
+        d = self.song_dir(song_id) / "revisions"
+        return sorted(int(p.name) for p in d.iterdir() if p.name.isdigit() and (p / "revision.json").is_file()) if d.is_dir() else []
+
+    def revision_info(self, song_id: str, revision: int) -> dict | None:
+        return _read_json(self.revision_dir(song_id, revision) / "revision.json")
+
+    def _write_revision(self, song_id: str, revision: int, song_json: dict, files: dict[str, bytes],
+                        author: dict, provenance: dict, params: dict | None, seed, note: str,
+                        parent: int | None) -> dict:
+        for k in ("id", "title", "engine", "entry", "seed"):
+            if k not in song_json:
+                raise LibraryError(f"song.json missing {k!r}")
+        if song_json["id"] != song_id:
+            raise LibraryError("song.json id does not match the song id")
+        if song_json["entry"] not in files:
+            raise LibraryError(f"entry file {song_json['entry']!r} is not among the files")
+        if not provenance or "kind" not in provenance:
+            raise LibraryError("provenance.kind is required (original, adapted or external_ref)")
+        if provenance["kind"] not in ("original", "adapted", "external_ref"):
+            raise LibraryError(f"unknown provenance kind {provenance['kind']!r}")
+        final = self.revision_dir(song_id, revision)
+        if final.exists():
+            raise LibraryError(f"revision {revision} of {song_id} already exists")
+        tmp = final.with_name(final.name + ".partial")
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True)
+        for name, data in files.items():
+            rel = Path(name)
+            if rel.is_absolute() or ".." in rel.parts or rel.name in NOT_HASHED or name == "song.json":
+                raise LibraryError(f"bad source file name {name!r}")
+            (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp / rel).write_bytes(data)
+        (tmp / "song.json").write_text(json.dumps(song_json, indent=2, sort_keys=True) + "\n")
+        info = {"revision": revision, "parent": parent, "created_at": _iso(), "author": author,
+                "provenance": provenance, "params": params if params is not None else song_json.get("params", {}),
+                "seed": seed if seed is not None else song_json["seed"],
+                "source_sha256": dir_source_sha256(tmp), "note": note}
+        _write_json(tmp / "revision.json", info)
+        os.rename(tmp, final)
+        return info
+
+    def create_song(self, song_json: dict, files: dict[str, bytes], author: dict, provenance: dict,
+                    note: str = "", params: dict | None = None, seed=None) -> dict:
+        song_id = check_slug(song_json.get("id", ""), "song id")
+        with self.lock():
+            if (self.song_dir(song_id) / "meta.json").exists():
+                raise LibraryError(f"song {song_id} already exists")
+            info = self._write_revision(song_id, 1, song_json, files, author, provenance, params, seed, note, None)
+            _write_json(self.song_dir(song_id) / "meta.json",
+                        {"id": song_id, "title": song_json["title"], "engine": song_json["engine"],
+                         "created_at": info["created_at"], "created_by": author, "current_revision": 1,
+                         "archived": False})
+            self._touch()
+            return info
+
+    def add_revision(self, song_id: str, song_json: dict, files: dict[str, bytes], author: dict,
+                     provenance: dict, note: str = "", params: dict | None = None, seed=None) -> dict:
+        with self.lock():
+            meta = self.meta(song_id)
+            if meta is None:
+                raise LibraryError(f"no such song {song_id}")
+            parent = self.revisions(song_id)[-1]
+            info = self._write_revision(song_id, parent + 1, song_json, files, author, provenance,
+                                        params, seed, note, parent)
+            meta.update({"current_revision": info["revision"], "title": song_json["title"], "engine": song_json["engine"]})
+            _write_json(self.song_dir(song_id) / "meta.json", meta)
+            self._touch()
+            return info
+
+    def import_seed(self, seed_dir: Path) -> dict | None:
+        """Import a committed seed song dir as revision 1. A song already in the library is left alone."""
+        song_json = json.loads((seed_dir / "song.json").read_text())
+        song_json.pop("cleared_for_broadcast", None)
+        song_id = song_json["id"]
+        with self.lock():
+            if self.meta(song_id) is not None:
+                return None
+            files = {p.relative_to(seed_dir).as_posix(): p.read_bytes() for p in sorted(seed_dir.rglob("*"))
+                     if p.is_file() and p.name != "song.json"}
+            prov = dict(song_json.pop("provenance", {"kind": "original"}))
+            created_by = prov.pop("created_by", {})
+            author = {"kind": "agent", "slug": created_by.get("agent_slug", "unknown"),
+                      "run_id": created_by.get("run_id")}
+            return self.create_song(song_json, files, author, prov, note="seed song imported from the image")
+
+    # -- renders.json (the one mutable file in a revision) ------------------
+    def record_render(self, song_id: str, revision: int, fingerprint: str, record: dict) -> None:
+        with self.lock():
+            p = self.revision_dir(song_id, revision) / "renders.json"
+            doc = _read_json(p, {})
+            doc[fingerprint] = record
+            _write_json(p, doc)
+            self._touch()
+
+    def renders(self, song_id: str, revision: int) -> dict:
+        return _read_json(self.revision_dir(song_id, revision) / "renders.json", {})
+
+    # -- clearance ---------------------------------------------------------
+    def _clearance_path(self, song_id: str) -> Path:
+        return self.song_dir(song_id) / "clearance.jsonl"
+
+    def clearance_events(self, song_id: str) -> list[dict]:
+        p = self._clearance_path(song_id)
+        out = []
+        if p.is_file():
+            for line in p.read_text().splitlines():
+                if line.strip():
+                    out.append(json.loads(line))
+        return out
+
+    def _clearance_append(self, song_id: str, action: str, revision: int, by: str, note: str) -> dict:
+        with self.lock():
+            if int(revision) not in self.revisions(song_id):
+                raise LibraryError(f"no revision {revision} of {song_id}")
+            ev = {"action": action, "revision": int(revision),
+                  "source_sha256": dir_source_sha256(self.revision_dir(song_id, revision)),
+                  "by": by, "at": _iso(), "note": note}
+            p = self._clearance_path(song_id)
+            with open(p, "a") as f:
+                f.write(json.dumps(ev, sort_keys=True) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            self._touch()
+            return ev
+
+    def clear(self, song_id: str, revision: int, by: str, note: str = "") -> dict:
+        return self._clearance_append(song_id, "clear", revision, by, note)
+
+    def revoke(self, song_id: str, revision: int, by: str, note: str = "") -> dict:
+        return self._clearance_append(song_id, "revoke", revision, by, note)
+
+    def is_cleared(self, song_id: str, revision: int) -> bool:
+        """The only answer the mixer may use: the last clearance event for this revision
+        is 'clear' and the source hash it recorded equals the hash of the files on disk."""
+        try:
+            d = self.revision_dir(song_id, revision)
+            events = [e for e in self.clearance_events(song_id) if e["revision"] == int(revision)]
+        except (LibraryError, ValueError, OSError):
+            return False
+        if not events or events[-1]["action"] != "clear" or not d.is_dir():
+            return False
+        return events[-1]["source_sha256"] == dir_source_sha256(d)
+
+    # -- lineups -----------------------------------------------------------
+    def save_lineup(self, slug: str, name: str, author: str, entries: list[dict]) -> dict:
+        check_slug(slug, "lineup slug")
+        clean = []
+        for e in entries:
+            if int(e["revision"]) not in self.revisions(e["song_id"]):
+                raise LibraryError(f"lineup entry {e['song_id']} revision {e['revision']} does not exist")
+            clean.append({"song_id": e["song_id"], "revision": int(e["revision"]),
+                          "crossfade_s": float(e.get("crossfade_s", 0))})
+        with self.lock():
+            p = self.root / "lineups" / f"{slug}.json"
+            old = _read_json(p, {})
+            doc = {"name": name, "author": author, "created": old.get("created", _iso()), "updated": _iso(),
+                   "entries": clean}
+            _write_json(p, doc)
+            self._touch()
+            return doc
+
+    def load_lineup(self, slug: str) -> dict | None:
+        return _read_json(self.root / "lineups" / f"{check_slug(slug, 'lineup slug')}.json")
+
+    def lineup_slugs(self) -> list[str]:
+        d = self.root / "lineups"
+        return sorted(p.stem for p in d.glob("*.json")) if d.is_dir() else []
+
+    # -- history and notes ---------------------------------------------------
+    def append_play(self, song_id: str, revision: int, started_at: float, ended_at: float | None,
+                    source: str) -> None:
+        if source not in ("queue", "fallback"):
+            raise LibraryError("source must be 'queue' or 'fallback'")
+        line = json.dumps({"song_id": song_id, "revision": int(revision), "started_at": _iso(started_at),
+                           "ended_at": _iso(ended_at) if ended_at else None, "source": source}, sort_keys=True)
+        with self.lock():
+            p = self.root / "history" / (time.strftime("%Y-%m", time.gmtime(started_at)) + ".jsonl")
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with open(p, "a") as f:
+                f.write(line + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            self._touch()
+
+    def history(self) -> list[dict]:
+        out = []
+        for p in sorted((self.root / "history").glob("*.jsonl")):
+            out += [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+        return out
+
+    def save_note(self, session: str, text: str) -> None:
+        check_slug(session, "session")
+        with self.lock():
+            _atomic_write(self.root / "dj-notes" / f"{session}.md", text.encode())
+            self._touch()
+
+    def read_note(self, session: str) -> str | None:
+        p = self.root / "dj-notes" / f"{check_slug(session, 'session')}.md"
+        return p.read_text() if p.is_file() else None
+
+    # -- integrity -----------------------------------------------------------
+    def verify(self) -> list[dict]:
+        """Recompute every revision's source_sha256 and compare with revision.json."""
+        out = []
+        for sid in self.song_ids():
+            for rev in self.revisions(sid):
+                expected = (self.revision_info(sid, rev) or {}).get("source_sha256")
+                actual = dir_source_sha256(self.revision_dir(sid, rev))
+                out.append({"song_id": sid, "revision": rev, "expected": expected, "actual": actual,
+                            "ok": expected == actual})
+        return out
+
+    def status(self) -> dict:
+        songs = self.song_ids()
+        return {"initialised": self.marker() is not None, "station_id": (self.marker() or {}).get("station_id"),
+                "songs": len(songs), "revisions": sum(len(self.revisions(s)) for s in songs),
+                "lineups": len(self.lineup_slugs())}
