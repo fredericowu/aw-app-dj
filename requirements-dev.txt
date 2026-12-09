@@ -1,0 +1,3 @@
+# Installed by the shared release workflow (after requirements.txt) before it runs the tests.
+-c requirements.txt
+-r requirements-server.txt
