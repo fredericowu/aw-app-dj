@@ -46,3 +46,40 @@ def test_silence_when_nothing_is_placed_and_late_append_starts_at_cursor():
     assert not m.pull(1000).any() and m.cursor == 1000
     p = m.append(tone(1), 8)
     assert p.start == 1000 and p.fade_in == 0
+
+
+def soft_edges(seconds, level, edge_s, edge_db):
+    """A tone whose first and last edge_s seconds sit edge_db below the body, like a song with a soft intro and outro."""
+    x = tone(seconds, level)
+    n = int(edge_s * SR)
+    low = 10 ** (edge_db / 20)
+    g = np.ones(len(x), dtype=np.float32)
+    g[:n] = np.linspace(low, 1, n)
+    g[-n:] = np.linspace(1, low, n)
+    return x * g[:, None]
+
+
+def window_levels(x, lo, hi):
+    return [10 * np.log10(np.mean(x[int(t * SR):int((t + 3) * SR)].astype(np.float64) ** 2) + 1e-12)
+            for t in np.arange(lo, hi - 3 + 1e-9, 1.0)]
+
+
+def test_overlap_of_two_soft_edges_is_levelled_without_a_step():
+    m = mx.Mixer()
+    a = m.append(soft_edges(40, 0.3, 14, -22), 8)
+    b = m.append(soft_edges(40, 0.3, 14, -22), 8)
+    out = m.pull(b.end).mean(axis=1)
+    lo, hi = b.start / SR, a.end / SR
+    body = mx.LEVEL_TARGET_DB
+    levels = window_levels(out, lo - 1.5, hi + 1.5)
+    assert max(abs(v - body) for v in levels) <= 3.0, (body, levels)
+    cs = np.cumsum(out.astype(np.float64) ** 2)
+    env = 10 * np.log10((cs[SR // 2::SR // 10] - cs[:-SR // 2:SR // 10][:len(cs[SR // 2::SR // 10])]) / (SR // 2) + 1e-12)
+    step = np.abs(np.diff(env))
+    assert step.max() < 1.0                                               # no abrupt change: under 1 dB per 100 ms
+
+
+def test_leveller_only_lifts_and_leaves_a_body_overlap_alone():
+    m = mx.Mixer()
+    a, b = m.append(tone(20, 0.3, 300), 8), m.append(tone(20, 0.3, 500), 8)
+    assert all(np.allclose(g, 1.0, atol=0.02) for _, g in m.comps)

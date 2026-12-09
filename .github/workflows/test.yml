@@ -72,6 +72,7 @@ jobs:
         run: docker run --rm --network none dj-image:ci python -m dj.drill | tee reports/restore-drill.txt
       - name: Station set (four cleared seeds through the real mixer and real ffmpeg, --network none)
         run: |
+          set -o pipefail
           mkdir -p reports/station
           rc=0
           docker run --name dj-set --network none dj-image:ci python -m dj.stationset --out /tmp/set | tee reports/station-set.txt || rc=$?

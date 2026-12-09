@@ -4,7 +4,7 @@ audio path cannot stall on anything but its own sink.
 
 Tracks are placed on one sample timeline. A track appended with a crossfade X starts X seconds
 before the previous one ends (equal-power: sin/cos gains, so uncorrelated material keeps its level).
-A peak limiter holds the sum at or under CEILING_DBFS (-1.5, so the decoded stream stays under -1 dBFS).
+A peak limiter holds the sum at or under CEILING_DBFS (-2, so the decoded stream stays under -1 dBFS).
 """
 from __future__ import annotations
 
@@ -16,12 +16,20 @@ import numpy as np
 SR = 44100
 CHANNELS = 2
 # The decoded AAC stream must measure at or under -1 dBFS; the encoder can overshoot its input by a
-# fraction of a dB, so the mixer holds -1.5 dBFS.
-CEILING_DBFS = -1.5
+# fraction of a dB to a dB on a hard-limited peak, so the mixer holds -2 dBFS.
+CEILING_DBFS = -2.0
 CEILING = 10 ** (CEILING_DBFS / 20)
 MAX_CROSSFADE_S = 15.0
 DEFAULT_CROSSFADE_S = 8.0
 _CHUNK = 64
+# Overlap leveller: seed songs open and close softly, so two equal-power fades of two quiet passages sum to a dip
+# of 6 LU or more. Across each overlap (plus a margin) the mix is lifted toward LEVEL_TARGET_DB, never cut, by
+# at most MAX_BOOST_DB, and the lift is faded in and out over TAPER_S so the level never steps.
+LEVEL_TARGET_DB = -18.5          # mono mean-square level, dB; measures close to the station's -16 LUFS on the seed songs
+MAX_BOOST_DB = 10.0
+LEVEL_WINDOW_S = 3.0
+ZONE_PAD_S = 3.0
+TAPER_S = 1.5
 
 
 @dataclass
@@ -69,6 +77,7 @@ class Mixer:
         self.sr = sr
         self.cursor = 0                # samples pulled so far
         self.tracks: list[Placed] = []
+        self.comps: list[tuple[int, np.ndarray]] = []     # (first sample, linear gain) from the overlap leveller
         self.lock = threading.Lock()
 
     @property
@@ -93,6 +102,8 @@ class Mixer:
                 prev.fade_out = xf
             t = Placed(pcm, start, fade_in=xf, meta=dict(meta or {}))
             self.tracks.append(t)
+            if prev is not None and xf:
+                self._level_overlap(prev, t)
             return t
 
     def pull(self, n: int) -> np.ndarray:
@@ -101,22 +112,54 @@ class Mixer:
             a, b = self.cursor, self.cursor + n
             out = np.zeros((n, CHANNELS), dtype=np.float32)
             for t in self.tracks:
-                lo, hi = max(a, t.start), min(b, t.end)
-                if lo >= hi:
-                    continue
-                seg = t.pcm[lo - t.start:hi - t.start].copy()
-                pos = np.arange(lo, hi) - t.start
-                if t.fade_in:
-                    m = pos < t.fade_in
-                    seg[m] *= np.sin(0.5 * np.pi * pos[m] / t.fade_in).astype(np.float32)[:, None]
-                if t.fade_out:
-                    m = pos >= len(t.pcm) - t.fade_out
-                    r = (pos[m] - (len(t.pcm) - t.fade_out)) / t.fade_out
-                    seg[m] *= np.cos(0.5 * np.pi * r).astype(np.float32)[:, None]
-                out[lo - a:hi - a] += seg
+                out += self._render(t, a, b)
+            for c0, g in self.comps:
+                lo, hi = max(a, c0), min(b, c0 + len(g))
+                if lo < hi:
+                    out[lo - a:hi - a] *= g[lo - c0:hi - c0, None]
             self.cursor = b
             self.tracks = [t for t in self.tracks if t.end > b - self.sr]     # keep one second of history
+            self.comps = [(c0, g) for c0, g in self.comps if c0 + len(g) > b]
             return limit(out)
+
+    @staticmethod
+    def _render(t: Placed, a: int, b: int) -> np.ndarray:
+        """Track t with its fades applied over [a, b); zeros where it is not playing."""
+        out = np.zeros((b - a, CHANNELS), dtype=np.float32)
+        lo, hi = max(a, t.start), min(b, t.end)
+        if lo >= hi:
+            return out
+        seg = t.pcm[lo - t.start:hi - t.start].copy()
+        pos = np.arange(lo, hi) - t.start
+        if t.fade_in:
+            m = pos < t.fade_in
+            seg[m] *= np.sin(0.5 * np.pi * pos[m] / t.fade_in).astype(np.float32)[:, None]
+        if t.fade_out:
+            m = pos >= len(t.pcm) - t.fade_out
+            r = (pos[m] - (len(t.pcm) - t.fade_out)) / t.fade_out
+            seg[m] *= np.cos(0.5 * np.pi * r).astype(np.float32)[:, None]
+        out[lo - a:hi - a] = seg
+        return out
+
+    def _level_overlap(self, prev: Placed, new: Placed) -> None:
+        """Lift the mix across the overlap of prev and new toward LEVEL_TARGET_DB. Caller holds the lock."""
+        sr = self.sr
+        pad, taper = int(ZONE_PAD_S * sr), int(TAPER_S * sr)
+        lo, hi = max(self.cursor, new.start - pad), min(prev.end, new.end) + pad
+        if hi - lo < 4 * taper:
+            return
+        mix = self._render(prev, lo, hi) + self._render(new, lo, hi)
+        p = np.mean(mix.astype(np.float64) ** 2, axis=1)
+        w = int(LEVEL_WINDOW_S * sr)
+        cs = np.cumsum(np.pad(p, (w // 2, w - w // 2), mode="edge"))
+        level = 10 * np.log10((cs[w:w + len(p)] - cs[:len(p)]) / w + 1e-12)
+        need = np.clip(LEVEL_TARGET_DB - level, 0.0, MAX_BOOST_DB)
+        cs = np.cumsum(np.pad(need, (taper // 2 + 1, taper - taper // 2), mode="edge"))
+        need = (cs[taper:taper + len(p)] - cs[:len(p)]) / taper
+        ramp = 0.5 - 0.5 * np.cos(np.pi * np.arange(taper) / taper)
+        env = np.ones(len(p))
+        env[:taper], env[-taper:] = ramp, ramp[::-1]
+        self.comps.append((lo, (10 ** (need * env / 20)).astype(np.float32)))
 
 
 def to_s16le(x: np.ndarray) -> bytes:
