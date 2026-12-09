@@ -13,6 +13,7 @@ rendered means silence and state "standby".
 from __future__ import annotations
 
 import json
+import queue as queuemod
 import threading
 import time
 from pathlib import Path
@@ -22,9 +23,10 @@ import soundfile as sf
 
 from dj import library as libmod
 from dj import mixer as mixmod
-from dj import rendercache
+from dj import rendercache, stationdb
 
 COMMIT_LEAD_S = 10.0
+SR_MIN = 44100     # an item with under a second left is not resumed
 REFRESH_ACTIVE_S = 30.0
 REFRESH_IDLE_S = 5.0
 RETRY_S = 5.0
@@ -57,6 +59,13 @@ class Station:
                       "queue": [], "rotation_size": 0}
         self._stop = threading.Event()
         self.threads: list[threading.Thread] = []
+        self._db_path = Path(conn.execute("PRAGMA database_list").fetchone()[2])
+        self._api_conn = None                       # HTTP handlers: own connection behind api_lock
+        self.api_lock = threading.RLock()
+        self._renders: queuemod.Queue = queuemod.Queue()
+        self._rendering: set[tuple[str, int]] = set()
+        self._titles: dict[str, str] = {}
+        self._cursor_at = 0.0
         for h in lib.history():
             self._n_air += 1
             self._air_seq[(h["song_id"], h["revision"])] = self._n_air
@@ -106,7 +115,8 @@ class Station:
         return wanted | self._extra_pins()
 
     def _extra_pins(self) -> set[tuple[str, int]]:
-        return set()
+        return {(r["song_id"], r["revision"]) for r in self.conn.execute(
+            "SELECT song_id, revision FROM queue WHERE state IN ('queued','locked')")}
 
     def _reconcile_pins(self, wanted: set) -> None:
         """Pins are one flag per (song, revision, fingerprint) and rescan() zeroes them, so the set is
@@ -126,8 +136,29 @@ class Station:
             data = np.repeat(data, 2, axis=1)
         return np.ascontiguousarray(data[:, :2])
 
+    def _queued(self) -> list:
+        return self.conn.execute("SELECT * FROM queue WHERE state='queued' ORDER BY sort_key, id").fetchall()
+
+    def _set_state(self, qid: int, state: str, reason: str | None = None) -> None:
+        self.conn.execute("UPDATE queue SET state=?, reason=COALESCE(?, reason), updated_at=? WHERE id=?",
+                          (state, reason, time.time(), qid))
+
     def _next_item(self):
-        """(source, queue_row_or_None, song_id, revision, wav_path, crossfade_s) or None. Two questions only."""
+        """(source, queue_row_or_None, song_id, revision, wav_path, crossfade_s) or None. Two questions only.
+
+        The queue head wins when it is cleared now and cached. Revoked: dropped with a reason. Not cached:
+        a background render is asked for and rotation airs meanwhile; the item stays queued."""
+        for row in self._queued():
+            key = (row["song_id"], row["revision"])
+            if not self.lib.is_cleared(*key):
+                self._set_state(row["id"], "dropped", "clearance revoked before it aired")
+                self._activity("dropped", key[0], key[1], row["id"], {"reason": "clearance revoked before it aired"})
+                continue
+            hit = self.rc.lookup(*key)
+            if hit:
+                return ("queue", row, key[0], key[1], hit["path"], row["crossfade_s"])
+            self._request_render(row)
+            break
         for key in sorted(self.rotation, key=lambda k: (self._air_seq.get(k, 0), k)):
             if not self.lib.is_cleared(*key):
                 continue
@@ -137,7 +168,165 @@ class Station:
         return None
 
     def _next_xf(self) -> float:
-        return self.default_xf
+        rows = self._queued()
+        return rows[0]["crossfade_s"] if rows else self.default_xf
+
+    # -- background render of an uncached queue head (card 04 replaces this with its job queue) ----
+    def _request_render(self, row) -> None:
+        key = (row["song_id"], row["revision"])
+        if key in self._rendering:
+            return
+        self._rendering.add(key)
+        self._activity("render_requested", key[0], key[1], row["id"])
+        self._renders.put(key)
+
+    def process_render(self, conn, rc, key) -> bool:
+        """One background render on its own connection and cache. A failure marks the queued items failed, with the reason."""
+        ok, why = False, ""
+        try:
+            got = rc.get_or_render(*key)
+            ok, why = bool(got.get("path")), str((got.get("report") or {}).get("reason") or "render failed")
+        except Exception as e:
+            why = f"{type(e).__name__}: {e}"
+        now = time.time()
+        if ok:
+            conn.execute("INSERT INTO activity(at,kind,song_id,revision,detail) VALUES (?,?,?,?,?)",
+                         (now, "render_done", key[0], key[1], "{}"))
+            self._next_refresh = 0.0
+        else:
+            conn.execute("UPDATE queue SET state='failed', reason=?, updated_at=? WHERE song_id=? AND revision=? AND state='queued'",
+                         (why, now, key[0], key[1]))
+            conn.execute("INSERT INTO activity(at,kind,song_id,revision,detail) VALUES (?,?,?,?,?)",
+                         (now, "render_failed", key[0], key[1], json.dumps({"reason": why})))
+        self._rendering.discard(key)
+        return ok
+
+    def _render_worker(self) -> None:
+        conn = stationdb.open_db(self._db_path)
+        rc = rendercache.RenderCache(conn, self.lib, image_id=self.rc.image_id, max_mb=self.rc.max_bytes / 1048576,
+                                     assets=self.rc.assets, render_fn=self.rc.render_fn)
+        while not self._stop.is_set():
+            try:
+                key = self._renders.get(timeout=0.5)
+            except queuemod.Empty:
+                continue
+            self.process_render(conn, rc, key)
+
+    # -- queue API (HTTP threads; own connection behind api_lock) ----------------
+    def _api(self):
+        if self._api_conn is None:
+            self._api_conn = stationdb.open_db(self._db_path)
+        return self._api_conn
+
+    def enqueue(self, song_id: str, revision, position: str = "end", crossfade_s=None, requested_by: str = "unknown") -> dict:
+        """Returns the queue row, or {"error": "not_cleared"|"no_such_revision"} (the caller answers 409)."""
+        meta = self.lib.meta(song_id) if song_id and isinstance(song_id, str) else None
+        if meta is None:
+            return {"error": "no_such_revision"}
+        try:
+            rev = int(meta.get("current_revision", 1) if revision in (None, "") else revision)
+        except (TypeError, ValueError):
+            return {"error": "no_such_revision"}
+        if rev not in self.lib.revisions(song_id):
+            return {"error": "no_such_revision"}
+        if not self.lib.is_cleared(song_id, rev):
+            return {"error": "not_cleared"}
+        xf = mixmod.clamp_crossfade(self.default_xf if crossfade_s in (None, "") else crossfade_s)
+        now = time.time()
+        with self.api_lock:
+            c = self._api()
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                lo, hi = c.execute("SELECT MIN(sort_key), MAX(sort_key) FROM queue WHERE state='queued'").fetchone()
+                key = (lo - 1.0 if lo is not None else 0.0) if position == "next" else (hi + 1.0 if hi is not None else 0.0)
+                cur = c.execute("INSERT INTO queue(song_id,revision,crossfade_s,requested_by,state,sort_key,created_at,updated_at)"
+                                " VALUES (?,?,?,?,?,?,?,?)", (song_id, rev, xf, requested_by, "queued", key, now, now))
+                qid = cur.lastrowid
+                c.execute("INSERT INTO activity(at,kind,song_id,revision,queue_id,detail) VALUES (?,?,?,?,?,?)",
+                          (now, "enqueued", song_id, rev, qid, json.dumps({"by": requested_by, "position": position})))
+                c.execute("COMMIT")
+            except Exception:
+                c.execute("ROLLBACK")
+                raise
+        self._next_refresh = 0.0                    # pins and rotation refresh on enqueue
+        return {"id": qid, "song_id": song_id, "revision": rev, "crossfade_s": xf, "state": "queued", "position": position}
+
+    def remove(self, qid: int) -> tuple[int, dict]:
+        with self.api_lock:
+            c = self._api()
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                row = c.execute("SELECT * FROM queue WHERE id=?", (qid,)).fetchone()
+                if row is None:
+                    c.execute("ROLLBACK")
+                    return 404, {"error": "no such queue item"}
+                if row["state"] != "queued":
+                    c.execute("ROLLBACK")
+                    return 409, {"error": "locked" if row["state"] in ("locked", "aired") else row["state"]}
+                c.execute("UPDATE queue SET state='removed', updated_at=? WHERE id=?", (time.time(), qid))
+                c.execute("INSERT INTO activity(at,kind,song_id,revision,queue_id,detail) VALUES (?,?,?,?,?,?)",
+                          (time.time(), "removed", row["song_id"], row["revision"], qid, "{}"))
+                c.execute("COMMIT")
+            except Exception:
+                c.execute("ROLLBACK")
+                raise
+        return 200, {"id": qid, "state": "removed"}
+
+    def enqueue_lineup(self, slug: str, requested_by: str) -> dict | None:
+        doc = self.lib.load_lineup(slug)
+        if doc is None:
+            return None
+        queued, skipped = [], []
+        for e in doc.get("entries", []):
+            r = self.enqueue(e["song_id"], e["revision"], "end", e.get("crossfade_s"), requested_by)
+            (skipped if "error" in r else queued).append(r if "error" not in r else {**e, "error": r["error"]})
+        return {"lineup": slug, "queued": queued, "skipped": skipped}
+
+    def queue_view(self) -> list:
+        return self.snapshot()["queue"]
+
+    def activity_since(self, after: int = 0, limit: int = 200) -> list:
+        with self.api_lock:
+            rows = self._api().execute("SELECT * FROM activity WHERE id>? ORDER BY id LIMIT ?", (after, limit)).fetchall()
+        return [{"id": r["id"], "at": r["at"], "kind": r["kind"], "song_id": r["song_id"], "revision": r["revision"],
+                 "queue_id": r["queue_id"], "detail": json.loads(r["detail"] or "{}")} for r in rows]
+
+    # -- restart ---------------------------------------------------------------
+    def resume(self) -> dict | None:
+        """After a restart: put the item that was airing back on air at its recorded offset (only if it is still
+        cleared and cached); locked items that never aired go back to the queue. The queue is otherwise intact."""
+        saved = stationdb.kv_get(self.conn, "cursor", None)
+        airing = None
+        if saved is not None:       # the unplayed row of the last run that covers the saved cursor (latest start wins)
+            airing = self.conn.execute("SELECT * FROM timeline WHERE played=0 AND start_sample<=? AND end_sample>? "
+                                       "ORDER BY start_sample DESC, id DESC LIMIT 1", (int(saved), int(saved))).fetchone()
+        self.conn.execute("UPDATE timeline SET played=1 WHERE played=0")
+        resumed = None
+        if airing is not None:
+            off = int(saved) - airing["start_sample"]
+            key = (airing["song_id"], airing["revision"])
+            if 0 <= off < airing["end_sample"] - airing["start_sample"] - SR_MIN and self.lib.is_cleared(*key):
+                hit = self.rc.lookup(*key)
+                if hit:
+                    try:
+                        pcm = self._load(hit["path"])[off:]
+                        qrow = {"id": airing["queue_id"]} if airing["queue_id"] else None
+                        self._commit(airing["source"], qrow, key[0], key[1], pcm, 0.0)
+                        resumed = {"song_id": key[0], "revision": key[1], "offset_s": round(off / self.mixer.sr, 2)}
+                        self._activity("resumed", key[0], key[1], airing["queue_id"], resumed)
+                    except Exception as ex:
+                        self._activity("resume_failed", key[0], key[1], detail={"error": str(ex)})
+        keep = resumed and airing["queue_id"]
+        self.conn.execute("UPDATE queue SET state='queued', updated_at=? WHERE state='locked' AND id IS NOT ?",
+                          (time.time(), keep if keep else None))
+        if airing is not None and airing["queue_id"] and not resumed:
+            self.conn.execute("UPDATE queue SET state='aired' WHERE id=? AND state='queued'", (airing["queue_id"],))
+        return resumed
+
+    def _save_cursor(self, now: float) -> None:
+        if now >= self._cursor_at:
+            stationdb.kv_set(self.conn, "cursor", self.mixer.cursor)
+            self._cursor_at = now + 2.0
 
     # -- the control step ----------------------------------------------------
     def step(self, now: float | None = None) -> None:
@@ -148,6 +337,7 @@ class Station:
             self._refresh(now)
         self._commit_if_due(now)
         self._log_played()
+        self._save_cursor(now)
         self._publish()
 
     def _commit_if_due(self, now: float) -> None:
@@ -200,6 +390,8 @@ class Station:
             self.entries = [x for x in self.entries if x["placed"].end > self.mixer.cursor - 600 * self.mixer.sr]
         if prev is not None and prev["placed"].fade_out:
             self.conn.execute("UPDATE timeline SET fade_out_s=? WHERE id=?", (prev["placed"].fade_out / self.mixer.sr, prev["row"]))
+        if qrow:
+            self._set_state(qrow["id"], "locked")          # from here on the item cannot be removed or reordered
         self._activity("committed", sid, rev, e["queue_id"], {"source": source, "crossfade_s": placed.fade_in / self.mixer.sr})
         return e
 
@@ -216,7 +408,8 @@ class Station:
             self._played(e)
 
     def _played(self, e: dict) -> None:
-        pass
+        if e["queue_id"]:
+            self._set_state(e["queue_id"], "aired")
 
     # -- published state -----------------------------------------------------
     def _view(self, e: dict) -> dict:
@@ -232,6 +425,7 @@ class Station:
             live = [e for e in self.entries if e["placed"].start <= cur < e["placed"].end]
             current = live[-1] if live else None
             nxt = next((e for e in self.entries if e["placed"].start > cur), None)
+            queue = self._queue_view()
             if current is None and nxt is None:
                 state = "starting" if self.standby_reason == "starting" else "standby"
             else:
@@ -239,10 +433,25 @@ class Station:
             self._snap = {"state": state, "standby_reason": self.standby_reason if state == "standby" else "",
                           "current": self._view(current) if current else None,
                           "next": dict(self._view(nxt), locked=True) if nxt else None,
-                          "queue": self._queue_view(), "rotation_size": len(self.rotation)}
+                          "queue": queue, "rotation_size": len(self.rotation)}
+            if self._snap["next"] is None:
+                head = next((q for q in queue if q["state"] == "queued"), None)
+                if head:
+                    self._snap["next"] = {k: head[k] for k in ("id", "song_id", "revision", "title")} | {
+                        "source": "queue", "locked": False}
+
+    def _title(self, sid: str) -> str | None:
+        if sid not in self._titles:
+            self._titles[sid] = (self.lib.meta(sid) or {}).get("title")
+        return self._titles[sid]
 
     def _queue_view(self) -> list:
-        return []
+        rows = self.conn.execute("SELECT * FROM queue WHERE state IN ('queued','locked','failed','dropped') "
+                                 "ORDER BY CASE state WHEN 'locked' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, sort_key, id "
+                                 "LIMIT 100").fetchall()
+        return [{"id": r["id"], "song_id": r["song_id"], "revision": r["revision"], "title": self._title(r["song_id"]),
+                 "state": r["state"], "reason": r["reason"], "crossfade_s": r["crossfade_s"],
+                 "requested_by": r["requested_by"], "locked": r["state"] == "locked"} for r in rows]
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -289,8 +498,9 @@ class Station:
             self._stop.wait(0.5)
 
     def start(self) -> None:
+        self.resume()
         self.step()
-        for fn in (self._control, self._pacer):
+        for fn in (self._control, self._pacer, self._render_worker):
             t = threading.Thread(target=fn, daemon=True)
             t.start()
             self.threads.append(t)
