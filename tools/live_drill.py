@@ -181,8 +181,8 @@ def main() -> int:
     stalls = [g for g in gaps if not (r and g[1] <= r.get("seq_before", -1) <= g[1] + 1)]
     rep["stalls_outside_restart"] = stalls
     rep["audible"] = rep.get("state_at_end") == "on_air" and sum(rep.get("committed", {}).values()) > 3
-    rep["ok"] = rep["audible"] and not player.regress and not stalls and (not r or (r["recovered_s"] <= 30 and r["queue_before"] == r["queue_after"] or
-                                                                  set(r["queue_before"]) >= set(r["queue_after"]) and r["recovered_s"] <= 30))
+    intact = not r or not (set(r["queue_before"]) - set(r["queue_after"]))      # new items may have been added meanwhile
+    rep["ok"] = rep["audible"] and not player.regress and not stalls and intact and (not r or r["recovered_s"] <= 30)
     (a.work / "live-drill.json").write_text(json.dumps(rep, indent=1))
     print(json.dumps(rep, indent=1))
     return 0 if rep["ok"] else 1

@@ -37,11 +37,13 @@ BLOCK = 4096
 
 class Station:
     def __init__(self, lib: libmod.Library, conn, sink, mixer: mixmod.Mixer | None = None,
-                 rc: rendercache.RenderCache | None = None, default_crossfade_s: float = mixmod.DEFAULT_CROSSFADE_S):
+                 rc: rendercache.RenderCache | None = None, default_crossfade_s: float = mixmod.DEFAULT_CROSSFADE_S,
+                 free_pcm: bool = True):
         self.lib, self.conn, self.sink = lib, conn, sink
         self.mixer = mixer or mixmod.Mixer()
         self.rc = rc or rendercache.RenderCache(conn, lib)
         self.default_xf = default_crossfade_s
+        self.free_pcm = free_pcm                    # drop a track's audio once it has aired (entries are kept for 10 minutes)
         self.limit: int | None = None              # offline runs: stop committing after this many tracks
         self.lock = threading.Lock()                # guards the published snapshot and the entry list
         self.entries: list[dict] = []
@@ -409,6 +411,8 @@ class Station:
                 continue
             self.lib.append_play(e["song_id"], e["revision"], a, b, e["source"])
             e["logged"] = True
+            if self.free_pcm:
+                e["placed"].pcm = None
             self.conn.execute("UPDATE timeline SET played=1 WHERE id=?", (e["row"],))
             self._played(e)
 

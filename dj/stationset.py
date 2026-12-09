@@ -41,7 +41,7 @@ def air(lib, data: Path, out: Path, tracks: int, assets: Path, render_fn=None, i
     conn = stationdb.open_db(data / "station.db")
     rc = rendercache.RenderCache(conn, lib, image_id=image_id, assets=assets, render_fn=render_fn)
     sink = hls.Hls(out / "hls", ffmpeg=ffmpeg, live=False)
-    st = station.Station(lib, conn, sink, rc=rc)
+    st = station.Station(lib, conn, sink, rc=rc, free_pcm=False)
     st.limit = tracks
     now = 0.0
     while True:
