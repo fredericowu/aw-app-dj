@@ -1,5 +1,10 @@
 """station.db: SQLite (WAL) holding an index rebuilt from the library files, the render-cache
-index and the mirror state. Nothing authoritative lives here: delete the file and reindex().
+index and the mirror state, plus (migration 2) the live station state: queue, timeline, activity.
+The index tables are not authoritative: delete the file and reindex(). The three station tables
+are the exception: they are live state that cannot be rebuilt, and are lost on restore or when
+the file is deleted, by design (the station then starts with an empty queue and airs rotation).
+Play history is kept in the library (append_play), which is mirrored. reindex() only touches
+INDEX_TABLES, so the station tables survive it.
 
 Migrations are ordered and tracked by PRAGMA user_version. Later cards append to MIGRATIONS;
 never edit an entry that has shipped.
@@ -28,6 +33,18 @@ MIGRATIONS = [
                                loudness_lufs REAL, created_at REAL, last_used_at REAL, pinned INTEGER DEFAULT 0,
                                PRIMARY KEY (song_id, revision, source_sha256, fingerprint));
     CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);
+    """,
+    # 2: live station state (Agents FM 03): queue, timeline, activity
+    """
+    CREATE TABLE queue (id INTEGER PRIMARY KEY AUTOINCREMENT, song_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                        crossfade_s REAL NOT NULL, requested_by TEXT, state TEXT NOT NULL, reason TEXT,
+                        sort_key REAL NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+    CREATE TABLE timeline (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, song_id TEXT NOT NULL,
+                           revision INTEGER NOT NULL, title TEXT, engine TEXT, start_sample INTEGER NOT NULL,
+                           end_sample INTEGER NOT NULL, fade_in_s REAL, fade_out_s REAL, source TEXT NOT NULL,
+                           queue_id INTEGER, played INTEGER DEFAULT 0);
+    CREATE TABLE activity (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, kind TEXT NOT NULL,
+                           song_id TEXT, revision INTEGER, queue_id INTEGER, detail TEXT);
     """,
 ]
 INDEX_TABLES = ("songs", "revisions", "clearance", "lineups")
