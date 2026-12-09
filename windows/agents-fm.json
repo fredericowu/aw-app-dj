@@ -6,7 +6,7 @@
       "widgets": [
         {
           "type": "iframe",
-          "src": "/api/apps/dj/ui/",
+          "src": "/api/apps/dj/panel/",
           "allow": "autoplay"
         }
       ]

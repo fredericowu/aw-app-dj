@@ -158,16 +158,26 @@ def test_parse_range():
 
 def test_ui_is_served_and_nothing_else(env):
     lib, rc, base = env
-    code, body, h = call(base + "/ui/")
+    code, body, h = call(base + "/panel/")
     assert code == 200 and b"Agents FM" in body and h["Content-Type"].startswith("text/html")
-    assert call(base + "/ui")[0] == 200
-    assert call(base + "/ui/app.js")[1].startswith(b"/* Agents FM")
-    code, _, h = call(base + "/ui/vendor/hls-1.7.5.min.js")
+    assert call(base + "/panel")[0] == 200
+    assert call(base + "/panel/app.js")[1].startswith(b"/* Agents FM")
+    code, _, h = call(base + "/panel/vendor/hls-1.7.5.min.js")
     assert code == 200 and "immutable" in h["Cache-Control"] and h["Content-Type"].startswith("text/javascript")
-    assert call(base + "/ui/app.css")[2]["Cache-Control"] == "no-cache"
-    for bad in ("/ui/../server.py", "/ui/%2e%2e/aw-app.json", "/ui/vendor/../app.js", "/ui/.hidden", "/ui/vendor/", "/ui/nope.js",
-                "/ui/a/b/c.js"):
+    assert call(base + "/panel/app.css")[2]["Cache-Control"] == "no-cache"
+    for bad in ("/panel/../server.py", "/panel/%2e%2e/aw-app.json", "/panel/vendor/../app.js", "/panel/.hidden", "/panel/vendor/", "/panel/nope.js",
+                "/panel/a/b/c.js"):
         assert call(base + bad)[0] == 404, bad
+
+
+def test_ui_avoids_core_reserved_prefixes():
+    """Core serves /api/apps/<slug>/ui/* itself and matches it first, so nothing of ours may live there."""
+    reserved = ("/ui", "/config", "/install-status", "/versions", "/update")   # core RoutesFacade.RESERVED_PREFIXES
+    spec = json.loads((ROOT / "windows" / "agents-fm.json").read_text())
+    src = spec["regions"][0]["widgets"][0]["src"]
+    sub = src[len("/api/apps/dj"):]
+    for r in reserved:
+        assert not (sub == r or sub.startswith(r + "/")), (src, r)
 
 
 def test_resolve_refuses_traversal(tmp_path):
@@ -201,7 +211,7 @@ def test_manifest_has_the_one_window():
     assert len(w) == 1 and w[0]["title"] == "Agents FM" and w[0]["body"]["spec"] == "windows/agents-fm.json"
     spec = json.loads((ROOT / "windows" / "agents-fm.json").read_text())
     ws = [x for r in spec["regions"] for x in r["widgets"]]
-    assert ws == [{"type": "iframe", "src": "/api/apps/dj/ui/", "allow": "autoplay"}]
+    assert ws == [{"type": "iframe", "src": "/api/apps/dj/panel/", "allow": "autoplay"}]
     assert "ui:code" not in m["permissions"]
 
 
