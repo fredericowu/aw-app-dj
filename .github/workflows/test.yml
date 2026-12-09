@@ -60,7 +60,7 @@ jobs:
       - name: First boot on an empty volume, /healthz during rendering
         run: |
           mkdir -p data && chmod 777 data
-          docker run -d --name dj-boot --network none -v "$PWD/data:/data" dj-image:ci
+          docker run -d --name dj-boot --network none --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v "$PWD/data:/data" dj-image:ci
           for i in $(seq 1 30); do docker exec dj-boot python -c "import urllib.request as u;print(u.urlopen('http://127.0.0.1:8080/healthz').read())" && break; sleep 1; done
           for i in $(seq 1 120); do
             [ "$(python3 -c "import json;print(json.load(open('data/engine-report.json'))['state'])" 2>/dev/null)" = complete ] && break; sleep 5
@@ -79,14 +79,17 @@ jobs:
           docker run --name dj-set --network none dj-image:ci python -m dj.stationset --out /tmp/set | tee reports/station-set.txt || rc=$?
           docker cp dj-set:/tmp/set/. reports/station || true
           exit $rc
+      # GitHub's docker (default seccomp + AppArmor) refuses the user namespaces bubblewrap needs; the app's real
+      # engine (podman, default profile) does not, measured by the Architect and in the local drill. So the
+      # sandbox steps run with those two profiles relaxed.
       - name: Sandbox self-test and hostile fixtures (uid 65534, --network none, decoy station.db and library/.git under /data)
         run: |
           set -o pipefail
-          docker run --rm --network none --tmpfs /data:rw,mode=1777 dj-image:ci python -m dj.sandbox --hostile | tee reports/sandbox-hostile.txt
+          docker run --rm --network none --security-opt seccomp=unconfined --security-opt apparmor=unconfined --tmpfs /data:rw,mode=1777 dj-image:ci python -m dj.sandbox --hostile | tee reports/sandbox-hostile.txt
       - name: Sandboxed render drill (new song per engine, tools, jobs, failed render under the station, cache)
         run: |
           set -o pipefail
-          docker run --name dj-drill --network none dj-image:ci python -m dj.sandboxdrill --out /tmp/drill | tee reports/sandbox-drill.txt || rc=$?
+          docker run --name dj-drill --network none --security-opt seccomp=unconfined --security-opt apparmor=unconfined dj-image:ci python -m dj.sandboxdrill --out /tmp/drill | tee reports/sandbox-drill.txt || rc=$?
           docker cp dj-drill:/tmp/drill/sandbox-drill.json reports/ || true
           exit ${rc:-0}
       - name: Fail closed with bubblewrap unavailable (agent code refused, seeds render, /sandbox/check not ok)
