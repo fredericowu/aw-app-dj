@@ -300,6 +300,9 @@ class Station:
         if saved is not None:       # the unplayed row of the last run that covers the saved cursor (latest start wins)
             airing = self.conn.execute("SELECT * FROM timeline WHERE played=0 AND start_sample<=? AND end_sample>? "
                                        "ORDER BY start_sample DESC, id DESC LIMIT 1", (int(saved), int(saved))).fetchone()
+        if saved is not None:       # everything that had started by the saved cursor has aired (a crossfade tail is not replayed)
+            self.conn.execute("UPDATE queue SET state='aired' WHERE state='locked' AND id IN "
+                              "(SELECT queue_id FROM timeline WHERE played=0 AND start_sample<=? AND queue_id IS NOT NULL)", (int(saved),))
         self.conn.execute("UPDATE timeline SET played=1 WHERE played=0")
         resumed = None
         if airing is not None:
@@ -311,6 +314,8 @@ class Station:
                     try:
                         pcm = self._load(hit["path"])[off:]
                         qrow = {"id": airing["queue_id"]} if airing["queue_id"] else None
+                        if qrow:
+                            self._set_state(qrow["id"], "queued")
                         self._commit(airing["source"], qrow, key[0], key[1], pcm, 0.0)
                         resumed = {"song_id": key[0], "revision": key[1], "offset_s": round(off / self.mixer.sr, 2)}
                         self._activity("resumed", key[0], key[1], airing["queue_id"], resumed)
@@ -320,7 +325,7 @@ class Station:
         self.conn.execute("UPDATE queue SET state='queued', updated_at=? WHERE state='locked' AND id IS NOT ?",
                           (time.time(), keep if keep else None))
         if airing is not None and airing["queue_id"] and not resumed:
-            self.conn.execute("UPDATE queue SET state='aired' WHERE id=? AND state='queued'", (airing["queue_id"],))
+            self._set_state(airing["queue_id"], "aired")
         return resumed
 
     def _save_cursor(self, now: float) -> None:
