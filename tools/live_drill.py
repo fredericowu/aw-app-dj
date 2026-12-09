@@ -116,7 +116,7 @@ def main() -> int:
     data = a.work / "data"
     data.mkdir(parents=True, exist_ok=True)
     seed(data)
-    env = dict(os.environ)
+    env = dict(os.environ, DJ_TOOLCHAIN_SHA256="ab" * 32)      # the fingerprint the seeded renders were cached under
     base = f"http://127.0.0.1:{a.port}/api/apps/dj"
     srv = start_server(data, a.port, env)
     player = Player(base)
@@ -157,6 +157,10 @@ def main() -> int:
                                   "queue_before": [x["id"] for x in before if x["state"] in ("queued", "locked")],
                                   "queue_after": [x["id"] for x in after if x["state"] in ("queued", "locked")]}
             time.sleep(1)
+        ev = json.loads(get(base + "/activity?after=0")[1])["events"]
+        rep["committed"] = {src: sum(1 for e in ev if e["kind"] == "committed" and e["detail"].get("source") == src)
+                            for src in ("queue", "fallback")}
+        rep["state_at_end"] = json.loads(get(base + "/station")[1])["state"]
     finally:
         player.stop.set()
         srv.send_signal(signal.SIGTERM)
@@ -176,7 +180,8 @@ def main() -> int:
     r = rep.get("restart") or {}
     stalls = [g for g in gaps if not (r and g[1] <= r.get("seq_before", -1) <= g[1] + 1)]
     rep["stalls_outside_restart"] = stalls
-    rep["ok"] = not player.regress and not stalls and (not r or (r["recovered_s"] <= 30 and r["queue_before"] == r["queue_after"] or
+    rep["audible"] = rep.get("state_at_end") == "on_air" and sum(rep.get("committed", {}).values()) > 3
+    rep["ok"] = rep["audible"] and not player.regress and not stalls and (not r or (r["recovered_s"] <= 30 and r["queue_before"] == r["queue_after"] or
                                                                   set(r["queue_before"]) >= set(r["queue_after"]) and r["recovered_s"] <= 30))
     (a.work / "live-drill.json").write_text(json.dumps(rep, indent=1))
     print(json.dumps(rep, indent=1))

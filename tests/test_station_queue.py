@@ -121,19 +121,20 @@ def test_restart_resumes_the_airing_item_at_its_offset_and_keeps_the_queue(env):
     for sid in "abc":
         add(lib, rc, sid)
     st = new_station(lib, conn, rc)
-    st.enqueue("a", None, "end", 4, "user:u")
-    qb = st.enqueue("b", None, "end", 4, "user:u")["id"]
-    run(st, 20)                                                  # a airing at about 20 s, b committed (locked)
+    ids = {sid: st.enqueue(sid, None, "end", 4, "user:u")["id"] for sid in "abc"}
+    run(st, 22)                                    # b is 1 s in; a is still fading out; c not committed yet
     assert [e["song_id"] for e in st.entries] == ["a", "b"]
-    cursor = st.mixer.cursor
+    st._cursor_at = 0.0
+    st._save_cursor(st._now)                       # the cursor is saved every 2 s; the crash lands just after a save
+    cursor, b_start = st.mixer.cursor, st.entries[1]["placed"].start
     conn2 = stationdb.open_db(st._db_path)
     st2 = station.Station(lib, conn2, Sink(), rc=rendercache.RenderCache(conn2, lib, image_id=IMAGE_ID, render_fn=WavRender(25)))
     r = st2.resume()
-    assert r and r["song_id"] == "a" and abs(r["offset_s"] - (cursor / SR - st.entries[0]["placed"].start / SR)) <= 2.5
-    assert st2.mixer.remaining_s() < 25 - r["offset_s"] + 0.01
-    assert conn2.execute("SELECT state FROM queue WHERE id=?", (qb,)).fetchone()[0] == "queued"      # b back in the queue
-    run(st2, 40)
-    assert [e["song_id"] for e in st2.entries][:2] == ["a", "b"]
+    assert r and r["song_id"] == "b" and abs(r["offset_s"] - (cursor - b_start) / SR) <= 2.5
+    state = lambda sid: conn2.execute("SELECT state FROM queue WHERE id=?", (ids[sid],)).fetchone()[0]
+    assert (state("a"), state("b"), state("c")) == ("aired", "locked", "queued")    # the tail of a is not replayed
+    run(st2, 60)
+    assert [e["song_id"] for e in st2.entries][:2] == ["b", "c"] and not [e for e in st2.entries if e["queue_id"] == ids["a"]]
 
 
 @pytest.fixture
