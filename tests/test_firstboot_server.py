@@ -62,6 +62,16 @@ def call(url, method="GET", body=None):
         return e.code, e.read()
 
 
+def test_sandbox_check_route(server, monkeypatch):
+    srv, base = server
+    code, body = call(base + "/sandbox/check")
+    assert code == 200 and json.loads(body)["ok"] is True and "limits" in json.loads(body)
+    monkeypatch.setenv("DJ_SANDBOX", "on")
+    monkeypatch.setattr("dj.sandbox._bwrap_path", lambda: None)
+    d = json.loads(call(base + "/api/apps/dj/sandbox/check")[1])
+    assert d["ok"] is False and "bubblewrap" in d["detail"]
+
+
 def test_routes(server, bare):
     srv, base = server
     for pre in ("", "/api/apps/dj"):
@@ -84,7 +94,7 @@ def test_manifest_paths_are_guarded_not_public():
     m = json.loads((ROOT / "aw-app.json").read_text())
     assert "routes:public" not in m["permissions"]
     assert all("public_paths" not in r for r in m["contributes"]["routes"])
-    assert [d["route"] for d in m["contributes"]["doctor"]] == ["/engines/check", "/mirror/status", "/station/check"]
+    assert [d["route"] for d in m["contributes"]["doctor"]] == ["/engines/check", "/mirror/status", "/sandbox/check", "/station/check"]
     assert m["runtime"]["env"]["DJ_MIRROR_REMOTE"] == "${config.mirror_remote_url}"
     assert m["config_schema"]["properties"]["mirror_remote_url"]["default"] == ""
     assert not any("token" in k or "secret" in k for k in m["config_schema"]["properties"])

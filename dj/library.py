@@ -8,6 +8,8 @@ Layout under <data>/library (a git worktree, see dj.mirror):
     songs/<id>/revisions/<NNNN>/revision.json   author, provenance, params, seed, source_sha256
     songs/<id>/revisions/<NNNN>/renders.json    latest render per toolchain fingerprint
     songs/<id>/clearance.jsonl               append-only clear / revoke events
+    tools/<id>/meta.json                     music tools: sandboxed Python programs, same shape as songs
+    tools/<id>/revisions/<NNNN>/tool.json + tool.py + revision.json   immutable, hashed like a song revision
     lineups/<slug>.json   history/<yyyy-mm>.jsonl   dj-notes/<session>.md
 
 A revision directory is never modified once written, except renders.json. Every
@@ -132,7 +134,7 @@ class Library:
                 doc = {"schema_version": SCHEMA_VERSION, "station_id": str(uuid.uuid4()), "created_at": _iso()}
                 _write_json(marker, doc)
                 self._touch()
-            for sub in ("songs", "lineups", "history", "dj-notes"):
+            for sub in ("songs", "tools", "lineups", "history", "dj-notes"):
                 (self.root / sub).mkdir(parents=True, exist_ok=True)
             return doc
 
@@ -162,7 +164,7 @@ class Library:
                 raise LibraryError(f"song.json missing {k!r}")
         if song_json["id"] != song_id:
             raise LibraryError("song.json id does not match the song id")
-        if song_json["entry"] not in files:
+        if song_json["entry"] not in files and not (song_json["engine"] == "tool" and song_json["entry"] == "song.json"):
             raise LibraryError(f"entry file {song_json['entry']!r} is not among the files")
         if not provenance or "kind" not in provenance:
             raise LibraryError("provenance.kind is required (original, adapted or external_ref)")
@@ -291,6 +293,109 @@ class Library:
             return False
         return events[-1]["source_sha256"] == dir_source_sha256(d)
 
+    # -- music tools -------------------------------------------------------
+    def tool_dir(self, tool_id: str) -> Path:
+        return self.root / "tools" / check_slug(tool_id, "tool id")
+
+    def tool_revision_dir(self, tool_id: str, revision: int) -> Path:
+        return self.tool_dir(tool_id) / "revisions" / f"{int(revision):04d}"
+
+    def tool_ids(self) -> list[str]:
+        d = self.root / "tools"
+        return sorted(p.name for p in d.iterdir() if (p / "meta.json").is_file()) if d.is_dir() else []
+
+    def tool_meta(self, tool_id: str) -> dict | None:
+        return _read_json(self.tool_dir(tool_id) / "meta.json")
+
+    def tool_revisions(self, tool_id: str) -> list[int]:
+        d = self.tool_dir(tool_id) / "revisions"
+        return sorted(int(p.name) for p in d.iterdir() if p.name.isdigit() and (p / "revision.json").is_file()) if d.is_dir() else []
+
+    def tool_revision_info(self, tool_id: str, revision: int) -> dict | None:
+        return _read_json(self.tool_revision_dir(tool_id, revision) / "revision.json")
+
+    def _write_tool_revision(self, tool_id: str, revision: int, title: str, description: str, source: bytes,
+                             author: dict, note: str, parent: int | None) -> dict:
+        final = self.tool_revision_dir(tool_id, revision)
+        if final.exists():
+            raise LibraryError(f"revision {revision} of tool {tool_id} already exists")
+        if not source.strip():
+            raise LibraryError("tool source is empty")
+        tmp = final.with_name(final.name + ".partial")
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True)
+        (tmp / "tool.py").write_bytes(source)
+        (tmp / "tool.json").write_text(json.dumps({"id": tool_id, "title": title, "description": description,
+                                                   "entry": "tool.py", "language": "python"}, indent=2, sort_keys=True) + "\n")
+        info = {"revision": revision, "parent": parent, "created_at": _iso(), "author": author,
+                "source_sha256": dir_source_sha256(tmp), "note": note}
+        _write_json(tmp / "revision.json", info)
+        os.rename(tmp, final)
+        return info
+
+    def create_tool(self, tool_id: str, title: str, source: bytes, author: dict, description: str = "", note: str = "") -> dict:
+        check_slug(tool_id, "tool id")
+        with self.lock():
+            if (self.tool_dir(tool_id) / "meta.json").exists():
+                raise LibraryError(f"tool {tool_id} already exists")
+            info = self._write_tool_revision(tool_id, 1, title, description, source, author, note, None)
+            _write_json(self.tool_dir(tool_id) / "meta.json", {"id": tool_id, "title": title, "created_at": info["created_at"],
+                                                              "created_by": author, "current_revision": 1})
+            self._touch()
+            return info
+
+    def add_tool_revision(self, tool_id: str, source: bytes, author: dict, title: str | None = None,
+                          description: str = "", note: str = "") -> dict:
+        with self.lock():
+            meta = self.tool_meta(tool_id)
+            if meta is None:
+                raise LibraryError(f"no such tool {tool_id}")
+            parent = self.tool_revisions(tool_id)[-1]
+            info = self._write_tool_revision(tool_id, parent + 1, title or meta["title"], description, source, author, note, parent)
+            meta.update({"current_revision": info["revision"], "title": title or meta["title"]})
+            _write_json(self.tool_dir(tool_id) / "meta.json", meta)
+            self._touch()
+            return info
+
+    def create_tool_song(self, song_json: dict, tool: dict, inputs: list[dict], params: dict, author: dict,
+                         provenance: dict, note: str = "") -> dict:
+        """A song whose engine is a stored tool. The tool revision and every input are pinned by source
+        hash in song.json. An input must be a cleared revision now; the pins keep it what it was."""
+        tid, trev = tool.get("id"), int(tool.get("revision", 0))
+        tinfo = self.tool_revision_info(tid, trev) if tid and self.tool_meta(tid) else None
+        if tinfo is None:
+            raise LibraryError(f"no revision {trev} of tool {tid}")
+        pins = []
+        for i in inputs or []:
+            sid, rev = i.get("song_id"), int(i.get("revision", 0))
+            if self.meta(sid) is None or rev not in self.revisions(sid):
+                raise LibraryError(f"input {sid} revision {rev} does not exist")
+            if not self.is_cleared(sid, rev):
+                raise LibraryError(f"input {sid} revision {rev} is not cleared")
+            pins.append({"song_id": sid, "revision": rev, "source_sha256": dir_source_sha256(self.revision_dir(sid, rev))})
+        doc = {**song_json, "engine": "tool", "entry": "song.json", "params": params or {},
+               "tool": {"id": tid, "revision": trev, "source_sha256": tinfo["source_sha256"]}, "inputs": pins}
+        return self.create_song(doc, {}, author, provenance, note=note, params=params or {})
+
+    def resolve_tool_song(self, song_json: dict) -> tuple[Path, list[tuple[str, int]]]:
+        """(tool revision dir, [(song_id, revision) of each input]) for a tool song, after checking every
+        pin against the files on disk. Raises LibraryError on any mismatch: a tool song never renders from
+        a tool or an input that is not exactly what it was created against."""
+        t = song_json.get("tool") or {}
+        try:
+            d = self.tool_revision_dir(t["id"], t["revision"])
+        except (KeyError, ValueError, TypeError):
+            raise LibraryError("tool song has no tool pin")
+        if not d.is_dir() or dir_source_sha256(d) != t.get("source_sha256"):
+            raise LibraryError(f"tool {t.get('id')} revision {t.get('revision')} is missing or changed")
+        ins = []
+        for i in song_json.get("inputs") or []:
+            rd = self.revision_dir(i["song_id"], i["revision"])
+            if not rd.is_dir() or dir_source_sha256(rd) != i.get("source_sha256"):
+                raise LibraryError(f"input {i['song_id']} revision {i['revision']} is missing or changed")
+            ins.append((i["song_id"], int(i["revision"])))
+        return d, ins
+
     # -- lineups -----------------------------------------------------------
     def save_lineup(self, slug: str, name: str, author: str, entries: list[dict]) -> dict:
         check_slug(slug, "lineup slug")
@@ -364,4 +469,4 @@ class Library:
         songs = self.song_ids()
         return {"initialised": self.marker() is not None, "station_id": (self.marker() or {}).get("station_id"),
                 "songs": len(songs), "revisions": sum(len(self.revisions(s)) for s in songs),
-                "lineups": len(self.lineup_slugs())}
+                "lineups": len(self.lineup_slugs()), "tools": len(self.tool_ids())}

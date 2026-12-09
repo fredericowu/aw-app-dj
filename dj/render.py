@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from dj import checks, engines
+from dj import checks, engines, library, sandbox
 
 DEFAULT_ASSETS = Path("/opt/dj/assets")
 REQUIRED = ("id", "title", "engine", "entry", "seed")
@@ -54,18 +54,41 @@ def _atomic_write(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
-def render(song_dir: Path, out_dir: Path, assets: Path = DEFAULT_ASSETS) -> dict:
+def stage(song_dir: Path, work: Path, tool_dir: Path | None = None, inputs: list[Path] | None = None) -> Path:
+    """Copy the song (and, for a tool song, the tool and the cached renders of its inputs) into the
+    scratch area. The sandbox sees only the scratch area, so the engine is handed this copy."""
+    dst = work / "src"
+    shutil.copytree(song_dir, dst, ignore=shutil.ignore_patterns("revision.json", "renders.json"))
+    if tool_dir is not None:
+        shutil.copytree(tool_dir, dst / "_tool", ignore=shutil.ignore_patterns("revision.json"))
+    names = []
+    for i, wav in enumerate(inputs or []):
+        (dst / "_inputs").mkdir(exist_ok=True)
+        shutil.copyfile(wav, dst / "_inputs" / f"{i}.wav")
+        names.append(str(dst / "_inputs" / f"{i}.wav"))
+    if tool_dir is not None:
+        (dst / "_inputs.json").write_text(json.dumps(names))
+    return dst
+
+
+def render(song_dir: Path, out_dir: Path, assets: Path = DEFAULT_ASSETS, tool_dir: Path | None = None,
+           inputs: list[Path] | None = None) -> dict:
     song = load_song(song_dir)
+    source_sha = library.dir_source_sha256(song_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     report = {"song_id": song["id"], "title": song["title"], "engine": song["engine"],
               "engine_version": engines.versions(song["engine"]), "seed": song["seed"],
-              "pass": False, "reason": []}
+              "pass": False, "reason": [], "sandboxed": False}
     t0 = time.monotonic()
     work = Path(tempfile.mkdtemp(prefix=f"dj-{song['id']}-"))
     wav_path = out_dir / f"{song['id']}.wav"
     try:
         try:
-            raw = engines.ENGINES[song["engine"]](song, song_dir, work, assets)
+            if song["engine"] == "tool" and tool_dir is None:
+                raise engines.EngineError("tool song rendered without its tool")
+            staged = stage(song_dir, work, tool_dir, inputs)
+            with sandbox.render_context(source_sha):
+                raw = engines.ENGINES[song["engine"]](song, staged, work, assets)
             x, sr = sf.read(raw, dtype="float64", always_2d=True)
             if x.shape[1] == 1:
                 x = np.repeat(x, 2, axis=1)
@@ -75,6 +98,7 @@ def render(song_dir: Path, out_dir: Path, assets: Path = DEFAULT_ASSETS) -> dict
             pcm = checks.to_pcm16(x * 10 ** (gain_db / 20))
             stats = checks.analyse(pcm, sr)
             stats["gain_db_applied"] = round(gain_db, 3)
+            report["sandboxed"] = sandbox.last_run_sandboxed()
             report.update(stats)
             reasons = checks.verdict(stats)
             report["reason"] = reasons

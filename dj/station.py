@@ -186,7 +186,8 @@ class Station:
         """One background render on its own connection and cache. A failure marks the queued items failed, with the reason."""
         ok, why = False, ""
         try:
-            got = rc.get_or_render(*key)
+            who = conn.execute("SELECT requested_by FROM queue WHERE song_id=? AND revision=? ORDER BY id DESC LIMIT 1", key).fetchone()
+            got = rc.get_or_render(*key, requested_by=(who["requested_by"] if who else None) or "station")
             ok, why = bool(got.get("path")), str((got.get("report") or {}).get("reason") or "render failed")
         except Exception as e:
             why = f"{type(e).__name__}: {e}"

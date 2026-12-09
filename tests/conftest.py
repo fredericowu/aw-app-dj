@@ -36,6 +36,12 @@ class FakeRender:
         return rep
 
 
+@pytest.fixture(autouse=True)
+def _no_sandbox_by_default(monkeypatch):
+    """Unit tests run on hosts with no bubblewrap; tests of the sandbox itself turn it back on."""
+    monkeypatch.setenv("DJ_SANDBOX", "off")
+
+
 @pytest.fixture
 def lib(tmp_path):
     lb = library.Library(tmp_path / "data")

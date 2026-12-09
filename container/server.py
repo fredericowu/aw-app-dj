@@ -11,12 +11,12 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from dj import firstboot, httpapi, library, mirror, station, station_api, stationdb, hls
+from dj import firstboot, httpapi, library, mirror, renderjobs, sandbox, station, station_api, stationdb, hls
 
 DATA = firstboot.DEFAULTS["data"]
 CREDENTIAL_LIMIT = 4096
 
-STATE = {"lib": None, "mirror": None, "conn": None, "station": None}
+STATE = {"lib": None, "mirror": None, "conn": None, "station": None, "jobs": None}
 ROUTER = httpapi.Router()
 
 
@@ -34,6 +34,10 @@ def _ok(req):
 
 def _engines(req):
     req.send_json(200, firstboot.check(DATA))
+
+
+def _sandbox_check(req):
+    req.send_json(200, sandbox.check())
 
 
 def _library_status(req):
@@ -62,6 +66,7 @@ def _mirror_post(req):
 for _p in ("/healthz", "/", "/public/ping"):
     ROUTER.add("GET", _p, _ok)
 ROUTER.add("GET", "/engines/check", _engines)
+ROUTER.add("GET", "/sandbox/check", _sandbox_check)
 ROUTER.add("GET", "/library/status", _library_status)
 ROUTER.add("GET", "/mirror/status", _mirror_status)
 ROUTER.add("POST", "/mirror/credential", _mirror_post)
@@ -97,11 +102,24 @@ def _first_boot():
             pass
 
 
+def _non_dumpable() -> None:
+    """No /proc/<pid>/mem or ptrace for another process of this uid: the mirror token lives in this process."""
+    try:
+        import ctypes
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)    # PR_SET_DUMPABLE
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
+    _non_dumpable()
     init_state(DATA, os.environ.get("DJ_MIRROR_REMOTE", ""), os.environ.get("DJ_MIRROR_BRANCH", "main") or "main")
     threading.Thread(target=_first_boot, daemon=True).start()
     threading.Thread(target=mirror.loop, args=(STATE["mirror"], 30.0), daemon=True).start()
     # opened only after init_state has returned (migrations done); the station has its own connection
     STATE["station"] = station.Station(STATE["lib"], stationdb.open_db(DATA / "station.db"), hls.Hls(DATA / "hls"))
     STATE["station"].start()
+    STATE["jobs"] = renderjobs.RenderJobs(STATE["lib"], DATA / "station.db", image_id=STATE["station"].rc.image_id,
+                                          assets=STATE["station"].rc.assets)
+    STATE["jobs"].start()
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
