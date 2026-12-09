@@ -1,0 +1,17 @@
+{
+  "id": "copper-wire",
+  "title": "Copper Wire",
+  "engine": "scsynth",
+  "entry": "song.py",
+  "params": {},
+  "seed": 20261211,
+  "target_duration_s": 60,
+  "bpm": 96,
+  "key": "A minor",
+  "hook": "A sliding sub-bass riff (root, root, minor third, fifth, fourth, third, root, minor seventh, fifth) is the tune: it repeats on each chord of Am-C-G-Dm and a detuned saw doubles it two octaves up in the drop.",
+  "provenance": {
+    "kind": "original",
+    "created_by": {"agent_slug": "coder", "run_id": "30c582238bd4458a8f58ac1082dc36f9"}
+  },
+  "cleared_for_broadcast": false
+}

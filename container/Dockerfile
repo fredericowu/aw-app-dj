@@ -1,7 +1,66 @@
-FROM python:3.12-slim
+# syntax=docker/dockerfile:1
+# Build context is the repository root:  docker build -f container/Dockerfile .
+#
+# Four offline engines (Csound, Python/FluidSynth/Pedalboard, Strudel, scsynth)
+# in one image. The last build stage renders every seed song with the network
+# disabled and runs the checks, so an image whose engines cannot render offline
+# does not build. Nothing here is pushed anywhere (see .github/workflows/release.yml).
+
+FROM ubuntu:24.04 AS engines
+ENV DEBIAN_FRONTEND=noninteractive
+# supercollider-server only: scsynth, never supercollider-language (QtWebEngine).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates curl xz-utils ffmpeg libpipewire-0.3-0t64 libatomic1 \
+        csound fluidsynth libfluidsynth3 supercollider-server python3 python3-venv \
+ && rm -rf /var/lib/apt/lists/*
+
+# Node 22 from the official tarball, sha256-verified.
+ARG NODE_VERSION=22.23.5
+ARG NODE_SHA256=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
+RUN curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+ && echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c - \
+ && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
+ && rm /tmp/node.tar.xz
+
+# Python venv, every package pinned.
+COPY requirements.txt /tmp/requirements.txt
+RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt
+ENV PATH=/opt/venv/bin:$PATH
+
+# Strudel: package-lock + npm ci.
+WORKDIR /app/strudel-harness
+COPY strudel-harness/package.json strudel-harness/package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+
+# GeneralUser GS from a pinned commit (not main), sha256-verified, licence shipped.
+ARG GUGS_COMMIT=684543d5e5efaef08d02be50dcda8d552478fa60
+ARG GUGS_SF2_SHA256=9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe
+ARG GUGS_LICENSE_SHA256=7b32efefdf95ce38a043799f0659853ddc00fbaa14d8c50f0aca16b9b8b405be
+RUN mkdir -p /opt/dj/assets \
+ && curl -fsSL -o /opt/dj/assets/GeneralUser-GS.sf2 "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/${GUGS_COMMIT}/GeneralUser-GS.sf2" \
+ && echo "${GUGS_SF2_SHA256}  /opt/dj/assets/GeneralUser-GS.sf2" | sha256sum -c - \
+ && curl -fsSL -o /opt/dj/assets/GeneralUser-GS-LICENSE.txt "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/${GUGS_COMMIT}/documentation/LICENSE.txt" \
+ && echo "${GUGS_LICENSE_SHA256}  /opt/dj/assets/GeneralUser-GS-LICENSE.txt" | sha256sum -c - \
+ && dpkg-query -W -f='${Package} ${Version}\n' csound fluidsynth libfluidsynth3 supercollider-server ffmpeg libpipewire-0.3-0t64 > /opt/dj/assets/apt-versions.txt \
+ && node -v > /opt/dj/assets/node-version.txt
+
+# Application code.
+COPY strudel-harness/render.mjs /app/strudel-harness/render.mjs
+COPY dj /app/dj
+COPY songs /app/songs
+COPY container/server.py /app/server.py
+ENV PYTHONPATH=/app
+WORKDIR /app
+
+# Render the seed set with NO network and run the checks. A failure fails the build.
+FROM engines AS baked
+RUN --network=none python -m dj.seedset /app/songs /opt/dj/baked --assets /opt/dj/assets
+
+FROM engines AS final
+COPY --from=baked /opt/dj/baked /opt/dj/baked
+RUN chmod -R a+rX /opt/dj /app
 LABEL org.opencontainers.image.source="https://github.com/fredericowu/aw-app-dj" \
       org.opencontainers.image.licenses="GPL-3.0-or-later"
-COPY server.py /app/server.py
 USER 65534
 EXPOSE 8080
 CMD ["python", "/app/server.py"]

@@ -1,0 +1,115 @@
+"""The render contract: song directory in, output directory out.
+
+    python -m dj.render <song_dir> <out_dir> [--assets DIR]
+
+Writes <song-id>.wav (44.1 kHz stereo 16-bit) and <song-id>.render.json. The WAV
+is written only when every check passes. Exit status is 0 on pass, 1 on any
+failure (engine error or failed check), 2 on a malformed song. Needs no
+environment variable and no network.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from dj import checks, engines
+
+DEFAULT_ASSETS = Path("/opt/dj/assets")
+REQUIRED = ("id", "title", "engine", "entry", "seed", "cleared_for_broadcast")
+
+
+def load_song(song_dir: Path) -> dict:
+    song = json.loads((song_dir / "song.json").read_text())
+    missing = [k for k in REQUIRED if k not in song]
+    if missing:
+        raise ValueError(f"song.json missing {missing}")
+    if song["engine"] not in engines.ENGINES:
+        raise ValueError(f"unknown engine {song['engine']!r}")
+    if not (song_dir / song["entry"]).is_file():
+        raise ValueError(f"entry file {song['entry']!r} not found")
+    return song
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def render(song_dir: Path, out_dir: Path, assets: Path = DEFAULT_ASSETS) -> dict:
+    song = load_song(song_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report = {"song_id": song["id"], "title": song["title"], "engine": song["engine"],
+              "engine_version": engines.versions(song["engine"]), "seed": song["seed"],
+              "cleared_for_broadcast": song["cleared_for_broadcast"], "pass": False, "reason": []}
+    t0 = time.monotonic()
+    work = Path(tempfile.mkdtemp(prefix=f"dj-{song['id']}-"))
+    wav_path = out_dir / f"{song['id']}.wav"
+    try:
+        try:
+            raw = engines.ENGINES[song["engine"]](song, song_dir, work, assets)
+            x, sr = sf.read(raw, dtype="float64", always_2d=True)
+            if x.shape[1] == 1:
+                x = np.repeat(x, 2, axis=1)
+            if sr != 44100:
+                raise engines.EngineError(f"engine wrote {sr} Hz, expected 44100")
+            gain_db = checks.normalise_gain_db(x, sr)
+            pcm = checks.to_pcm16(x * 10 ** (gain_db / 20))
+            stats = checks.analyse(pcm, sr)
+            stats["gain_db_applied"] = round(gain_db, 3)
+            report.update(stats)
+            reasons = checks.verdict(stats)
+            report["reason"] = reasons
+            report["pass"] = not reasons
+            if report["pass"]:
+                sf.write(str(wav_path) + ".tmp.wav", pcm, sr, subtype="PCM_16")
+                os.replace(str(wav_path) + ".tmp.wav", wav_path)
+                report["sha256"] = _sha256(wav_path)
+        except (engines.EngineError, ValueError) as e:
+            report["reason"] = [str(e)]
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if not report["pass"] and wav_path.exists():
+        wav_path.unlink()   # never leave a stale file next to a failing report
+    report["wall_time_s"] = round(time.monotonic() - t0, 2)
+    report["reason"] = "; ".join(report["reason"]) if report["reason"] else "ok"
+    _atomic_write(out_dir / f"{song['id']}.render.json",
+                  (json.dumps(report, indent=2) + "\n").encode())
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="dj.render")
+    ap.add_argument("song_dir", type=Path)
+    ap.add_argument("out_dir", type=Path)
+    ap.add_argument("--assets", type=Path, default=DEFAULT_ASSETS)
+    a = ap.parse_args(argv)
+    try:
+        rep = render(a.song_dir, a.out_dir, a.assets)
+    except (ValueError, OSError, json.JSONDecodeError) as e:
+        print(f"malformed song: {e}", file=sys.stderr)
+        return 2
+    print(json.dumps({k: rep.get(k) for k in ("song_id", "engine", "pass", "reason", "duration_s", "peak_dbfs", "loudness_lufs", "wall_time_s")}))
+    return 0 if rep["pass"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

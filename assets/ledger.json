@@ -1,0 +1,31 @@
+{
+  "purpose": "Everything third-party that is baked into the image or its renders, for the rights review in card 07. Nothing here is cleared for public release yet.",
+  "updated": "2026-12-09",
+  "assets": [
+    {
+      "name": "GeneralUser GS",
+      "kind": "soundfont (samples)",
+      "version": "v2.0.3 (repository documentation r6)",
+      "source": "https://github.com/mrbumpy409/GeneralUser-GS",
+      "pinned_commit": "684543d5e5efaef08d02be50dcda8d552478fa60",
+      "file": "GeneralUser-GS.sf2",
+      "sha256": "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe",
+      "licence": "GeneralUser GS License v2.0",
+      "licence_text": "documentation/LICENSE.txt at the pinned commit",
+      "licence_text_sha256": "7b32efefdf95ce38a043799f0659853ddc00fbaa14d8c50f0aca16b9b8b405be",
+      "licence_summary": "Free use for music creation, private or commercial; the bank may be used in software projects and redistributed. The author states the contained samples were taken from freely available banks and cannot guarantee every sample's origin.",
+      "shipped_as": "/opt/dj/assets/GeneralUser-GS.sf2 and GeneralUser-GS-LICENSE.txt in the image; not in this repository",
+      "used_by": ["dotted-lanterns (python engine)"],
+      "review_status": "unreviewed: card 07 decides. Runner-up if it cannot be cleared: FluidR3_GM from apt."
+    }
+  ],
+  "engines": [
+    {"name": "Csound", "source": "ubuntu 24.04 apt: csound", "licence": "LGPL-2.1-or-later (per Debian package)"},
+    {"name": "FluidSynth", "source": "ubuntu 24.04 apt: fluidsynth, libfluidsynth3", "licence": "LGPL-2.1-or-later (per Debian package)"},
+    {"name": "SuperCollider server (scsynth)", "source": "ubuntu 24.04 apt: supercollider-server", "licence": "GPL-2.0-or-later (per Debian package)"},
+    {"name": "Strudel", "source": "npm: @strudel/* (versions in strudel-harness/package-lock.json)", "licence": "AGPL-3.0-or-later; the harness that wraps it lives in strudel-harness/ under AGPL-3.0"},
+    {"name": "Python packages", "source": "requirements.txt (pinned)", "licence": "each package's own licence; pedalboard is GPL-3.0"},
+    {"name": "Node.js", "source": "nodejs.org official tarball, sha256-verified in container/Dockerfile", "licence": "MIT"}
+  ],
+  "note": "Exact apt package versions of the built image are written to /opt/dj/assets/apt-versions.txt at build time."
+}

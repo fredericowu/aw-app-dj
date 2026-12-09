@@ -1,8 +1,17 @@
+# DISABLED ON PUSH until card 07 (Agents FM 07: rights, audition and public release).
+#
+# This workflow used to run on every push to master. Its `publish` job pushes an
+# image to ghcr.io BEFORE any secret check, and its `release` job lists the app in
+# the public marketplace catalog once MARKETPLACE_SYNC_TOKEN exists. The image now
+# carries a soundfont and rendered audio, so nothing may publish it until rights are
+# cleared and the owner has auditioned the songs. Card 07 restores the push trigger
+# and makes `publish` also push a :v<version> tag.
+#
+# Until then the only way to run it is workflow_dispatch by hand. Do not.
+
 name: Release
 
 on:
-  push:
-    branches: [master]
   workflow_dispatch:
     inputs:
       bump:

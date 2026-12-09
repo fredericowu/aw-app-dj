@@ -9,7 +9,9 @@ GNU General Public License, version 3 or (at your option) any later version
 
 The directory strudel-harness/ is licensed under the GNU Affero General Public
 License, version 3 (AGPL-3.0). See strudel-harness/LICENSE. It is reserved for
-code that wraps or derives from Strudel (https://strudel.cc, AGPL-3.0). It is
-empty in this release.
+code that wraps or derives from Strudel (https://strudel.cc, AGPL-3.0). It
+holds the offline render harness (render.mjs).
 
-No music, samples or other audio assets are distributed with this repository.
+This repository carries the source of four seed songs (songs/) but no rendered
+audio and no sample or soundfont files. The image fetches the GeneralUser GS
+soundfont at build time from a pinned commit; see assets/ledger.json.

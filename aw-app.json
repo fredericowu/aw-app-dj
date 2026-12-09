@@ -3,23 +3,33 @@
   "id": "dj",
   "name": "DJ",
   "version": "0.1.0",
-  "description": "A DJ for your workspace. Early skeleton: installs a small service and registers its routes; the mixer and the DJ agent land in later releases.",
+  "description": "A DJ for your workspace. Early release: one image with four offline music engines (Csound, Python, Strudel, SuperCollider) and four seed songs, rendered on first boot with an engine health check. The mixer and the DJ agent land in later releases.",
   "icon": "music",
   "tier": "container",
   "requires_ui_refresh": true,
   "publisher": "Frederico Wu",
   "resource_estimate": {
-    "cpu": "low",
-    "memory": "~64 MB",
-    "disk": "low"
+    "cpu": "medium",
+    "memory": "~2 GB",
+    "disk": "~2.5 GB image plus rendered songs"
   },
   "runtime": {
     "image": "ghcr.io/fredericowu/aw-app-dj:latest",
     "port": 8080,
     "resources": {
-      "cpus": 0.5,
-      "mem_mb": 256
-    }
+      "cpus": 2,
+      "mem_mb": 2048
+    },
+    "volumes": [
+      {
+        "source": "$AW_APP_DATA",
+        "target": "/data",
+        "mode": "rw"
+      }
+    ],
+    "run_flags_needed": [
+      "--user=${data.uid}:${data.gid}"
+    ]
   },
   "permissions": [
     "containers:manage",
@@ -37,7 +47,13 @@
         ]
       }
     ],
-    "agents": {}
+    "agents": {},
+    "doctor": [
+      {
+        "label": "DJ engines",
+        "route": "/engines/check"
+      }
+    ]
   },
   "dependencies": {},
   "migrations": {}

@@ -1,0 +1,17 @@
+{
+  "id": "dotted-lanterns",
+  "title": "Dotted Lanterns",
+  "engine": "python",
+  "entry": "song.py",
+  "params": {},
+  "seed": 20261209,
+  "target_duration_s": 60,
+  "bpm": 96,
+  "key": "A minor",
+  "hook": "A dotted 3+3+2 rising chord-tone triplet on vibraphone, restated on each bar's chord (Am9, G6/9, Fmaj7, Em7) and chased by a dotted-eighth echo, over a garage two-step kick.",
+  "provenance": {
+    "kind": "original",
+    "created_by": {"agent_slug": "coder", "run_id": "30c582238bd4458a8f58ac1082dc36f9"}
+  },
+  "cleared_for_broadcast": false
+}
