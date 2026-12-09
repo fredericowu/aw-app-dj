@@ -11,19 +11,13 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from dj import firstboot, library, mirror, stationdb
+from dj import firstboot, httpapi, library, mirror, station, station_api, stationdb, hls
 
 DATA = firstboot.DEFAULTS["data"]
-# Skeleton paths are kept exactly as they were; nothing public is added or changed here.
-OK_PATHS = {"/healthz", "/", "/public/ping", "/api/apps/dj/public/ping"}
-PREFIX = "/api/apps/dj"
-# Guarded: under /api/apps/dj and NOT in public_paths, so the edge requires a session.
-ENGINE_CHECK = {"/engines/check", PREFIX + "/engines/check"}
-GET_ROUTES = {"/library/status", "/mirror/status"}
-POST_ROUTES = {"/mirror/credential", "/mirror/sync"}
 CREDENTIAL_LIMIT = 4096
 
-STATE = {"lib": None, "mirror": None, "conn": None}
+STATE = {"lib": None, "mirror": None, "conn": None, "station": None}
+ROUTER = httpapi.Router()
 
 
 def init_state(data: Path, remote: str = "", branch: str = "main") -> dict:
@@ -34,47 +28,59 @@ def init_state(data: Path, remote: str = "", branch: str = "main") -> dict:
     return STATE
 
 
-def _norm(path: str) -> str:
-    return path[len(PREFIX):] if path.startswith(PREFIX + "/") else path
+def _ok(req):
+    req.send_json(200, {"ok": True, "app": "dj"})
+
+
+def _engines(req):
+    req.send_json(200, firstboot.check(DATA))
+
+
+def _library_status(req):
+    req.send_json(200, STATE["lib"].status()) if STATE["lib"] else req.send_json(404, {"error": "not found"})
+
+
+def _mirror_status(req):
+    req.send_json(200, STATE["mirror"].status()) if STATE["mirror"] else req.send_json(404, {"error": "not found"})
+
+
+def _mirror_post(req):
+    if not STATE["mirror"]:
+        return req.send_json(404, {"error": "not found"})
+    if req.path == "/mirror/credential":
+        if req.length() > CREDENTIAL_LIMIT:
+            return req.send_json(413, {"error": "body too large"})
+        STATE["mirror"].arm(req.body(CREDENTIAL_LIMIT).decode("utf-8", "ignore"))
+        threading.Thread(target=STATE["mirror"].tick, kwargs={"force": True}, daemon=True).start()
+        return req.send_json(204)
+    if req.length():
+        req.body(CREDENTIAL_LIMIT)
+    req.send_json(200, STATE["mirror"].tick(force=True))
+
+
+# Skeleton paths are kept exactly as they were; nothing public is added or changed here.
+for _p in ("/healthz", "/", "/public/ping"):
+    ROUTER.add("GET", _p, _ok)
+ROUTER.add("GET", "/engines/check", _engines)
+ROUTER.add("GET", "/library/status", _library_status)
+ROUTER.add("GET", "/mirror/status", _mirror_status)
+ROUTER.add("POST", "/mirror/credential", _mirror_post)
+ROUTER.add("POST", "/mirror/sync", _mirror_post)
+station_api.register(ROUTER, lambda: STATE["station"])
 
 
 class Handler(BaseHTTPRequestHandler):
-    def _send(self, code, body=None):
-        data = b"" if body is None else json.dumps(body).encode()
-        self.send_response(code)
-        if body is not None:
-            self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
     def do_GET(self):
-        path = self.path.split("?")[0]
-        if path in ENGINE_CHECK:
-            return self._send(200, firstboot.check(DATA))
-        if path in OK_PATHS:
-            return self._send(200, {"ok": True, "app": "dj"})
-        n = _norm(path)
-        if n == "/library/status" and STATE["lib"]:
-            return self._send(200, STATE["lib"].status())
-        if n == "/mirror/status" and STATE["mirror"]:
-            return self._send(200, STATE["mirror"].status())
-        self._send(404, {"error": "not found"})
+        ROUTER.dispatch(self, "GET")
+
+    def do_HEAD(self):
+        ROUTER.dispatch(self, "HEAD")
 
     def do_POST(self):
-        n = _norm(self.path.split("?")[0])
-        if n not in POST_ROUTES or not STATE["mirror"]:
-            return self._send(404, {"error": "not found"})
-        length = int(self.headers.get("Content-Length") or 0)
-        if n == "/mirror/credential":
-            if length > CREDENTIAL_LIMIT:
-                return self._send(413, {"error": "body too large"})
-            STATE["mirror"].arm(self.rfile.read(length).decode("utf-8", "ignore"))
-            threading.Thread(target=STATE["mirror"].tick, kwargs={"force": True}, daemon=True).start()
-            return self._send(204)
-        if length:
-            self.rfile.read(min(length, CREDENTIAL_LIMIT))
-        self._send(200, STATE["mirror"].tick(force=True))
+        ROUTER.dispatch(self, "POST")
+
+    def do_DELETE(self):
+        ROUTER.dispatch(self, "DELETE")
 
     def log_message(self, *a):
         pass
@@ -95,4 +101,7 @@ if __name__ == "__main__":
     init_state(DATA, os.environ.get("DJ_MIRROR_REMOTE", ""), os.environ.get("DJ_MIRROR_BRANCH", "main") or "main")
     threading.Thread(target=_first_boot, daemon=True).start()
     threading.Thread(target=mirror.loop, args=(STATE["mirror"], 30.0), daemon=True).start()
+    # opened only after init_state has returned (migrations done); the station has its own connection
+    STATE["station"] = station.Station(STATE["lib"], stationdb.open_db(DATA / "station.db"), hls.Hls(DATA / "hls"))
+    STATE["station"].start()
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()

@@ -60,3 +60,26 @@ def bare(tmp_path):
     p = tmp_path / "remote.git"
     git(tmp_path, "init", "-q", "--bare", "-b", "main", str(p))
     return p
+
+
+class WavRender:
+    """Stand-in renderer that writes a real short 44.1 kHz stereo WAV (a tone per song) and a passing report."""
+    def __init__(self, seconds=30.0, ok=True):
+        self.seconds, self.ok, self.calls = seconds, ok, 0
+
+    def __call__(self, song_dir, out_dir, assets=None):
+        import numpy as np
+        import soundfile as sf
+        self.calls += 1
+        song = json.loads((song_dir / "song.json").read_text())
+        out_dir.mkdir(parents=True, exist_ok=True)
+        wav = out_dir / f"{song['id']}.wav"
+        t = np.arange(int(self.seconds * 44100)) / 44100
+        f = 220 + 55 * (sum(map(ord, song["id"])) % 7)
+        x = 0.25 * np.sin(2 * np.pi * f * t)
+        sf.write(str(wav), np.stack([x, x], axis=1), 44100, subtype="PCM_16")
+        rep = {"song_id": song["id"], "engine": song["engine"], "engine_version": {}, "seed": song["seed"], "pass": self.ok,
+               "reason": "ok" if self.ok else "boom", "duration_s": self.seconds, "loudness_lufs": -16.0, "peak_dbfs": -12.0,
+               "sha256": hashlib.sha256(wav.read_bytes()).hexdigest(), "wall_time_s": 0.1}
+        (out_dir / f"{song['id']}.render.json").write_text(json.dumps(rep))
+        return rep

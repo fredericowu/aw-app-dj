@@ -70,6 +70,14 @@ jobs:
           cp data/engine-report.json reports/first-boot-report.json
       - name: Restore drill with --network none (bare repo inside the container)
         run: docker run --rm --network none dj-image:ci python -m dj.drill | tee reports/restore-drill.txt
+      - name: Station set (four cleared seeds through the real mixer and real ffmpeg, --network none)
+        run: |
+          set -o pipefail
+          mkdir -p reports/station
+          rc=0
+          docker run --name dj-set --network none dj-image:ci python -m dj.stationset --out /tmp/set | tee reports/station-set.txt || rc=$?
+          docker cp dj-set:/tmp/set/. reports/station || true
+          exit $rc
       - name: Image id and fingerprint
         run: docker run --rm dj-image:ci cat /opt/dj/assets/image-id.json | tee reports/image-id.json
       - uses: actions/upload-artifact@v4

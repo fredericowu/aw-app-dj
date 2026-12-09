@@ -40,16 +40,12 @@
     "containers:manage",
     "fs:workspace-data",
     "routes:register",
-    "routes:public",
     "agents:contribute"
   ],
   "contributes": {
     "routes": [
       {
-        "prefix": "/api/apps/dj",
-        "public_paths": [
-          "/api/apps/dj/public/ping"
-        ]
+        "prefix": "/api/apps/dj"
       }
     ],
     "agents": {},
@@ -61,6 +57,10 @@
       {
         "label": "DJ library mirror",
         "route": "/mirror/status"
+      },
+      {
+        "label": "DJ station",
+        "route": "/station/check"
       }
     ]
   },
