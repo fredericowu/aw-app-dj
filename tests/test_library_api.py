@@ -180,6 +180,22 @@ def test_ui_avoids_core_reserved_prefixes():
         assert not (sub == r or sub.startswith(r + "/")), (src, r)
 
 
+def test_no_route_lies_under_core_reserved_prefixes():
+    """Every route the app registers, not just the window URL, stays clear of core's reserved prefixes (incl. /ui/)."""
+    from dj import dj_api, station_api
+    router = httpapi.Router()
+    none = lambda: None   # noqa: E731 - getters are only called when a request is served
+    station_api.register(router, none)
+    dj_api.register(router, none)
+    library_api.register(router, none, none, none)
+    ui.register(router)
+    paths = [p for _, p in router.exact] + [p for _, p, _ in router.prefixes]
+    assert "/panel/" in paths
+    for p in paths:
+        for r in ("/ui", "/config", "/install-status", "/versions", "/update"):
+            assert not (p == r or p.startswith(r + "/")), (p, r)
+
+
 def test_resolve_refuses_traversal(tmp_path):
     (tmp_path / "vendor").mkdir()
     (tmp_path / "index.html").write_text("x")
