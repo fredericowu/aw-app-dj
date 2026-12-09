@@ -88,6 +88,16 @@ class RenderCache:
         report = json.loads((self.renders / row["path"] / f"{song_id}.render.json").read_text())
         return {"hit": True, "path": wav, "report": report}
 
+    def peek(self, song_id: str, revision: int) -> dict | None:
+        """The index row for a revision's current source, without hashing the audio or touching the LRU clock
+        (the library view polls this; lookup() is the integrity check). None when nothing is cached."""
+        try:
+            sha = libmod.dir_source_sha256(self.lib.revision_dir(song_id, revision))
+        except (libmod.LibraryError, OSError):
+            return None
+        row = self._row(song_id, revision, sha)
+        return dict(row) if row is not None else None
+
     def _tool_stage(self, rev_dir: Path, depth: int = 0) -> dict:
         """For a tool song: its pinned tool directory and the cached renders of its inputs (rendered first,
         outside the exclusive lock). Raises LibraryError, or returns {"error": reason} when an input will not render."""

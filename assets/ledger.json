@@ -17,6 +17,19 @@
       "shipped_as": "/opt/dj/assets/GeneralUser-GS.sf2 and GeneralUser-GS-LICENSE.txt in the image; not in this repository",
       "used_by": ["dotted-lanterns (python engine)"],
       "review_status": "unreviewed: card 07 decides. Runner-up if it cannot be cleared: FluidR3_GM from apt."
+    },
+    {
+      "name": "hls.js",
+      "kind": "JavaScript library (browser HLS player)",
+      "version": "1.7.5",
+      "source": "https://www.npmjs.com/package/hls.js (npm tarball hls.js-1.7.5.tgz, dist/hls.min.js, unmodified)",
+      "file": "hls-1.7.5.min.js",
+      "sha256": "99a4302fc2142d36c221ab34a88a0804efe1f4670b4420da8e2a712f4f77d85a",
+      "licence": "Apache-2.0",
+      "licence_text": "container/ui/vendor/hls.js-LICENSE.txt",
+      "shipped_as": "container/ui/vendor/hls-1.7.5.min.js, served by the app to the operator window only",
+      "used_by": ["Agents FM operator window (card 06)"],
+      "review_status": "unreviewed: card 07 decides."
     }
   ],
   "engines": [

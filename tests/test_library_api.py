@@ -1,0 +1,203 @@
+"""Library read routes, operator clearance, preview and the static UI (Agents FM 06, slice A)."""
+import hashlib
+import json
+import re
+import stat
+import threading
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from dj import httpapi, library, library_api, preview, rendercache, stationdb, ui
+from tests.conftest import AUTHOR, IMAGE_ID, PROV, FakeRender, song_json
+
+ROOT = Path(__file__).resolve().parent.parent
+UI = ROOT / "container" / "ui"
+FAKE_FFMPEG = "#!/bin/sh\nfor a; do last=$a; done\nhead -c 4000 /dev/zero > \"$last\"\n"
+
+
+class Stub:
+    def __init__(self, rc):
+        self.rc = rc
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    ff = tmp_path / "ffmpeg"
+    ff.write_text(FAKE_FFMPEG)
+    ff.chmod(ff.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("DJ_FFMPEG", str(ff))
+    lib = library.Library(tmp_path / "d")
+    lib.init()
+    conn = stationdb.open_db(tmp_path / "d" / "station.db")
+    rc = rendercache.RenderCache(conn, lib, image_id=IMAGE_ID, render_fn=FakeRender())
+    lib.create_song(song_json("a"), {"song.py": b"print('hi')\n", "blob.bin": b"\xff\xfe\x00"}, AUTHOR, PROV, note="n1")
+    lib.create_song(song_json("b", engine="csound"), {"song.py": b"x"}, AUTHOR, PROV)
+    router = httpapi.Router()
+    library_api.register(router, lambda: lib, lambda: Stub(rc))
+    ui.register(router)
+
+    class H:
+        def do_GET(s): router.dispatch(s, "GET")
+        do_HEAD = lambda s: router.dispatch(s, "HEAD")
+        def do_POST(s): router.dispatch(s, "POST")
+        def log_message(s, *a): pass
+
+    from http.server import BaseHTTPRequestHandler
+    handler = type("Handler", (H, BaseHTTPRequestHandler), {})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield lib, rc, f"http://127.0.0.1:{httpd.server_port}/api/apps/dj"
+    httpd.shutdown()
+
+
+def call(url, method="GET", body=None, headers=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, r.read(), r.headers
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), e.headers
+
+
+def who(sub="7"):
+    return {"x-aw-identity-sub": sub}
+
+
+def test_list_and_detail(env):
+    lib, rc, base = env
+    code, body, _ = call(base + "/library/songs")
+    songs = {s["id"]: s for s in json.loads(body)["songs"]}
+    assert code == 200 and set(songs) == {"a", "b"} and songs["b"]["engine"] == "csound"
+    r = songs["a"]["revisions"][0]
+    assert r["revision"] == 1 and r["cleared"] is False and r["rendered"] is False and r["provenance_kind"] == "original"
+    assert len(r["source_sha256"]) == 64 and r["author"] == AUTHOR
+    code, body, _ = call(base + "/library/songs/a/revisions/1")
+    d = json.loads(body)
+    files = {f["name"]: f for f in d["files"]}
+    assert code == 200 and files["song.py"]["text"] == "print('hi')\n" and files["blob.bin"]["text"] is None
+    assert "revision.json" not in files and "renders.json" not in files and d["preview_available"] is False
+    assert call(base + "/library/songs/a/revisions/9")[0] == 404
+    assert call(base + "/library/songs/A_/revisions/1")[0] == 400
+    assert call(base + "/library/songs/a/revisions/x")[0] == 400
+
+
+def test_listing_does_not_touch_the_render_cache_clock(env):
+    lib, rc, base = env
+    rc.get_or_render("a", 1)
+    before = rc.conn.execute("SELECT last_used_at FROM render_cache").fetchone()[0]
+    call(base + "/library/songs")
+    call(base + "/library/songs/a/revisions/1")
+    assert rc.conn.execute("SELECT last_used_at FROM render_cache").fetchone()[0] == before
+    assert json.loads(call(base + "/library/songs")[1])["songs"][0]["revisions"][0]["rendered"] is True
+
+
+def test_clear_needs_a_person_and_a_render(env):
+    lib, rc, base = env
+    url = base + "/library/songs/a/revisions/1/clear"
+    assert call(url, "POST", {})[0] == 403                                        # no identity header
+    assert call(url, "POST", {}, who("workspace-api-key"))[0] == 403              # automation is not a person
+    assert call(url, "POST", {}, who("unknown"))[0] == 403
+    assert not lib.is_cleared("a", 1) and lib.clearance_events("a") == []
+    code, body, _ = call(url, "POST", {"note": "x"}, who())
+    assert code == 409 and json.loads(body)["error"] == "no_render" and lib.clearance_events("a") == []
+    rc.get_or_render("a", 1)
+    code, body, _ = call(url, "POST", {"note": "heard it"}, who("42"))
+    ev = json.loads(body)["event"]
+    assert code == 200 and ev["by"] == "user:42" and ev["note"] == "heard it" and ev["action"] == "clear"
+    assert ev["source_sha256"] == library.dir_source_sha256(lib.revision_dir("a", 1)) and lib.is_cleared("a", 1)
+    row = json.loads(call(base + "/library/songs")[1])["songs"][0]["revisions"][0]
+    assert row["cleared"] and row["cleared_by"] == "user:42" and row["cleared_at"] == ev["at"]
+    assert call(base + "/library/songs/a/revisions/2/clear", "POST", {}, who())[0] == 404
+
+
+def test_revoke_needs_a_person_and_is_recorded(env):
+    lib, rc, base = env
+    rc.get_or_render("a", 1)
+    lib.clear("a", 1, "user:1")
+    url = base + "/library/songs/a/revisions/1/revoke"
+    assert call(url, "POST", {})[0] == 403 and call(url, "POST", {}, who("workspace-api-key"))[0] == 403
+    assert lib.is_cleared("a", 1)
+    code, body, _ = call(url, "POST", {"note": "off"}, who("3"))
+    assert code == 200 and json.loads(body)["cleared"] is False and not lib.is_cleared("a", 1)
+    assert lib.clearance_events("a")[-1]["by"] == "user:3"
+    assert call(base + "/library/songs/a/revisions/1/clear", "POST", {"note": 5}, who())[0] in (400, 409)
+
+
+def test_preview_is_lazy_beside_the_wav_and_ranged(env):
+    lib, rc, base = env
+    url = base + "/library/songs/a/revisions/1/preview"
+    assert call(url)[0] == 404                                                    # nothing rendered
+    wav = rc.get_or_render("a", 1)["path"]
+    assert not preview.preview_path(wav).exists()
+    code, body, h = call(url)
+    assert code == 200 and h["Content-Type"] == "audio/mp4" and len(body) == 4000 and h["Accept-Ranges"] == "bytes"
+    assert preview.preview_path(wav).parent == wav.parent                         # evicted with the wav
+    code, body, h = call(url, headers={"Range": "bytes=10-19"})
+    assert code == 206 and len(body) == 10 and h["Content-Range"] == "bytes 10-19/4000"
+    assert call(url, headers={"Range": "bytes=99999-"})[0] == 416
+    assert call(url, headers={"Range": "bytes=-5"})[0] == 206
+    rc.evict()
+    rc.max_bytes = 0
+    rc.evict()
+    assert not wav.parent.exists()
+    assert call(url)[0] == 404
+
+
+def test_parse_range():
+    assert preview.parse_range(None, 100) is None and preview.parse_range("bytes=0-", 100) == (0, 99)
+    assert preview.parse_range("bytes=5-500", 100) == (5, 99) and preview.parse_range("bytes=-10", 100) == (90, 99)
+    assert preview.parse_range("bytes=0-1,5-6", 100) == "bad" and preview.parse_range("items=1-2", 100) == "bad"
+
+
+def test_ui_is_served_and_nothing_else(env):
+    lib, rc, base = env
+    code, body, h = call(base + "/ui/")
+    assert code == 200 and b"Agents FM" in body and h["Content-Type"].startswith("text/html")
+    assert call(base + "/ui")[0] == 200
+    assert call(base + "/ui/app.js")[1].startswith(b"/* Agents FM")
+    code, _, h = call(base + "/ui/vendor/hls-1.7.5.min.js")
+    assert code == 200 and "immutable" in h["Cache-Control"] and h["Content-Type"].startswith("text/javascript")
+    assert call(base + "/ui/app.css")[2]["Cache-Control"] == "no-cache"
+    for bad in ("/ui/../server.py", "/ui/%2e%2e/aw-app.json", "/ui/vendor/../app.js", "/ui/.hidden", "/ui/vendor/", "/ui/nope.js",
+                "/ui/a/b/c.js"):
+        assert call(base + bad)[0] == 404, bad
+
+
+def test_resolve_refuses_traversal(tmp_path):
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "index.html").write_text("x")
+    (tmp_path / "vendor" / "v.js").write_text("y")
+    (tmp_path.parent / "secret.txt").write_text("s")
+    assert ui.resolve(tmp_path, "") == tmp_path / "index.html" and ui.resolve(tmp_path, "vendor/v.js")
+    for bad in ("../secret.txt", "vendor/../../secret.txt", "..", "/etc/passwd", "vendor", "x/y/z.js"):
+        assert ui.resolve(tmp_path, bad) is None, bad
+    (tmp_path / "link.js").symlink_to(tmp_path.parent / "secret.txt")
+    assert ui.resolve(tmp_path, "link.js") is None
+
+
+def test_ui_code_never_uses_native_dialogs():
+    for f in (UI / "app.js", UI / "index.html"):
+        assert not re.search(r"\b(confirm|alert|prompt)\s*\(", f.read_text()), f
+
+
+def test_vendored_hls_matches_the_rights_ledger():
+    ledger = json.loads((ROOT / "assets" / "ledger.json").read_text())
+    ent = next(a for a in ledger["assets"] if a["name"] == "hls.js")
+    f = UI / "vendor" / ent["file"]
+    assert hashlib.sha256(f.read_bytes()).hexdigest() == ent["sha256"] and ent["licence"] == "Apache-2.0"
+    assert (UI / "vendor" / "hls.js-LICENSE.txt").is_file()
+
+
+def test_manifest_has_the_one_window():
+    m = json.loads((ROOT / "aw-app.json").read_text())
+    w = m["contributes"]["windows"]
+    assert len(w) == 1 and w[0]["title"] == "Agents FM" and w[0]["body"]["spec"] == "windows/agents-fm.json"
+    spec = json.loads((ROOT / "windows" / "agents-fm.json").read_text())
+    ws = [x for r in spec["regions"] for x in r["widgets"]]
+    assert ws == [{"type": "iframe", "src": "/api/apps/dj/ui/", "allow": "autoplay"}]
+    assert "ui:code" not in m["permissions"]
