@@ -25,7 +25,7 @@ import soundfile as sf
 from dj import checks, engines
 
 DEFAULT_ASSETS = Path("/opt/dj/assets")
-REQUIRED = ("id", "title", "engine", "entry", "seed", "cleared_for_broadcast")
+REQUIRED = ("id", "title", "engine", "entry", "seed")
 
 
 def load_song(song_dir: Path) -> dict:
@@ -59,7 +59,7 @@ def render(song_dir: Path, out_dir: Path, assets: Path = DEFAULT_ASSETS) -> dict
     out_dir.mkdir(parents=True, exist_ok=True)
     report = {"song_id": song["id"], "title": song["title"], "engine": song["engine"],
               "engine_version": engines.versions(song["engine"]), "seed": song["seed"],
-              "cleared_for_broadcast": song["cleared_for_broadcast"], "pass": False, "reason": []}
+              "pass": False, "reason": []}
     t0 = time.monotonic()
     work = Path(tempfile.mkdtemp(prefix=f"dj-{song['id']}-"))
     wav_path = out_dir / f"{song['id']}.wav"

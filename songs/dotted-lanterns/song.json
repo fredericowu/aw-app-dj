@@ -12,6 +12,5 @@
   "provenance": {
     "kind": "original",
     "created_by": {"agent_slug": "coder", "run_id": "30c582238bd4458a8f58ac1082dc36f9"}
-  },
-  "cleared_for_broadcast": false
+  }
 }

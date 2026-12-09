@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from dj import render, seedset
+from dj import library, render, rendercache, seedset, stationdb
 
 DEFAULTS = {"songs": Path("/app/songs"), "baked": Path("/opt/dj/baked"), "data": Path("/data"),
             "assets": render.DEFAULT_ASSETS}
@@ -35,39 +35,56 @@ def _write(p: Path, doc: dict) -> None:
     os.replace(tmp, p)
 
 
-def run(songs: Path, baked: Path, data: Path, assets: Path) -> dict:
+def run(songs: Path, baked: Path, data: Path, assets: Path, render_fn=None, image_id: dict | None = None) -> dict:
+    """Init the library, import the seed songs (only those not already there), reindex, then render
+    the current revision of each seed through the render cache. A warm cache renders nothing."""
     report_path = data / "engine-report.json"
     started = time.time()
     dirs = seedset.song_dirs(songs)
+    lib = library.Library(data)
+    lib.init()
+    for d in dirs:
+        lib.import_seed(d)
+    conn = stationdb.open_db(data / "station.db")
+    stationdb.reindex(conn, lib)
+    cache = rendercache.RenderCache(conn, lib, image_id=image_id, assets=assets, render_fn=render_fn)
+    if conn.execute("SELECT COUNT(*) FROM render_cache").fetchone()[0] == 0:
+        cache.rescan()
     rows = []
     for d in dirs:
         song = _read(d / "song.json")
+        meta = lib.meta(d.name) or {}
+        rev = meta.get("current_revision", 1)
         b = _read(baked / d.name / f"{d.name}.render.json")
-        rows.append({"song_id": d.name, "engine": song.get("engine", "unknown"), "status": "pending",
+        # the baked master is a valid fallback only for a seed still at its imported revision, same source
+        baked_valid = (rev == 1 and (baked / d.name / f"{d.name}.wav").is_file()
+                       and (lib.revision_info(d.name, 1) or {}).get("source_sha256") == library.dir_source_sha256(lib.revision_dir(d.name, 1)))
+        rows.append({"song_id": d.name, "engine": song.get("engine", "unknown"), "status": "pending", "revision": rev,
                      "baked_sha256": b.get("sha256"), "baked_ok": bool(b.get("pass")),
-                     "playable": "baked" if (baked / d.name / f"{d.name}.wav").is_file() else "none"})
+                     "playable": "baked" if baked_valid else "none"})
     doc = {"state": "rendering", "started_at": started, "finished_at": None, "elapsed_s": None, "engines": rows}
     _write(report_path, doc)
-    for row, d in zip(rows, dirs):
+    for row in rows:
         try:
-            rep = render.render(d, data / "renders" / d.name, assets)
+            res = cache.get_or_render(row["song_id"], row["revision"])
+            rep = res["report"]
+            row["cache"] = "hit" if res["hit"] else "miss"
         except Exception as e:
-            rep = {"pass": False, "reason": f"malformed song: {e}"}
+            rep = {"pass": False, "reason": f"render failed: {e}"}
         row.update({"status": "ok" if rep["pass"] else "failed", "reason": rep.get("reason"),
-                    "engine_version": rep.get("engine_version"), "wall_time_s": rep.get("wall_time_s"),
+                    "engine_version": rep.get("engine_version"),
+                    "wall_time_s": 0.0 if row.get("cache") == "hit" else rep.get("wall_time_s"),
                     "sha256": rep.get("sha256"), "loudness_lufs": rep.get("loudness_lufs"),
                     "peak_dbfs": rep.get("peak_dbfs"), "duration_s": rep.get("duration_s")})
         row["matches_baked"] = bool(rep["pass"] and rep.get("sha256") and rep.get("sha256") == row["baked_sha256"])
         if rep["pass"]:
             row["playable"] = "render"
-        # a failed render must not leave a half-written or stale file next to a failing report
-        elif (data / "renders" / d.name / f"{d.name}.wav").exists():
-            (data / "renders" / d.name / f"{d.name}.wav").unlink()
         _write(report_path, doc)
     doc["state"] = "complete"
     doc["finished_at"] = time.time()
     doc["elapsed_s"] = round(doc["finished_at"] - started, 2)
     _write(report_path, doc)
+    conn.close()
     return doc
 
 

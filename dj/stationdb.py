@@ -1,0 +1,103 @@
+"""station.db: SQLite (WAL) holding an index rebuilt from the library files, the render-cache
+index and the mirror state. Nothing authoritative lives here: delete the file and reindex().
+
+Migrations are ordered and tracked by PRAGMA user_version. Later cards append to MIGRATIONS;
+never edit an entry that has shipped.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+MIGRATIONS = [
+    # 1: the index of the library files, the render cache, mirror state
+    """
+    CREATE TABLE songs (id TEXT PRIMARY KEY, title TEXT, engine TEXT, current_revision INTEGER,
+                        archived INTEGER, created_at TEXT, created_by TEXT);
+    CREATE TABLE revisions (song_id TEXT, revision INTEGER, parent INTEGER, created_at TEXT,
+                            author_kind TEXT, author_slug TEXT, run_id TEXT, prov_kind TEXT,
+                            source_url TEXT, licence TEXT, source_sha256 TEXT, seed TEXT, params TEXT,
+                            note TEXT, PRIMARY KEY (song_id, revision));
+    CREATE TABLE clearance (song_id TEXT, seq INTEGER, revision INTEGER, action TEXT, source_sha256 TEXT,
+                            by TEXT, at TEXT, note TEXT, PRIMARY KEY (song_id, seq));
+    CREATE TABLE lineups (slug TEXT PRIMARY KEY, name TEXT, author TEXT, created TEXT, updated TEXT,
+                          entries TEXT);
+    CREATE TABLE render_cache (song_id TEXT, revision INTEGER, source_sha256 TEXT, fingerprint TEXT,
+                               path TEXT, sha256 TEXT, size_bytes INTEGER, duration_s REAL,
+                               loudness_lufs REAL, created_at REAL, last_used_at REAL, pinned INTEGER DEFAULT 0,
+                               PRIMARY KEY (song_id, revision, source_sha256, fingerprint));
+    CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);
+    """,
+]
+INDEX_TABLES = ("songs", "revisions", "clearance", "lineups")
+
+
+def open_db(path: Path) -> sqlite3.Connection:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=30, check_same_thread=False, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    for i, sql in enumerate(MIGRATIONS[version:], start=version + 1):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for stmt in [s for s in sql.split(";") if s.strip()]:
+                conn.execute(stmt)
+            conn.execute(f"PRAGMA user_version={i}")
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    return conn
+
+
+def reindex(conn: sqlite3.Connection, lib) -> dict:
+    """Drop and rebuild the index tables from library/. Returns row counts."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for t in INDEX_TABLES:
+            conn.execute(f"DELETE FROM {t}")
+        for sid in lib.song_ids():
+            m = lib.meta(sid) or {}
+            conn.execute("INSERT INTO songs VALUES (?,?,?,?,?,?,?)",
+                         (sid, m.get("title"), m.get("engine"), m.get("current_revision"),
+                          int(bool(m.get("archived"))), m.get("created_at"), json.dumps(m.get("created_by"), sort_keys=True)))
+            for rev in lib.revisions(sid):
+                r = lib.revision_info(sid, rev) or {}
+                a, p = r.get("author", {}), r.get("provenance", {})
+                conn.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                             (sid, rev, r.get("parent"), r.get("created_at"), a.get("kind"), a.get("slug"),
+                              a.get("run_id"), p.get("kind"), p.get("source_url"), p.get("licence"),
+                              r.get("source_sha256"), json.dumps(r.get("seed")),
+                              json.dumps(r.get("params"), sort_keys=True), r.get("note")))
+            for seq, e in enumerate(lib.clearance_events(sid)):
+                conn.execute("INSERT INTO clearance VALUES (?,?,?,?,?,?,?,?)",
+                             (sid, seq, e["revision"], e["action"], e["source_sha256"], e["by"], e["at"], e.get("note")))
+        for slug in lib.lineup_slugs():
+            d = lib.load_lineup(slug) or {}
+            conn.execute("INSERT INTO lineups VALUES (?,?,?,?,?,?)",
+                         (slug, d.get("name"), d.get("author"), d.get("created"), d.get("updated"),
+                          json.dumps(d.get("entries"), sort_keys=True)))
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in INDEX_TABLES}
+
+
+def dump(conn: sqlite3.Connection, tables=INDEX_TABLES) -> dict:
+    """Deterministic content of the given tables, for equality checks."""
+    return {t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY 1,2,3,4")] for t in tables}
+
+
+def kv_get(conn: sqlite3.Connection, key: str, default=None):
+    row = conn.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+    return json.loads(row[0]) if row else default
+
+
+def kv_set(conn: sqlite3.Connection, key: str, value) -> None:
+    conn.execute("INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (key, json.dumps(value)))

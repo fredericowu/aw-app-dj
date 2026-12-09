@@ -10,7 +10,7 @@ FROM ubuntu:24.04 AS engines
 ENV DEBIAN_FRONTEND=noninteractive
 # supercollider-server only: scsynth, never supercollider-language (QtWebEngine).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl xz-utils ffmpeg libpipewire-0.3-0t64 libatomic1 \
+        ca-certificates curl git xz-utils ffmpeg libpipewire-0.3-0t64 libatomic1 \
         csound fluidsynth libfluidsynth3 supercollider-server python3 python3-venv \
  && rm -rf /var/lib/apt/lists/*
 
@@ -51,6 +51,12 @@ COPY songs /app/songs
 COPY container/server.py /app/server.py
 ENV PYTHONPATH=/app
 WORKDIR /app
+
+# Toolchain fingerprint: sha256 over apt versions, requirements, package-lock, node, the soundfont,
+# the Strudel harness, dj/engines.py and dj/checks.py. Its first 16 hex characters key the render
+# cache. image_digest is not knowable here (card 07 supplies DJ_IMAGE_DIGEST at runtime).
+ARG DJ_GIT_SHA=unknown
+RUN python -m dj.imageid --git-sha "${DJ_GIT_SHA}"
 
 # Render the seed set with NO network and run the checks. A failure fails the build.
 FROM engines AS baked

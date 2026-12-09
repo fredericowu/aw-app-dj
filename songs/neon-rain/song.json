@@ -16,6 +16,5 @@
       "run_id": null,
       "note": "gate-zero POC (2026-12-08), kept as the reference; only change is the output option, the audio path is passed on the command line"
     }
-  },
-  "cleared_for_broadcast": false
+  }
 }

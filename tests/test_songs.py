@@ -15,7 +15,7 @@ def test_four_engines_one_song_each():
 def test_song_json(p):
     s = json.loads((p / "song.json").read_text())
     assert s["id"] == p.name and (p / s["entry"]).is_file()
-    assert s["cleared_for_broadcast"] is False
+    assert "cleared_for_broadcast" not in s
     assert s["provenance"]["kind"] == "original" and "agent_slug" in s["provenance"]["created_by"]
     assert (s["bpm"], s["key"]) == (96, "A minor")
     assert len(s["hook"]) > 40
