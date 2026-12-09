@@ -74,7 +74,7 @@ ROUTER.add("POST", "/mirror/credential", _mirror_post)
 ROUTER.add("POST", "/mirror/sync", _mirror_post)
 station_api.register(ROUTER, lambda: STATE["station"])
 dj_api.register(ROUTER, lambda: STATE["requests"])
-library_api.register(ROUTER, lambda: STATE["lib"], lambda: STATE["station"])
+library_api.register(ROUTER, lambda: STATE["lib"], lambda: STATE["station"], lambda: STATE["jobs"])
 ui.register(ROUTER)
 
 

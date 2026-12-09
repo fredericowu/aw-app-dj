@@ -1,4 +1,4 @@
-"""Library read routes and operator clearance for the Agents FM window (card 06, slice A).
+"""Library read routes and operator clearance for the Agents FM window (card 06, slices A and B).
 
 Every path is behind the workspace guard. Reads go through Library and RenderCache.peek/lookup only. Clear and
 revoke are an operator's click, stricter than everything else: they need the identity header the edge proxy sets
@@ -37,7 +37,7 @@ def _revision_row(lib, rc, sid: str, rev: int, events: list) -> dict:
             "rendered": cached is not None, "duration_s": cached.get("duration_s") if cached else None}
 
 
-def register(router, get_lib, get_station) -> None:
+def register(router, get_lib, get_station, get_jobs=None) -> None:
     def rc():
         st = get_station()
         return st.rc if st is not None else None
@@ -151,11 +151,74 @@ def register(router, get_lib, get_station) -> None:
             ev = lib.revoke(sid, rev, who, note[:500])
         req.send_json(200, {"event": ev, "cleared": lib.is_cleared(sid, rev)})
 
+    def render(req):
+        got = parse(req)
+        if got is None:
+            return
+        sid, rev, _ = got
+        jobs = get_jobs() if get_jobs else None
+        if jobs is None:
+            return req.send_json(503, {"error": "render jobs not running"})
+        req.send_json(201, jobs.submit(sid, rev, f"user:{req.identity}"))
+
     def post(req):
         got = req.rest.strip("/").split("/")
         if len(got) == 4 and got[3] in ("clear", "revoke"):
             return clearance(req, got[3])
+        if len(got) == 4 and got[3] == "render":
+            return render(req)
         req.send_json(404, {"error": "not found"})
+
+    def job_view(j: dict) -> dict:
+        return {k: j.get(k) for k in ("id", "song_id", "revision", "state", "reason", "limit_hit", "cache_hit", "sandboxed",
+                                      "created_at", "started_at", "finished_at", "wall_time_s")}
+
+    def renders(req):
+        jobs = get_jobs() if get_jobs else None
+        if jobs is None:
+            return req.send_json(503, {"error": "render jobs not running"})
+        if req.rest:
+            try:
+                j = jobs.get(int(req.rest.strip("/")))
+            except ValueError:
+                return req.send_json(400, {"error": "job id must be an integer"})
+            return req.send_json(200 if j else 404, job_view(j) if j else {"error": "no such job"}, {"Cache-Control": "no-cache"})
+        req.send_json(200, {"jobs": [job_view(j) for j in jobs.list_jobs(50)]}, {"Cache-Control": "no-cache"})
+
+    def tools(req):
+        lib = get_lib()
+        parts = req.rest.strip("/").split("/") if req.rest else []
+        if not parts:
+            out = []
+            for tid in lib.tool_ids():
+                meta = lib.tool_meta(tid) or {}
+                revs = []
+                for r in lib.tool_revisions(tid):
+                    info = lib.tool_revision_info(tid, r) or {}
+                    revs.append({"revision": r, "created_at": info.get("created_at"), "author": info.get("author"),
+                                 "note": info.get("note"), "source_sha256": info.get("source_sha256")})
+                out.append({"id": tid, "title": meta.get("title"), "current_revision": meta.get("current_revision"), "revisions": revs})
+            return req.send_json(200, {"tools": out}, {"Cache-Control": "no-cache"})
+        try:
+            if len(parts) != 3 or parts[1] != "revisions":
+                raise ValueError("expected <tool>/revisions/<n>")
+            tid, rev = libmod.check_slug(parts[0], "tool id"), int(parts[2])
+        except (ValueError, libmod.LibraryError) as e:
+            return req.send_json(400, {"error": str(e)})
+        if rev not in lib.tool_revisions(tid):
+            return req.send_json(404, {"error": "no such revision"})
+        d = lib.tool_revision_dir(tid, rev)
+        req.send_json(200, {"tool": json.loads((d / "tool.json").read_text()), "revision": lib.tool_revision_info(tid, rev),
+                            "files": files_of(d)}, {"Cache-Control": "no-cache"})
+
+    def notes(req):
+        d = get_lib().root / "dj-notes"
+        out = []
+        for p in sorted(d.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True) if d.is_dir() else []:
+            if libmod.SLUG_RE.match(p.stem):
+                out.append({"session": p.stem, "text": p.read_text(errors="replace")[:TEXT_LIMIT],
+                            "saved_at": libmod._iso(p.stat().st_mtime)})
+        req.send_json(200, {"notes": out}, {"Cache-Control": "no-cache"})
 
     def get(req):
         parts = req.rest.strip("/").split("/")
@@ -168,3 +231,8 @@ def register(router, get_lib, get_station) -> None:
     router.add("GET", "/library/songs", songs)
     router.add(("GET", "HEAD"), "/library/songs/", get, prefix=True)
     router.add("POST", "/library/songs/", post, prefix=True)
+    router.add("GET", "/library/tools", tools)
+    router.add("GET", "/library/tools/", tools, prefix=True)
+    router.add("GET", "/library/notes", notes)
+    router.add("GET", "/renders", renders)
+    router.add("GET", "/renders/", renders, prefix=True)

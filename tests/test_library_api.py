@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from dj import httpapi, library, library_api, preview, rendercache, stationdb, ui
+from dj import httpapi, library, library_api, preview, renderjobs, rendercache, stationdb, ui
 from tests.conftest import AUTHOR, IMAGE_ID, PROV, FakeRender, song_json
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -36,8 +36,10 @@ def env(tmp_path, monkeypatch):
     rc = rendercache.RenderCache(conn, lib, image_id=IMAGE_ID, render_fn=FakeRender())
     lib.create_song(song_json("a"), {"song.py": b"print('hi')\n", "blob.bin": b"\xff\xfe\x00"}, AUTHOR, PROV, note="n1")
     lib.create_song(song_json("b", engine="csound"), {"song.py": b"x"}, AUTHOR, PROV)
+    jobs = renderjobs.RenderJobs(lib, tmp_path / "d" / "station.db", image_id=IMAGE_ID, render_fn=FakeRender())
+    rc.jobs = jobs
     router = httpapi.Router()
-    library_api.register(router, lambda: lib, lambda: Stub(rc))
+    library_api.register(router, lambda: lib, lambda: Stub(rc), lambda: jobs)
     ui.register(router)
 
     class H:
@@ -201,3 +203,56 @@ def test_manifest_has_the_one_window():
     ws = [x for r in spec["regions"] for x in r["widgets"]]
     assert ws == [{"type": "iframe", "src": "/api/apps/dj/ui/", "allow": "autoplay"}]
     assert "ui:code" not in m["permissions"]
+
+
+def test_render_route_submits_a_job_and_reports_it(env):
+    lib, rc, base = env
+    code, body, _ = call(base + "/library/songs/a/revisions/1/render", "POST", {}, who("9"))
+    job = json.loads(body)
+    assert code == 201 and job["state"] == "queued" and job["requested_by"] == "user:9" and job["song_id"] == "a"
+    code, body, _ = call(base + f"/renders/{job['id']}")
+    assert code == 200 and json.loads(body)["state"] == "queued" and "requested_by" not in json.loads(body)
+    rc.jobs.run_one(rendercache.RenderCache(rc.conn, lib, image_id=IMAGE_ID, render_fn=FakeRender()))
+    assert json.loads(call(base + f"/renders/{job['id']}")[1])["state"] == "done"
+    assert json.loads(call(base + "/library/songs")[1])["songs"][0]["revisions"][0]["rendered"] is True
+    assert [j["id"] for j in json.loads(call(base + "/renders")[1])["jobs"]] == [job["id"]]
+    assert call(base + "/renders/999")[0] == 404 and call(base + "/renders/x")[0] == 400
+    assert call(base + "/library/songs/a/revisions/9/render", "POST", {})[0] == 404
+
+
+def test_failed_render_job_shows_its_reason(env):
+    lib, rc, base = env
+    job = json.loads(call(base + "/library/songs/b/revisions/1/render", "POST", {})[1])
+    bad = rendercache.RenderCache(rc.conn, lib, image_id=IMAGE_ID, render_fn=FakeRender(ok=False))
+    rc.jobs.run_one(bad)
+    got = json.loads(call(base + f"/renders/{job['id']}")[1])
+    assert got["state"] == "failed" and got["reason"] == "boom"
+
+
+def test_tools_and_notes_are_readable(env):
+    lib, rc, base = env
+    assert json.loads(call(base + "/library/tools")[1]) == {"tools": []} and json.loads(call(base + "/library/notes")[1]) == {"notes": []}
+    lib.create_tool("tape", "Tape", b"def run(): pass\n", AUTHOR, "wobble", note="first")
+    lib.add_tool_revision("tape", b"def run(): return 1\n", AUTHOR, note="second")
+    lib.save_note("lofi", "# plan\nslow")
+    t = json.loads(call(base + "/library/tools")[1])["tools"][0]
+    assert t["id"] == "tape" and t["current_revision"] == 2 and [r["revision"] for r in t["revisions"]] == [1, 2]
+    code, body, _ = call(base + "/library/tools/tape/revisions/1")
+    d = json.loads(body)
+    assert code == 200 and d["tool"]["id"] == "tape" and {f["name"]: f["text"] for f in d["files"]}["tool.py"] == "def run(): pass\n" and d["revision"]["note"] == "first"
+    assert call(base + "/library/tools/tape/revisions/9")[0] == 404 and call(base + "/library/tools/BAD_/revisions/1")[0] == 400
+    n = json.loads(call(base + "/library/notes")[1])["notes"]
+    assert n[0]["session"] == "lofi" and n[0]["text"] == "# plan\nslow"
+
+
+def test_nothing_the_dj_or_the_config_can_do_clears_a_revision():
+    """B4: no tool, no route without an operator identity, no config key that clears or auto-clears."""
+    m = json.loads((ROOT / "aw-app.json").read_text())
+    allow = m["contributes"]["mcp"]["profiles"]["dj"]["tools_allow"]
+    assert not [t for t in allow if "clear" in t or "revoke" in t or "approve" in t or "mirror" in t]
+    keys = json.dumps(m["config_schema"]).lower()
+    assert "auto" not in keys and "clear" not in keys
+    assert not [e for e in m["runtime"]["env"] if "CLEAR" in e.upper()]
+    for mod in ("djtools", "mcp_server", "requests", "dj_api", "station", "station_api", "renderjobs", "mirror"):
+        assert not re.search(r"\blib(rary)?\.(clear|revoke)\(|\.lib\.(clear|revoke)\(", (ROOT / "dj" / f"{mod}.py").read_text()), mod   # the DJ side never clears
+    assert "lib.clear(" in (ROOT / "dj" / "library_api.py").read_text()                            # only the operator route does
