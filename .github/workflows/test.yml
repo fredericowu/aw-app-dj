@@ -87,6 +87,24 @@ jobs:
         run: |
           set -o pipefail
           docker run --rm --network none --security-opt seccomp=unconfined --security-opt apparmor=unconfined --tmpfs /data:rw,mode=1777 dj-image:ci python -m dj.sandbox --hostile | tee reports/sandbox-hostile.txt
+      # Docker does not give a non-root user an ambient capability; podman does when the core adds CAP_CHOWN. This
+      # step reproduces it (uid 1001 holding CHOWN inheritable + ambient) and runs the self-test behind the image's
+      # real ENTRYPOINT. The control run without the wrapper must fail, or the step proves nothing.
+      - name: Sandbox self-test with an ambient capability (podman-like), wrapper on and off
+        run: |
+          set -o pipefail
+          WRAP=$(docker inspect --format '{{join .Config.Entrypoint " "}}' dj-image:ci)
+          echo "entrypoint: $WRAP"
+          case "$WRAP" in *--ambient-caps=-all*) ;; *) echo "image ENTRYPOINT does not drop ambient caps"; exit 1;; esac
+          run() { docker run --rm --network none --user 0 --security-opt seccomp=unconfined --security-opt apparmor=unconfined --entrypoint setpriv dj-image:ci \
+                    --reuid=1001 --regid=1001 --clear-groups --inh-caps=+chown --ambient-caps=+chown "$@"; }
+          run $WRAP python -c "import re;print(re.search(r'CapAmb:\s*(\S+)',open('/proc/self/status').read()).group(1))" | tee reports/ambient-with-wrapper.txt
+          [ "$(tail -1 reports/ambient-with-wrapper.txt)" = 0000000000000000 ]
+          run $WRAP python -m dj.sandbox | tee reports/sandbox-ambient-with-wrapper.txt
+          if run python -m dj.sandbox > reports/sandbox-ambient-without-wrapper.txt 2>&1; then
+            echo "control failed: self-test passed with an ambient capability and no wrapper"; exit 1
+          fi
+          cat reports/sandbox-ambient-without-wrapper.txt
       - name: Sandboxed render drill (new song per engine, tools, jobs, failed render under the station, cache)
         run: |
           set -o pipefail
@@ -97,6 +115,10 @@ jobs:
         run: |
           set -o pipefail
           docker run --rm --network none --user 0 dj-image:ci sh -c 'mv /usr/bin/bwrap /usr/bin/bwrap.off && exec setpriv --reuid 65534 --regid 65534 --clear-groups python -m dj.sandboxdrill --failclosed' | tee reports/sandbox-failclosed.txt
+      - name: Package ledger complete (every dpkg, pip and npm package in the image has a row in assets/packages.json)
+        run: |
+          docker run --rm -i --network none dj-image:ci python - < tools/ledger_emit.py > reports/packages-image.json
+          python3 tools/ledger_check.py reports/packages-image.json assets/packages.json | tee reports/ledger-check.txt
       - name: Image id and fingerprint
         run: docker run --rm dj-image:ci cat /opt/dj/assets/image-id.json | tee reports/image-id.json
       - uses: actions/upload-artifact@v4

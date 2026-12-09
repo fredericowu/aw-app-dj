@@ -1,13 +1,11 @@
-# DISABLED ON PUSH until card 07 (Agents FM 07: rights, audition and public release).
-#
-# This workflow used to run on every push to master. Its `publish` job pushes an
-# image to ghcr.io BEFORE any secret check, and its `release` job lists the app in
-# the public marketplace catalog once MARKETPLACE_SYNC_TOKEN exists. The image now
-# carries a soundfont and rendered audio, so nothing may publish it until rights are
-# cleared and the owner has auditioned the songs. Card 07 restores the push trigger
-# and makes `publish` also push a :v<version> tag.
-#
-# Until then the only way to run it is workflow_dispatch by hand. Do not.
+# Manual release (workflow_dispatch). One dispatch produces one consistent set:
+#   publish      builds from the repository root with the commit SHA baked in, pushes :latest and :<sha>.
+#   release      the shared marketplace workflow bumps aw-app.json, tags and syncs the catalog.
+#   tag-version  adds :v<version> to the :<sha> manifest (no rebuild: three of four engines are not
+#                bit-reproducible, so a rebuilt :v<version> would carry different baked masters).
+# The runtime asks for :v<installed version> and falls back to :latest, so the order above makes the
+# fallback the right build until the version tag exists.
+# Never re-run a failed release job: the bump has no "already released" guard and would bump again.
 
 name: Release
 
@@ -24,6 +22,7 @@ jobs:
     # Image first: the manifest points at ghcr.io/fredericowu/aw-app-dj, so the
     # catalog must never name a version whose image is not pushed yet.
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
@@ -31,10 +30,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Build and push
+      - name: Build and push (:latest and :<sha>)
         run: |
-          docker build -t ghcr.io/fredericowu/aw-app-dj:latest container
-          docker push ghcr.io/fredericowu/aw-app-dj:latest
+          IMG=ghcr.io/fredericowu/aw-app-dj
+          docker build -f container/Dockerfile --build-arg DJ_GIT_SHA="${{ github.sha }}" \
+            -t "$IMG:latest" -t "$IMG:${{ github.sha }}" .
+          docker push "$IMG:latest"
+          docker push "$IMG:${{ github.sha }}"
+      - name: Digest
+        run: |
+          D=$(docker image inspect ghcr.io/fredericowu/aw-app-dj:${{ github.sha }} --format '{{index .RepoDigests 0}}')
+          echo "image: $D" | tee -a "$GITHUB_STEP_SUMMARY"
 
   release:
     needs: publish
@@ -48,3 +54,26 @@ jobs:
     secrets:
       MARKETPLACE_SYNC_TOKEN: ${{ secrets.MARKETPLACE_SYNC_TOKEN }}
       SKILLS_SYNC_TOKEN: ${{ secrets.SKILLS_SYNC_TOKEN }}
+
+  tag-version:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: master
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Add :v<version> to the image just pushed (same digest, no rebuild)
+        run: |
+          IMG=ghcr.io/fredericowu/aw-app-dj
+          V=$(python3 -c "import json;print(json.load(open('aw-app.json'))['version'])")
+          echo "released version: $V"
+          docker buildx imagetools create -t "$IMG:v$V" "$IMG:${{ github.sha }}"
+          A=$(docker buildx imagetools inspect "$IMG:v$V" --format '{{.Manifest.Digest}}')
+          B=$(docker buildx imagetools inspect "$IMG:${{ github.sha }}" --format '{{.Manifest.Digest}}')
+          echo "$IMG:v$V $A / :<sha> $B" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$A" = "$B" ]

@@ -4,7 +4,7 @@
 # Four offline engines (Csound, Python/FluidSynth/Pedalboard, Strudel, scsynth)
 # in one image. The last build stage renders every seed song with the network
 # disabled and runs the checks, so an image whose engines cannot render offline
-# does not build. Nothing here is pushed anywhere (see .github/workflows/release.yml).
+# does not build. Only .github/workflows/release.yml pushes it (manual dispatch).
 
 FROM ubuntu:24.04 AS engines
 ENV DEBIAN_FRONTEND=noninteractive
@@ -77,4 +77,8 @@ LABEL org.opencontainers.image.source="https://github.com/fredericowu/aw-app-dj"
       org.opencontainers.image.licenses="GPL-3.0-or-later"
 USER 65534
 EXPOSE 8080 8081
+# The core adds CAP_CHOWN to every container, and podman turns that into an ambient capability for a non-root
+# user. bubblewrap refuses to start while any capability is held, so drop them all before the server starts.
+# (docker exec does not pass through here: prefix exec'd sandbox checks with the same wrapper.)
+ENTRYPOINT ["setpriv", "--inh-caps=-all", "--ambient-caps=-all", "--"]
 CMD ["python", "/app/server.py"]

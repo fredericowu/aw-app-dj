@@ -1,0 +1,25 @@
+{
+  "ok": true,
+  "bwrap": "bubblewrap 0.9.0",
+  "checks": {
+    "env_keys": true,
+    "secret_in_env": true,
+    "proc": true,
+    "data": true,
+    "app": true,
+    "net": true,
+    "write_usr": true,
+    "write_scratch": true
+  },
+  "detail": "ok",
+  "at": 1796848554.2373147,
+  "limits": {
+    "wall_s": 300,
+    "cpu_s": 600,
+    "mem_mb": 1024,
+    "output_mb": 256,
+    "procs": 64,
+    "nice": 10
+  },
+  "seed_fallback": null
+}

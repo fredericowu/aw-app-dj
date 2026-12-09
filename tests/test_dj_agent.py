@@ -192,7 +192,11 @@ def test_lineup_render_notes_and_activity(tools, lib):
     assert tools.render(CALLER, "a")["requested_by"] == "dj:run-1" and tools.wait_render(CALLER, 1, 5000)["id"] == 1
     assert tools.render(CALLER, "zz")["error"] == "no_such_song"
     tools.save_dj_note(CALLER, "2026-12-09", "played A then B")
-    assert tools.get_dj_notes(CALLER, "2026-12-09")["text"] == "played A then B" and tools.get_dj_notes(CALLER)["sessions"] == ["2026-12-09"]
+    txt = tools.get_dj_notes(CALLER, "2026-12-09")["text"]
+    assert "played A then B" in txt and tools.get_dj_notes(CALLER)["sessions"] == ["2026-12-09"]
+    tools.save_dj_note(CALLER, "2026-12-09", "then C")
+    txt = tools.get_dj_notes(CALLER, "2026-12-09")["text"]
+    assert "played A then B" in txt and "then C" in txt and txt.index("played A") < txt.index("then C") and txt.count("## 20") == 2
     assert (lib.root / "dj-notes" / "2026-12-09.md").is_file()
     assert tools.post_activity(CALLER, "mixing")["id"] == 1
 
