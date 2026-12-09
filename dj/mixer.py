@@ -34,15 +34,19 @@ TAPER_S = 1.5
 
 @dataclass
 class Placed:
-    pcm: np.ndarray                   # (frames, 2) float32
+    pcm: np.ndarray | None            # (frames, 2) float32; the station drops it once the track has aired
     start: int                        # absolute sample where it begins
     fade_in: int = 0                  # samples, ramp up from silence at the start
     fade_out: int = 0                 # samples, ramp down to silence at the end
     meta: dict = field(default_factory=dict)
+    frames: int = 0
+
+    def __post_init__(self):
+        self.frames = len(self.pcm)
 
     @property
     def end(self) -> int:
-        return self.start + len(self.pcm)
+        return self.start + self.frames
 
 
 def clamp_crossfade(seconds) -> float:
@@ -135,8 +139,8 @@ class Mixer:
             m = pos < t.fade_in
             seg[m] *= np.sin(0.5 * np.pi * pos[m] / t.fade_in).astype(np.float32)[:, None]
         if t.fade_out:
-            m = pos >= len(t.pcm) - t.fade_out
-            r = (pos[m] - (len(t.pcm) - t.fade_out)) / t.fade_out
+            m = pos >= t.frames - t.fade_out
+            r = (pos[m] - (t.frames - t.fade_out)) / t.fade_out
             seg[m] *= np.cos(0.5 * np.pi * r).astype(np.float32)[:, None]
         out[lo - a:hi - a] = seg
         return out

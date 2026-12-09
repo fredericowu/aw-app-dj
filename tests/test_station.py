@@ -121,3 +121,13 @@ def test_history_is_written_with_epoch_times_from_the_anchor(env):
     run(st, 30)
     h = lib.history()
     assert len(h) == 1 and h[0]["song_id"] == "a" and h[0]["source"] == "fallback" and h[0]["ended_at"]
+
+
+def test_aired_audio_is_released_but_the_timeline_keeps_its_times(env):
+    lib, conn, rc = env
+    add(lib, rc, "a")
+    st = station.Station(lib, conn, Sink(), rc=rc)
+    run(st, 40)
+    first = st.entries[0]
+    assert first["logged"] and first["placed"].pcm is None            # entries are kept for 10 min: they must not hold 10 MB each
+    assert st._view(first)["end"] - st._view(first)["start"] == pytest.approx(25, abs=0.01)
