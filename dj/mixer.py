@@ -4,7 +4,7 @@ audio path cannot stall on anything but its own sink.
 
 Tracks are placed on one sample timeline. A track appended with a crossfade X starts X seconds
 before the previous one ends (equal-power: sin/cos gains, so uncorrelated material keeps its level).
-A peak limiter holds the sum at or under CEILING_DBFS (-2, so the decoded stream stays under -1 dBFS).
+A peak limiter holds the sum at or under CEILING_DBFS (-3, so the decoded stream stays under -1 dBFS).
 """
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ import numpy as np
 SR = 44100
 CHANNELS = 2
 # The decoded AAC stream must measure at or under -1 dBFS; the encoder can overshoot its input by a
-# fraction of a dB to a dB on a hard-limited peak, so the mixer holds -2 dBFS.
-CEILING_DBFS = -2.0
+# fraction of a dB to a dB on a hard-limited peak, so the mixer holds -3 dBFS.
+CEILING_DBFS = -3.0
 CEILING = 10 ** (CEILING_DBFS / 20)
 MAX_CROSSFADE_S = 15.0
 DEFAULT_CROSSFADE_S = 8.0
