@@ -1,44 +1,124 @@
 {
-  "purpose": "Everything third-party that is baked into the image or its renders, for the rights review in card 07. Nothing here is cleared for public release yet.",
-  "updated": "2026-12-09",
-  "assets": [
-    {
-      "name": "GeneralUser GS",
-      "kind": "soundfont (samples)",
-      "version": "v2.0.3 (repository documentation r6)",
-      "source": "https://github.com/mrbumpy409/GeneralUser-GS",
-      "pinned_commit": "684543d5e5efaef08d02be50dcda8d552478fa60",
-      "file": "GeneralUser-GS.sf2",
-      "sha256": "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe",
-      "licence": "GeneralUser GS License v2.0",
-      "licence_text": "documentation/LICENSE.txt at the pinned commit",
-      "licence_text_sha256": "7b32efefdf95ce38a043799f0659853ddc00fbaa14d8c50f0aca16b9b8b405be",
-      "licence_summary": "Free use for music creation, private or commercial; the bank may be used in software projects and redistributed. The author states the contained samples were taken from freely available banks and cannot guarantee every sample's origin.",
-      "shipped_as": "/opt/dj/assets/GeneralUser-GS.sf2 and GeneralUser-GS-LICENSE.txt in the image; not in this repository",
-      "used_by": ["dotted-lanterns (python engine)"],
-      "review_status": "unreviewed: card 07 decides. Runner-up if it cannot be cleared: FluidR3_GM from apt."
-    },
-    {
-      "name": "hls.js",
-      "kind": "JavaScript library (browser HLS player)",
-      "version": "1.7.5",
-      "source": "https://www.npmjs.com/package/hls.js (npm tarball hls.js-1.7.5.tgz, dist/hls.min.js, unmodified)",
-      "file": "hls-1.7.5.min.js",
-      "sha256": "99a4302fc2142d36c221ab34a88a0804efe1f4670b4420da8e2a712f4f77d85a",
-      "licence": "Apache-2.0",
-      "licence_text": "container/ui/vendor/hls.js-LICENSE.txt",
-      "shipped_as": "container/ui/vendor/hls-1.7.5.min.js, served by the app to the operator window only",
-      "used_by": ["Agents FM operator window (card 06)"],
-      "review_status": "unreviewed: card 07 decides."
-    }
-  ],
-  "engines": [
-    {"name": "Csound", "source": "ubuntu 24.04 apt: csound", "licence": "LGPL-2.1-or-later (per Debian package)"},
-    {"name": "FluidSynth", "source": "ubuntu 24.04 apt: fluidsynth, libfluidsynth3", "licence": "LGPL-2.1-or-later (per Debian package)"},
-    {"name": "SuperCollider server (scsynth)", "source": "ubuntu 24.04 apt: supercollider-server", "licence": "GPL-2.0-or-later (per Debian package)"},
-    {"name": "Strudel", "source": "npm: @strudel/* (versions in strudel-harness/package-lock.json)", "licence": "AGPL-3.0-or-later; the harness that wraps it lives in strudel-harness/ under AGPL-3.0"},
-    {"name": "Python packages", "source": "requirements.txt (pinned)", "licence": "each package's own licence; pedalboard is GPL-3.0"},
-    {"name": "Node.js", "source": "nodejs.org official tarball, sha256-verified in container/Dockerfile", "licence": "MIT"}
-  ],
-  "note": "Exact apt package versions of the built image are written to /opt/dj/assets/apt-versions.txt at build time."
+ "purpose": "Everything third-party that is baked into the image or its renders (Agents FM 07 rights review). Cleared for the PRIVATE, workspace-authenticated release only; broadcast rights for public rotation are NOT assessed.",
+ "updated": "2026-12-09",
+ "assets": [
+  {
+   "name": "GeneralUser GS",
+   "kind": "soundfont (samples)",
+   "version": "v2.0.3 (repository documentation r6)",
+   "source": "https://github.com/mrbumpy409/GeneralUser-GS",
+   "pinned_commit": "684543d5e5efaef08d02be50dcda8d552478fa60",
+   "file": "GeneralUser-GS.sf2",
+   "sha256": "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe",
+   "licence": "GeneralUser GS License v2.0",
+   "licence_text": "documentation/LICENSE.txt at the pinned commit",
+   "licence_text_sha256": "7b32efefdf95ce38a043799f0659853ddc00fbaa14d8c50f0aca16b9b8b405be",
+   "licence_summary": "Free use for music creation, private or commercial; the bank may be used in software projects and redistributed. The author states the contained samples were taken from freely available banks and cannot guarantee every sample's origin.",
+   "shipped_as": "/opt/dj/assets/GeneralUser-GS.sf2 and GeneralUser-GS-LICENSE.txt in the image; not in this repository",
+   "used_by": [
+    "dotted-lanterns (python engine)"
+   ],
+   "review_status": "Accepted for the private release (card 07, 2026-12-09): licence permits use in music, redistribution of the bank and use in software; the file is fetched at build time from a pinned commit and sha256-verified, and its licence text ships beside it in the image. Residual: the author does not guarantee the origin of every contained sample. Public broadcast rotation needs a further decision (fallback: FluidR3_GM from apt)."
+  },
+  {
+   "name": "hls.js",
+   "kind": "JavaScript library (browser HLS player)",
+   "version": "1.7.5",
+   "source": "https://www.npmjs.com/package/hls.js (npm tarball hls.js-1.7.5.tgz, dist/hls.min.js, unmodified)",
+   "file": "hls-1.7.5.min.js",
+   "sha256": "99a4302fc2142d36c221ab34a88a0804efe1f4670b4420da8e2a712f4f77d85a",
+   "licence": "Apache-2.0",
+   "licence_text": "container/ui/vendor/hls.js-LICENSE.txt",
+   "shipped_as": "container/ui/vendor/hls-1.7.5.min.js, served by the app to the operator window only",
+   "used_by": [
+    "Agents FM operator window (card 06)"
+   ],
+   "review_status": "Accepted: Apache-2.0, unmodified, licence text shipped beside it."
+  }
+ ],
+ "engines": [
+  {
+   "name": "Csound",
+   "source": "ubuntu 24.04 apt: csound",
+   "licence": "LGPL-2.1-or-later (per Debian package)"
+  },
+  {
+   "name": "FluidSynth",
+   "source": "ubuntu 24.04 apt: fluidsynth, libfluidsynth3",
+   "licence": "LGPL-2.1-or-later (per Debian package)"
+  },
+  {
+   "name": "SuperCollider server (scsynth)",
+   "source": "ubuntu 24.04 apt: supercollider-server",
+   "licence": "GPL-2.0-or-later (per Debian package)"
+  },
+  {
+   "name": "Strudel",
+   "source": "npm: @strudel/* (versions in strudel-harness/package-lock.json)",
+   "licence": "AGPL-3.0-or-later; the harness that wraps it lives in strudel-harness/ under AGPL-3.0"
+  },
+  {
+   "name": "Python packages",
+   "source": "requirements.txt (pinned)",
+   "licence": "each package's own licence; pedalboard is GPL-3.0"
+  },
+  {
+   "name": "Node.js",
+   "source": "nodejs.org official tarball, sha256-verified in container/Dockerfile",
+   "licence": "MIT"
+  },
+  {
+   "name": "ffmpeg",
+   "source": "ubuntu 24.04 apt: ffmpeg and its libav* libraries",
+   "licence": "LGPL-2.1-or-later / GPL-2.0-or-later parts as packaged by Ubuntu (per /usr/share/doc/<pkg>/copyright); used as an unmodified command-line program"
+  },
+  {
+   "name": "bubblewrap",
+   "source": "ubuntu 24.04 apt: bubblewrap 0.9.0",
+   "licence": "LGPL-2.0-or-later (per Debian package)"
+  },
+  {
+   "name": "Pedalboard (+ bundled parts)",
+   "source": "PyPI wheel pedalboard 0.9.26 (requirements.txt)",
+   "licence": "GPL-3.0; the wheel bundles JUCE and codec libraries under their own terms, compatible with GPL-3.0-or-later; corresponding source: https://github.com/spotify/pedalboard at the matching tag"
+  },
+  {
+   "name": "pyfluidsynth",
+   "source": "PyPI pyfluidsynth 1.4.0",
+   "licence": "MIT"
+  },
+  {
+   "name": "supriya",
+   "source": "PyPI supriya 26.10b1 (requirements.txt), drives scsynth over OSC",
+   "licence": "MIT (per package metadata)"
+  },
+  {
+   "name": "MCP SDK and server dependencies",
+   "source": "requirements-server.txt (pinned) on PyPI",
+   "licence": "each package's own licence, listed in assets/packages.json"
+  },
+  {
+   "name": "hls.js",
+   "source": "container/ui/vendor",
+   "licence": "Apache-2.0 (see assets above)"
+  },
+  {
+   "name": "Seed songs",
+   "source": "songs/ in this repository (four, original or the Csound reference Neon Rain)",
+   "licence": "GPL-3.0-or-later with the repository; their rendered audio is baked into the image only, never in the repository"
+  }
+ ],
+ "note": "Exact apt package versions of the built image are written to /opt/dj/assets/apt-versions.txt at build time; the full package list is assets/packages.json.",
+ "package_rules": {
+  "dpkg": "Every dpkg package in the image comes from the Ubuntu 24.04 (noble) archive. Its licence is the package's own /usr/share/doc/<pkg>/copyright (present for every package, checked in CI); corresponding source is `apt-get source <pkg>` from archive.ubuntu.com, or the .dsc matching the version in /opt/dj/assets/apt-versions.txt.",
+  "pip": "Every pip package is pinned in requirements.txt or requirements-server.txt; licence metadata is listed per package in assets/packages.json and none is UNKNOWN (checked in CI).",
+  "npm": "Every npm package is pinned in strudel-harness/package-lock.json; licences are listed per package in assets/packages.json (MIT, BSD, ISC, Apache-2.0, AGPL-3.0-or-later for @strudel/*).",
+  "check": "tools/ledger_emit.py is run in the built image and tools/ledger_check.py compares its output with assets/packages.json in the image job of .github/workflows/test.yml: a package without a row fails the build."
+ },
+ "known_limits": [
+  "No broadcast/public-rotation rights assessment: this ledger covers a private, workspace-authenticated station only.",
+  "Audition: the four seed songs are verified by measurement (checks, hashes) by an agent; nobody has listened with ears until the trial. The original POC mix audition remains a gate for public rotation.",
+  "The contributed agent hardcodes workspace slug 'aw'; generalising belongs to the public milestone.",
+  "The app cannot chown inside its container: the entrypoint drops every capability (needed for bubblewrap on podman)."
+ ]
 }

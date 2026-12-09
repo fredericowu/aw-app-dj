@@ -24,8 +24,11 @@ four seed songs. No mixer, DJ agent or streaming yet.
   into `/data` (`$AW_APP_DATA`) in the background; the engine report is served at
   `/api/apps/dj/engines/check` (guarded, declared in `contributes.doctor`). A
   failed render leaves the baked master playable.
-- **Release**: nothing publishes this image yet. `release.yml` is
-  `workflow_dispatch` only until card 07 (rights and audition).
+- **Release**: manual only (`workflow_dispatch` on `release.yml`), one dispatch per release: build from the repository
+  root with the commit SHA baked in, push `ghcr.io/fredericowu/aw-app-dj:latest` and `:<sha>`, bump and tag through the
+  shared marketplace workflow, then add `:v<version>` to the same image (same digest, no rebuild). The installed app is
+  workspace-authenticated: no `routes:public`, no public paths. Never re-run a failed Release job (the bump has no
+  "already released" guard).
 - Licence: GPL-3.0-or-later (`LICENSE`); `strudel-harness/` is AGPL-3.0. See
   `NOTICE` and `assets/ledger.json`.
 - Tests: `python -m pytest tests` (needs numpy, soundfile, pyloudnorm);
@@ -48,3 +51,29 @@ fails, only the image's seed songs may render (unsandboxed, as before) and every
   render of a song with `engine: "tool"` that pins the tool revision and its cleared inputs by hash.
 - `python -m dj.sandbox --hostile` (hostile fixtures), `python -m dj.sandboxdrill` (the image drill) and
   `--failclosed` run in the image job of `.github/workflows/test.yml`.
+
+## Rights, notices and source (Agents FM 07)
+
+- `assets/ledger.json`: every third-party component with version, source, licence and status; `assets/packages.json`:
+  every dpkg, pip and npm package in the image. CI fails when the image holds a package without a row
+  (`tools/ledger_emit.py` + `tools/ledger_check.py`). `NOTICE` carries the licensing summary.
+- Cleared for the private, workspace-authenticated station only. Broadcast rights for public rotation, and Frederico's
+  audition of the original POC mix, are a later milestone. The four seeds are verified by measurement, not by ears.
+- Source obligations: this public repository at the released tag holds everything needed to rebuild the image
+  (`docker build -f container/Dockerfile .`); the UI footer links it; `strudel-harness/` carries its AGPL text.
+- The image starts and plays with `--network none` (CI runs first boot and the seed set that way).
+
+## Capabilities and the entrypoint
+
+The core adds `CAP_CHOWN` to every container; podman makes it an ambient capability for a non-root user, and
+bubblewrap refuses to start while any capability is held. The image `ENTRYPOINT` is
+`setpriv --inh-caps=-all --ambient-caps=-all --`, so PID 1 holds none. `docker exec` does not pass through the
+entrypoint: ask `GET /sandbox/check`, or prefix exec'd checks with the same wrapper. The app can never chown inside
+its container.
+
+## Known limits
+
+The contributed agent hardcodes workspace slug `aw`; a DJ turn is about 80k prompt tokens (mostly cache reads);
+the app has no spend stop of its own (revoke the scoped key); `image_digest` inside `renders.json` stays null (the
+app cannot learn its own digest; the digest-to-fingerprint mapping is in the release record). `save_dj_note` appends
+a dated entry per call instead of replacing the earlier note.

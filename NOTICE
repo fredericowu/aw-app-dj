@@ -18,3 +18,11 @@ soundfont at build time from a pinned commit; see assets/ledger.json.
 
 The directory container/ui/vendor/ holds hls.js 1.7.5 (Apache-2.0, see hls.js-LICENSE.txt and assets/ledger.json),
 unmodified, used by the operator window to play the HLS stream.
+
+Third-party components
+----------------------
+The image also ships Csound, FluidSynth, SuperCollider server, ffmpeg and bubblewrap from the Ubuntu 24.04 archive,
+Pedalboard (GPL-3.0) and the Python and Node packages pinned in requirements*.txt and strudel-harness/package-lock.json.
+Exact versions, sources, licences and what each obliges are in assets/ledger.json and assets/packages.json; the
+corresponding source of this repository is the public repository at the released tag, and the GeneralUser GS
+licence text ships in the image at /opt/dj/assets/GeneralUser-GS-LICENSE.txt.

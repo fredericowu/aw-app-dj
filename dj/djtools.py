@@ -10,6 +10,7 @@ No `from __future__ import annotations` here: the MCP SDK builds each tool's sch
 annotations of these methods.
 """
 import hashlib
+from datetime import datetime, timezone
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -260,10 +261,11 @@ class DjTools:
         return self.requests.update(int(id), state, message, result)
 
     def save_dj_note(self, caller: Caller, session: str, text: str) -> dict:
-        """Save the DJ's notes for a session (replaces the earlier text). They live in the library and are mirrored."""
+        """Add a dated entry to the DJ's notes for a session; earlier entries are kept. They live in the library and are mirrored."""
         if not isinstance(text, str) or len(text.encode()) > MAX_SOURCE_BYTES:
             raise ValueError("text must be under 256 KB")
-        self.lib.save_note(session, text)
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.lib.append_note(session, f"## {stamp}\n\n{text.rstrip()}\n", MAX_SOURCE_BYTES)
         return {"session": session, "saved": True}
 
     def get_dj_notes(self, caller: Caller, session: str | None = None) -> dict:

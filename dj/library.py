@@ -449,6 +449,18 @@ class Library:
             _atomic_write(self.root / "dj-notes" / f"{session}.md", text.encode())
             self._touch()
 
+    def append_note(self, session: str, entry: str, max_bytes: int) -> None:
+        """Append one entry to a session's notes; earlier entries are kept."""
+        check_slug(session, "session")
+        with self.lock():
+            f = self.root / "dj-notes" / f"{session}.md"
+            old = f.read_text() if f.is_file() else ""
+            new = (old + "\n" if old else "") + entry
+            if len(new.encode()) > max_bytes:
+                raise ValueError("notes for this session would exceed %d bytes" % max_bytes)
+            _atomic_write(f, new.encode())
+            self._touch()
+
     def read_note(self, session: str) -> str | None:
         p = self.root / "dj-notes" / f"{check_slug(session, 'session')}.md"
         return p.read_text() if p.is_file() else None

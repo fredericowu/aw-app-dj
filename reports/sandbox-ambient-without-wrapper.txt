@@ -1,0 +1,16 @@
+{
+  "ok": false,
+  "bwrap": "bubblewrap 0.9.0",
+  "checks": {},
+  "detail": "canary did not run: rc=1 bwrap: Unexpected capabilities but not setuid, old file caps config?",
+  "at": 1796848554.6751597,
+  "limits": {
+    "wall_s": 300,
+    "cpu_s": 600,
+    "mem_mb": 1024,
+    "output_mb": 256,
+    "procs": 64,
+    "nice": 10
+  },
+  "seed_fallback": "image seeds only"
+}
