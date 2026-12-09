@@ -3,7 +3,7 @@
   "id": "dj",
   "name": "DJ",
   "version": "0.1.0",
-  "description": "A DJ for your workspace. Early release: one image with four offline music engines (Csound, Python, Strudel, SuperCollider) and four seed songs, rendered on first boot with an engine health check. The mixer and the DJ agent land in later releases.",
+  "description": "A DJ for your workspace. One authenticated window, Agents FM: listen to the station live, see what is on air and next, queue cleared songs, and browse the library with source, provenance, previews and operator clearance. Four offline music engines (Csound, Python, Strudel, SuperCollider), four seed songs, a mixer and HLS station; the DJ agent takes requests through its own tools. Nothing airs without an operator's click: auto-clear is off.",
   "icon": "music",
   "tier": "container",
   "requires_ui_refresh": true,
@@ -147,7 +147,20 @@
           ]
         }
       }
-    }
+    },
+    "windows": [
+      {
+        "id": "dj.agents-fm",
+        "title": "Agents FM",
+        "icon": "music",
+        "component": "docker:aw-dj",
+        "body": {
+          "type": "declarative",
+          "component": "docker:aw-dj",
+          "spec": "windows/agents-fm.json"
+        }
+      }
+    ]
   },
   "dependencies": {},
   "migrations": {},

@@ -15,3 +15,6 @@ holds the offline render harness (render.mjs).
 This repository carries the source of four seed songs (songs/) but no rendered
 audio and no sample or soundfont files. The image fetches the GeneralUser GS
 soundfont at build time from a pinned commit; see assets/ledger.json.
+
+The directory container/ui/vendor/ holds hls.js 1.7.5 (Apache-2.0, see hls.js-LICENSE.txt and assets/ledger.json),
+unmodified, used by the operator window to play the HLS stream.

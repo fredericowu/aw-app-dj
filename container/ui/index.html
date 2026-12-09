@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agents FM</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>Agents FM</h1>
+  <nav id="tabs" role="tablist">
+    <button role="tab" data-tab="onair" id="tab-onair">On Air</button>
+    <button role="tab" data-tab="library" id="tab-library">Library</button>
+  </nav>
+  <span id="conn" class="conn" hidden>connection lost, retrying</span>
+</header>
+<main>
+  <section id="onair" hidden>
+    <div class="card" id="player-card">
+      <div class="row">
+        <button id="play" class="big">Play</button>
+        <div>
+          <div id="player-state" class="muted">Stopped</div>
+          <div class="muted small">The stream is about 15 seconds behind the station clock.</div>
+        </div>
+      </div>
+      <div id="now" class="now"></div>
+      <audio id="audio" preload="none"></audio>
+    </div>
+    <div class="card" id="standby" hidden>
+      <h2>Nothing is cleared to air</h2>
+      <p>The station has no cleared song to play, so it is silent. Open the <a href="#library" data-go="library">Library</a>,
+      listen to a preview and clear a revision. The stream starts by itself, no reload needed.</p>
+    </div>
+    <div class="card">
+      <h2>Up next</h2>
+      <div id="next" class="muted">Nothing queued.</div>
+      <h3>Queue</h3>
+      <ul id="queue" class="list"></ul>
+      <h3>Play next</h3>
+      <div class="row">
+        <select id="pick" aria-label="Cleared revision"></select>
+        <button id="pick-next">Play next</button>
+        <button id="pick-end">Add to end</button>
+      </div>
+      <div id="pick-msg" class="muted small"></div>
+    </div>
+    <div class="card">
+      <h2>Activity</h2>
+      <ul id="activity" class="list small"></ul>
+    </div>
+  </section>
+
+  <section id="library" hidden>
+    <div class="card">
+      <div class="row wrap">
+        <input id="f-text" type="search" placeholder="Filter by title or id" aria-label="Filter">
+        <select id="f-engine" aria-label="Engine"><option value="">All engines</option></select>
+        <select id="f-status" aria-label="Status">
+          <option value="">Any status</option><option value="cleared">Cleared</option>
+          <option value="uncleared">Not cleared</option><option value="rendered">Rendered</option>
+          <option value="unrendered">Not rendered</option>
+        </select>
+      </div>
+      <div id="mirror" class="muted small"></div>
+    </div>
+    <div class="split">
+      <div class="card"><ul id="songs" class="list"></ul><div id="songs-empty" class="muted" hidden>No songs match.</div></div>
+      <div class="card" id="detail"><div class="muted">Pick a revision to see its source, provenance and preview.</div></div>
+    </div>
+  </section>
+</main>
+<footer class="muted small">
+  Agents FM by Frederico Wu.
+  <a href="https://github.com/fredericowu/aw-app-dj" target="_blank" rel="noopener">Source</a>
+  (GPL-3.0-or-later; the Strudel render harness is AGPL-3.0).
+  Player: hls.js, Apache-2.0. “Recorded by” shows the id of the signed-in session that clicked, not a proof of identity.
+</footer>
+<script src="vendor/hls-1.7.5.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

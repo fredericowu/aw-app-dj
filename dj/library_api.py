@@ -1,0 +1,170 @@
+"""Library read routes and operator clearance for the Agents FM window (card 06, slice A).
+
+Every path is behind the workspace guard. Reads go through Library and RenderCache.peek/lookup only. Clear and
+revoke are an operator's click, stricter than everything else: they need the identity header the edge proxy sets
+from the verified session, refuse an API key (automation, not a person), and a clear is refused with 409 when no
+passing cached render exists, because nobody can have heard the revision.
+"""
+from __future__ import annotations
+
+import json
+
+from dj import library as libmod
+from dj import preview as previewmod
+
+NOT_A_PERSON = ("", "unknown", "workspace-api-key")
+TEXT_LIMIT = 256 * 1024
+HIDDEN = ("revision.json", "renders.json")
+
+
+def operator(req) -> str | None:
+    """'user:<sub>' for a person's session, None for a missing header or an API key."""
+    sub = (req.identity or "").strip()
+    return None if sub in NOT_A_PERSON or len(sub) > 200 else f"user:{sub}"
+
+
+def _revision_row(lib, rc, sid: str, rev: int, events: list) -> dict:
+    info = lib.revision_info(sid, rev) or {}
+    cached = rc.peek(sid, rev) if rc is not None else None
+    evs = [e for e in events if e["revision"] == rev]
+    last = evs[-1] if evs else None
+    cleared = lib.is_cleared(sid, rev)
+    return {"revision": rev, "created_at": info.get("created_at"), "author": info.get("author"),
+            "provenance_kind": (info.get("provenance") or {}).get("kind"), "source_sha256": info.get("source_sha256"),
+            "cleared": cleared, "cleared_by": last["by"] if cleared and last else None,
+            "cleared_at": last["at"] if cleared and last else None,
+            "revoked": bool(last and last["action"] == "revoke"),
+            "rendered": cached is not None, "duration_s": cached.get("duration_s") if cached else None}
+
+
+def register(router, get_lib, get_station) -> None:
+    def rc():
+        st = get_station()
+        return st.rc if st is not None else None
+
+    def parse(req, tail: str = ""):
+        """/library/songs/<id>/revisions/<n><tail> -> (sid, rev) or an error response already sent."""
+        parts = req.rest.strip("/").split("/")
+        try:
+            if len(parts) < 3 or parts[1] != "revisions":
+                raise ValueError("expected <song>/revisions/<n>")
+            sid = libmod.check_slug(parts[0], "song id")
+            rev = int(parts[2])
+        except (ValueError, libmod.LibraryError) as e:
+            req.send_json(400, {"error": str(e)})
+            return None
+        if rev not in get_lib().revisions(sid):
+            req.send_json(404, {"error": "no such revision"})
+            return None
+        return sid, rev, parts[3:]
+
+    def songs(req):
+        lib, cache = get_lib(), rc()
+        out = []
+        for sid in lib.song_ids():
+            meta = lib.meta(sid) or {}
+            events = lib.clearance_events(sid)
+            out.append({"id": sid, "title": meta.get("title"), "engine": meta.get("engine"),
+                        "archived": bool(meta.get("archived")), "current_revision": meta.get("current_revision"),
+                        "revisions": [_revision_row(lib, cache, sid, r, events) for r in lib.revisions(sid)]})
+        req.send_json(200, {"songs": out}, {"Cache-Control": "no-cache"})
+
+    def files_of(d) -> list[dict]:
+        out = []
+        for p in sorted(d.rglob("*")):
+            rel = p.relative_to(d).as_posix()
+            if not p.is_file() or rel in HIDDEN or p.name.endswith(".tmp"):
+                continue
+            size, text = p.stat().st_size, None
+            if size <= TEXT_LIMIT:
+                try:
+                    text = p.read_bytes().decode("utf-8")
+                except UnicodeDecodeError:
+                    text = None
+            out.append({"name": rel, "size": size, "text": text})
+        return out
+
+    def revision_detail(req):
+        got = parse(req)
+        if got is None:
+            return
+        sid, rev, tail = got
+        lib, cache = get_lib(), rc()
+        if tail:
+            return req.send_json(404, {"error": "not found"})
+        d = lib.revision_dir(sid, rev)
+        events = lib.clearance_events(sid)
+        cached = cache.peek(sid, rev) if cache is not None else None
+        req.send_json(200, {"song": json.loads((d / "song.json").read_text()),
+                            "revision": lib.revision_info(sid, rev), "files": files_of(d),
+                            "renders": lib.renders(sid, rev), "summary": _revision_row(lib, cache, sid, rev, events),
+                            "preview_available": cached is not None,
+                            "clearance": [e for e in events if e["revision"] == rev]},
+                      {"Cache-Control": "no-cache"})
+
+    def preview(req):
+        got = parse(req)
+        if got is None:
+            return
+        sid, rev, tail = got
+        cache = rc()
+        found = cache.lookup(sid, rev) if cache is not None else None
+        if not found or not found.get("path"):
+            return req.send_json(404, {"error": "no cached render for this revision"})
+        try:
+            f = previewmod.ensure(found["path"])
+        except previewmod.PreviewError as e:
+            return req.send_json(503, {"error": str(e)})
+        size = f.stat().st_size
+        rng = previewmod.parse_range(req.h.headers.get("Range"), size)
+        hdr = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=300"}
+        if rng == "bad":
+            return req.send(416, b"", None, dict(hdr, **{"Content-Range": f"bytes */{size}"}))
+        if rng is None:
+            return req.send(200, f.read_bytes(), "audio/mp4", hdr)
+        a, b = rng
+        with open(f, "rb") as fh:
+            fh.seek(a)
+            data = fh.read(b - a + 1)
+        req.send(206, data, "audio/mp4", dict(hdr, **{"Content-Range": f"bytes {a}-{b}/{size}"}))
+
+    def clearance(req, action: str):
+        who = operator(req)
+        if who is None:
+            return req.send_json(403, {"error": "clearance is an operator action: it needs a signed-in person, not an API key"})
+        got = parse(req)
+        if got is None:
+            return
+        sid, rev, tail = got
+        body = req.json()
+        note = body.get("note", "") if isinstance(body, dict) else ""
+        if not isinstance(note, str):
+            raise ValueError("note must be a string")
+        lib = get_lib()
+        if action == "clear":
+            cache = rc()
+            if cache is None or cache.lookup(sid, rev) is None:
+                return req.send_json(409, {"error": "no_render", "detail": "this revision has no passing cached render: "
+                                           "render and listen to it before clearing it"})
+            ev = lib.clear(sid, rev, who, note[:500])
+        else:
+            ev = lib.revoke(sid, rev, who, note[:500])
+        req.send_json(200, {"event": ev, "cleared": lib.is_cleared(sid, rev)})
+
+    def post(req):
+        got = req.rest.strip("/").split("/")
+        if len(got) == 4 and got[3] in ("clear", "revoke"):
+            return clearance(req, got[3])
+        req.send_json(404, {"error": "not found"})
+
+    def get(req):
+        parts = req.rest.strip("/").split("/")
+        if len(parts) == 4 and parts[3] == "preview":
+            return preview(req)
+        if len(parts) == 3:
+            return revision_detail(req)
+        req.send_json(404, {"error": "not found"})
+
+    router.add("GET", "/library/songs", songs)
+    router.add(("GET", "HEAD"), "/library/songs/", get, prefix=True)
+    router.add("POST", "/library/songs/", post, prefix=True)

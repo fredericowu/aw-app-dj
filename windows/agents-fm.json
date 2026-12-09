@@ -1,0 +1,15 @@
+{
+  "layout": "stack",
+  "regions": [
+    {
+      "id": "agents-fm",
+      "widgets": [
+        {
+          "type": "iframe",
+          "src": "/api/apps/dj/ui/",
+          "allow": "autoplay"
+        }
+      ]
+    }
+  ]
+}
