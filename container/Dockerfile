@@ -28,6 +28,12 @@ COPY requirements.txt /tmp/requirements.txt
 RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt
 ENV PATH=/opt/venv/bin:$PATH
 
+# Server-only dependencies (the DJ agent's MCP server). Not in the toolchain fingerprint on purpose: a change
+# here never invalidates rendered audio. Constrained by requirements.txt so no pin there can move.
+COPY requirements-server.txt /tmp/requirements-server.txt
+RUN /opt/venv/bin/pip install --no-cache-dir -c /tmp/requirements.txt -r /tmp/requirements-server.txt \
+ && /opt/venv/bin/python -c "import mcp, uvicorn; from mcp.server.fastmcp import FastMCP"
+
 # Strudel: package-lock + npm ci.
 WORKDIR /app/strudel-harness
 COPY strudel-harness/package.json strudel-harness/package-lock.json ./
@@ -69,5 +75,5 @@ RUN chmod -R a+rX /opt/dj /app
 LABEL org.opencontainers.image.source="https://github.com/fredericowu/aw-app-dj" \
       org.opencontainers.image.licenses="GPL-3.0-or-later"
 USER 65534
-EXPOSE 8080
+EXPOSE 8080 8081
 CMD ["python", "/app/server.py"]

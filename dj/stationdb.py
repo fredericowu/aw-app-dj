@@ -55,6 +55,14 @@ MIGRATIONS = [
     CREATE TABLE tool_revisions (tool_id TEXT, revision INTEGER, parent INTEGER, created_at TEXT, author_kind TEXT,
                                  author_slug TEXT, run_id TEXT, source_sha256 TEXT, note TEXT, PRIMARY KEY (tool_id, revision));
     """,
+    # 4: operator requests and chat for the DJ agent (Agents FM 05): live state, not rebuilt by reindex()
+    """
+    CREATE TABLE requests (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, text TEXT NOT NULL, song_ids TEXT,
+                           state TEXT NOT NULL, messages TEXT NOT NULL DEFAULT '[]', result TEXT NOT NULL DEFAULT '{}',
+                           error TEXT, requested_by TEXT, created_at REAL NOT NULL, started_at REAL, finished_at REAL);
+    CREATE TABLE chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL, text TEXT NOT NULL,
+                                at REAL NOT NULL, request_id INTEGER)
+    """,
 ]
 INDEX_TABLES = ("songs", "revisions", "clearance", "lineups", "tools", "tool_revisions")
 

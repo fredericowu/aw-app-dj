@@ -285,6 +285,13 @@ class Station:
             (skipped if "error" in r else queued).append(r if "error" not in r else {**e, "error": r["error"]})
         return {"lineup": slug, "queued": queued, "skipped": skipped}
 
+    def post_activity(self, kind: str, detail: dict) -> dict:
+        """A line in the activity feed from outside the station thread (the DJ agent)."""
+        with self.api_lock:
+            cur = self._api().execute("INSERT INTO activity(at,kind,detail) VALUES (?,?,?)",
+                                      (time.time(), kind, json.dumps(detail, sort_keys=True)))
+        return {"id": cur.lastrowid}
+
     def queue_view(self) -> list:
         return self.snapshot()["queue"]
 

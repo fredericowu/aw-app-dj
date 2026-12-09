@@ -33,7 +33,10 @@
     "env": {
       "DJ_MIRROR_REMOTE": "${config.mirror_remote_url}",
       "DJ_MIRROR_BRANCH": "${config.mirror_branch}",
-      "DJ_RENDER_CACHE_MAX_MB": "${config.render_cache_max_mb}"
+      "DJ_RENDER_CACHE_MAX_MB": "${config.render_cache_max_mb}",
+      "DJ_AGENT_BASE": "${config.agents_platform_base}",
+      "DJ_AGENT_API_KEY": "${config.dj_agent_api_key}",
+      "DJ_AGENT_SLUG": "dj"
     }
   },
   "permissions": [
@@ -48,7 +51,49 @@
         "prefix": "/api/apps/dj"
       }
     ],
-    "agents": {},
+    "agents": {
+      "agent_configs": [
+        {
+          "slug": "dj-config",
+          "name": "DJ",
+          "description": "The DJ's only tools: this app's MCP tools, through the app-declared 'dj' gateway profile. No workspace, network, docker or GitHub access.",
+          "mcp_servers": [
+            {
+              "name": "dj",
+              "server": "aw-gateway",
+              "profile": "dj"
+            }
+          ],
+          "permissions": {
+            "workspace_access": false,
+            "tmp_access": false,
+            "share_network": false,
+            "verbose_replies": false
+          }
+        }
+      ],
+      "agents": [
+        {
+          "slug": "dj",
+          "name": "DJ",
+          "description": "The station's DJ. Takes operator requests and chat: writes songs and reusable music tools, renders previews, builds mixes and mashups from cleared songs, and keeps notes. Cannot clear a song for air: that is an operator action.",
+          "system_prompt_file": "prompts/dj.md",
+          "model_slug": "claude-runner-sonnet",
+          "workspace": "aw",
+          "agent_config_slug": "dj-config",
+          "capabilities": "Music creation and programming of the station queue through the DJ app's tools only.",
+          "use_cases": [
+            "write and render an original song",
+            "build a mix with crossfades",
+            "make a mashup from cleared songs",
+            "save DJ notes"
+          ],
+          "disable_harness_tools": true,
+          "icon": "music",
+          "color": "#a78bfa"
+        }
+      ]
+    },
     "doctor": [
       {
         "label": "DJ engines",
@@ -65,8 +110,44 @@
       {
         "label": "DJ station",
         "route": "/station/check"
+      },
+      {
+        "label": "DJ agent link",
+        "route": "/dj/check"
       }
-    ]
+    ],
+    "mcp": {
+      "profiles": {
+        "dj": {
+          "upstreams": [
+            "dj"
+          ],
+          "tools_allow": [
+            "get_station",
+            "get_activity",
+            "queue_song",
+            "queue_lineup",
+            "save_lineup",
+            "remove_from_queue",
+            "list_songs",
+            "get_song",
+            "create_song",
+            "add_revision",
+            "list_tools",
+            "get_tool",
+            "create_tool",
+            "add_tool_revision",
+            "render",
+            "wait_render",
+            "get_render",
+            "post_activity",
+            "update_request",
+            "save_dj_note",
+            "get_dj_notes"
+          ]
+        }
+      }
+    }
   },
   "dependencies": {},
   "migrations": {},
@@ -88,6 +169,17 @@
         "default": 2048,
         "minimum": 64,
         "description": "Cap of the regenerable render cache, in MB."
+      },
+      "agents_platform_base": {
+        "type": "string",
+        "default": "",
+        "description": "Base URL of the Agents Platform backend as reachable from this container (OpenAI-compatible /v1 lives there). Empty leaves the DJ agent unavailable; the station keeps playing."
+      },
+      "dj_agent_api_key": {
+        "type": "string",
+        "default": "",
+        "x-secret": true,
+        "description": "An Agents Platform API key scoped to the dj agent only (POST /api/api-keys with agent_slugs [\"dj\"]). Never a workspace-wide key. Empty leaves the DJ agent unavailable."
       }
     },
     "required": []

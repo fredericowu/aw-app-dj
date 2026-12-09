@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "dj": {
+      "type": "http",
+      "url": "http://aw-app-dj:8081/mcp",
+      "enabled": true
+    }
+  }
+}

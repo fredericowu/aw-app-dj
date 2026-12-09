@@ -24,6 +24,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install numpy==2.5.5 soundfile==0.14.0 pyloudnorm==0.2.0 pytest
+      - run: pip install -r requirements-server.txt
       # library, station.db, render cache, mirror (against local bare repos) and restore
       - run: python -m pytest tests -q
 
