@@ -11,12 +11,13 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from dj import firstboot, httpapi, library, mirror, renderjobs, sandbox, station, station_api, stationdb, hls
+from dj import dj_api, djtools, firstboot, hls, httpapi, library, mcp_server, mirror, renderjobs, sandbox, station, station_api, stationdb
+from dj import requests as djrequests
 
 DATA = firstboot.DEFAULTS["data"]
 CREDENTIAL_LIMIT = 4096
 
-STATE = {"lib": None, "mirror": None, "conn": None, "station": None, "jobs": None}
+STATE = {"lib": None, "mirror": None, "conn": None, "station": None, "jobs": None, "requests": None}
 ROUTER = httpapi.Router()
 
 
@@ -72,6 +73,7 @@ ROUTER.add("GET", "/mirror/status", _mirror_status)
 ROUTER.add("POST", "/mirror/credential", _mirror_post)
 ROUTER.add("POST", "/mirror/sync", _mirror_post)
 station_api.register(ROUTER, lambda: STATE["station"])
+dj_api.register(ROUTER, lambda: STATE["requests"])
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -122,4 +124,11 @@ if __name__ == "__main__":
     STATE["jobs"] = renderjobs.RenderJobs(STATE["lib"], DATA / "station.db", image_id=STATE["station"].rc.image_id,
                                           assets=STATE["station"].rc.assets)
     STATE["jobs"].start()
+    # The DJ agent: requests and chat are rows, one dispatcher sends them to the agent; its tools are served on
+    # port 8081, which the edge proxy (8080 only) never forwards.
+    STATE["requests"] = djrequests.Requests(DATA / "station.db", os.environ.get("DJ_AGENT_BASE", ""),
+                                            os.environ.get("DJ_AGENT_API_KEY", ""), os.environ.get("DJ_AGENT_SLUG", "dj") or "dj")
+    os.environ.pop("DJ_AGENT_API_KEY", None)    # held in the dispatcher only; no child process inherits it
+    STATE["requests"].start()
+    mcp_server.start(djtools.DjTools(STATE["lib"], STATE["station"], STATE["jobs"], STATE["requests"]))
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()

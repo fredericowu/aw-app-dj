@@ -94,7 +94,7 @@ def test_manifest_paths_are_guarded_not_public():
     m = json.loads((ROOT / "aw-app.json").read_text())
     assert "routes:public" not in m["permissions"]
     assert all("public_paths" not in r for r in m["contributes"]["routes"])
-    assert [d["route"] for d in m["contributes"]["doctor"]] == ["/engines/check", "/mirror/status", "/sandbox/check", "/station/check"]
+    assert [d["route"] for d in m["contributes"]["doctor"]] == ["/engines/check", "/mirror/status", "/sandbox/check", "/station/check", "/dj/check"]
     assert m["runtime"]["env"]["DJ_MIRROR_REMOTE"] == "${config.mirror_remote_url}"
     assert m["config_schema"]["properties"]["mirror_remote_url"]["default"] == ""
     assert not any("token" in k or "secret" in k for k in m["config_schema"]["properties"])
