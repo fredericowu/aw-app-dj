@@ -30,3 +30,21 @@ four seed songs. No mixer, DJ agent or streaming yet.
   `NOTICE` and `assets/ledger.json`.
 - Tests: `python -m pytest tests` (needs numpy, soundfile, pyloudnorm);
   `python3 tests/validate_manifest.py aw-app.json`.
+
+## Sandboxed rendering (Agents FM 04)
+
+Every engine child process runs inside bubblewrap (`dj/sandbox.py`): new user, mount, PID, network, IPC
+and UTS namespaces, no `/proc`, no `/data`, an empty environment, a read-only root with only `/usr`, `/etc`,
+`/opt/venv`, the assets and the Strudel harness bound in, and one writable directory, the render scratch.
+The song is copied into the scratch first, so an engine never sees the library. Limits: 300 s wall time,
+600 s CPU, 1 GB memory for the process tree (watchdog), 256 MB of output, 64 processes. A boot self-test
+(`GET /sandbox/check`, the "DJ sandbox" doctor entry) runs hostile canaries through the same path; if it
+fails, only the image's seed songs may render (unsandboxed, as before) and everything else is refused with
+`sandbox unavailable`. `DJ_SANDBOX=off` exists for unit tests only.
+
+- `dj/renderjobs.py`: one sequential low-priority worker; a failed job keeps its reason and the limit hit; a
+  job running at restart is marked failed.
+- Music tools (`library/tools/<id>/revisions/<NNNN>/tool.py`): sandboxed Python programs, run only as the
+  render of a song with `engine: "tool"` that pins the tool revision and its cleared inputs by hash.
+- `python -m dj.sandbox --hostile` (hostile fixtures), `python -m dj.sandboxdrill` (the image drill) and
+  `--failclosed` run in the image job of `.github/workflows/test.yml`.

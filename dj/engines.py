@@ -2,9 +2,9 @@
 a raw WAV (any gain, float or PCM); the render contract in render.py does the
 loudness normalisation and the checks, so engines never judge themselves.
 
-A render reads only the song directory and the read-only assets directory,
+A render reads only the staged copy of the song directory and the read-only assets directory,
 writes only its work directory, and needs no environment variable: children get
-a fixed minimal environment, never the caller's.
+a fixed minimal environment, never the caller's, and run inside dj.sandbox.
 """
 from __future__ import annotations
 
@@ -42,19 +42,10 @@ def child_env(work: Path) -> dict[str, str]:
     }
 
 
-def _run(cmd: list[str], work: Path, name: str) -> str:
-    try:
-        p = subprocess.run(cmd, cwd=work, env=child_env(work), capture_output=True, text=True,
-                           timeout=ENGINE_TIMEOUT_S, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        raise EngineError(f"{name} timed out after {ENGINE_TIMEOUT_S} s")
-    except FileNotFoundError as e:
-        raise EngineError(f"{name} not installed: {e}")
-    log = (p.stdout or "") + (p.stderr or "")
-    (work / f"{name}.log").write_text(log)
-    if p.returncode != 0:
-        raise EngineError(f"{name} exited {p.returncode}: {_tail(log)}")
-    return log
+def _run(cmd: list[str], work: Path, name: str, assets: Path | None = None) -> str:
+    """Every engine child goes through the sandbox: one place, so no engine can be forgotten."""
+    from dj import sandbox
+    return sandbox.run(cmd, work, name, assets=assets)
 
 
 def _tail(log: str, n: int = 6) -> str:
@@ -93,12 +84,14 @@ def versions(engine: str) -> str:
         return f"@strudel/core {_node_pkg('@strudel/core')}; @strudel/webaudio {_node_pkg('@strudel/webaudio')}; node-web-audio-api {_node_pkg('node-web-audio-api')}"
     if engine == "python":
         return f"pretty_midi {_py_pkg('pretty_midi')}; pyfluidsynth {_py_pkg('pyfluidsynth')}; fluidsynth {_dpkg('libfluidsynth3')}; pedalboard {_py_pkg('pedalboard')}"
+    if engine == "tool":
+        return f"tool runner; {versions('python')}"
     return "unknown"
 
 
 def csound(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
     raw = work / "raw.wav"
-    log = _run(["csound", "-d", "-W", "-3", "-o", str(raw), str(song_dir / song["entry"])], work, "csound")
+    log = _run(["csound", "-d", "-W", "-3", "-o", str(raw), str(song_dir / song["entry"])], work, "csound", assets)
     # Csound prints a plugin-directory complaint that is harmless for core opcodes,
     # so stderr noise is not an error: the exit code and this line are.
     m = re.search(r"(\d+) errors? in performance", log)
@@ -112,7 +105,7 @@ def csound(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
 def python(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
     raw = work / "raw.wav"
     _run([sys.executable, "-I", str(song_dir / song["entry"]), "--out", str(raw),
-          "--soundfont", str(assets / "GeneralUser-GS.sf2"), "--seed", str(song["seed"])], work, "python")
+          "--soundfont", str(assets / "GeneralUser-GS.sf2"), "--seed", str(song["seed"])], work, "python", assets)
     if not raw.exists():
         raise EngineError("python song wrote no output")
     return raw
@@ -122,7 +115,7 @@ def strudel(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
     raw = work / "raw.wav"
     p = song.get("params", {})
     log = _run(["node", str(STRUDEL_HARNESS / "render.mjs"), str(song_dir / song["entry"]), str(raw),
-                str(p.get("seconds", 60)), str(p.get("cps", 0.4)), str(song["seed"])], work, "strudel")
+                str(p.get("seconds", 60)), str(p.get("cps", 0.4)), str(song["seed"])], work, "strudel", assets)
     if not raw.exists():
         raise EngineError("strudel wrote no output")
     return raw
@@ -131,9 +124,9 @@ def strudel(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
 def scsynth(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
     score, raw = work / "score.osc", work / "raw.wav"
     _run([sys.executable, "-I", str(song_dir / song["entry"]), "--out", str(score), "--seed", str(song["seed"])],
-         work, "scsynth-score")
+         work, "scsynth-score", assets)
     log = _run(["scsynth", "-U", SC_PLUGINS, "-o", "2", "-N", str(score), "_", str(raw), "44100", "WAV", "float"],
-               work, "scsynth")
+               work, "scsynth", assets)
     bad = [l for l in log.splitlines() if re.search(r"ERROR|FAILURE|not installed|Command not found", l)]
     if bad:
         raise EngineError(f"scsynth logged {len(bad)} error(s): {bad[0]}")
@@ -142,4 +135,19 @@ def scsynth(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
     return raw
 
 
-ENGINES = {"csound": csound, "python": python, "strudel": strudel, "scsynth": scsynth}
+def tool(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
+    """A song made by a stored music tool. render.py staged the tool at <song_dir>/_tool and the
+    cached renders of its inputs at <song_dir>/_inputs; the tool is a sandboxed Python program."""
+    raw = work / "raw.wav"
+    inputs = json.loads((song_dir / "_inputs.json").read_text()) if (song_dir / "_inputs.json").is_file() else []
+    (work / "params.json").write_text(json.dumps(song.get("params", {}), sort_keys=True))
+    (work / "inputs.json").write_text(json.dumps(inputs))
+    _run([sys.executable, "-I", str(song_dir / "_tool" / "tool.py"), "--params", str(work / "params.json"),
+          "--inputs", str(work / "inputs.json"), "--out", str(raw), "--seed", str(song["seed"]),
+          "--soundfont", str(assets / "GeneralUser-GS.sf2")], work, "tool", assets)
+    if not raw.exists():
+        raise EngineError("tool wrote no output")
+    return raw
+
+
+ENGINES = {"csound": csound, "python": python, "strudel": strudel, "scsynth": scsynth, "tool": tool}

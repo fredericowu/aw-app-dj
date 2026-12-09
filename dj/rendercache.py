@@ -88,7 +88,22 @@ class RenderCache:
         report = json.loads((self.renders / row["path"] / f"{song_id}.render.json").read_text())
         return {"hit": True, "path": wav, "report": report}
 
-    def get_or_render(self, song_id: str, revision: int) -> dict:
+    def _tool_stage(self, rev_dir: Path, depth: int = 0) -> dict:
+        """For a tool song: its pinned tool directory and the cached renders of its inputs (rendered first,
+        outside the exclusive lock). Raises LibraryError, or returns {"error": reason} when an input will not render."""
+        if depth > 8:
+            raise libmod.LibraryError("tool songs nested too deeply")
+        song = json.loads((rev_dir / "song.json").read_text())
+        tool_dir, ins = self.lib.resolve_tool_song(song)
+        wavs = []
+        for sid, rev in ins:
+            got = self.get_or_render(sid, rev, requested_by="input of a tool song", _depth=depth + 1)
+            if not got.get("path"):
+                return {"error": f"input {sid} revision {rev} did not render: {(got.get('report') or {}).get('reason')}"}
+            wavs.append(got["path"])
+        return {"tool_dir": tool_dir, "inputs": wavs}
+
+    def get_or_render(self, song_id: str, revision: int, requested_by: str | None = None, _depth: int = 0) -> dict:
         found = self.lookup(song_id, revision)
         if found:
             return found
@@ -96,6 +111,15 @@ class RenderCache:
         if not (rev_dir / "song.json").is_file():
             raise libmod.LibraryError(f"no revision {revision} of {song_id}")
         sha = libmod.dir_source_sha256(rev_dir)
+        stage = {}
+        if json.loads((rev_dir / "song.json").read_text()).get("engine") == "tool":
+            try:
+                stage = self._tool_stage(rev_dir, _depth)
+            except libmod.LibraryError as e:
+                stage = {"error": str(e)}
+            if "error" in stage:
+                return {"hit": False, "path": None, "report": {"song_id": song_id, "pass": False, "engine": "tool",
+                                                                "reason": stage["error"], "sandboxed": False}}
         with exclusive(self.lib.locks):
             found = self.lookup(song_id, revision)      # another caller may have rendered while we waited
             if found:
@@ -103,7 +127,7 @@ class RenderCache:
             final = self._dir(song_id, revision)
             tmp = final.with_name(final.name + ".partial")
             shutil.rmtree(tmp, ignore_errors=True)
-            report = self.render_fn(rev_dir, tmp, self.assets)
+            report = self.render_fn(rev_dir, tmp, self.assets, **stage)
             if not report["pass"]:
                 shutil.rmtree(tmp, ignore_errors=True)
                 return {"hit": False, "path": None, "report": report}
@@ -127,7 +151,9 @@ class RenderCache:
                 "params": self.lib.revision_info(song_id, revision).get("params"), "seed": report.get("seed"),
                 "sha256": report["sha256"], "loudness_lufs": report.get("loudness_lufs"),
                 "peak_dbfs": report.get("peak_dbfs"), "duration_s": report.get("duration_s"),
-                "rendered_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "run": None})
+                "rendered_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "run": None,
+                "requested_by": requested_by, "sandboxed": report.get("sandboxed"),
+                "wall_time_s": report.get("wall_time_s")})
             self.evict()
             return {"hit": False, "path": wav, "report": report}
 

@@ -59,6 +59,10 @@
         "route": "/mirror/status"
       },
       {
+        "label": "DJ sandbox",
+        "route": "/sandbox/check"
+      },
+      {
         "label": "DJ station",
         "route": "/station/check"
       }

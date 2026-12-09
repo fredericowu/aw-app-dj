@@ -68,6 +68,7 @@ jobs:
           cat data/engine-report.json
           python3 -c "import json,sys;d=json.load(open('data/engine-report.json'));sys.exit(0 if all(e['status']=='ok' for e in d['engines']) else 1)"
           cp data/engine-report.json reports/first-boot-report.json
+          docker exec dj-boot python -c "import urllib.request as u,json,sys;d=json.load(u.urlopen('http://127.0.0.1:8080/sandbox/check'));print(d['ok'],d['detail']);sys.exit(0 if d['ok'] else 1)" | tee reports/sandbox-check.txt
       - name: Restore drill with --network none (bare repo inside the container)
         run: docker run --rm --network none dj-image:ci python -m dj.drill | tee reports/restore-drill.txt
       - name: Station set (four cleared seeds through the real mixer and real ffmpeg, --network none)
@@ -78,6 +79,20 @@ jobs:
           docker run --name dj-set --network none dj-image:ci python -m dj.stationset --out /tmp/set | tee reports/station-set.txt || rc=$?
           docker cp dj-set:/tmp/set/. reports/station || true
           exit $rc
+      - name: Sandbox self-test and hostile fixtures (uid 65534, --network none, decoy station.db and library/.git under /data)
+        run: |
+          set -o pipefail
+          docker run --rm --network none --tmpfs /data:rw,mode=1777 dj-image:ci python -m dj.sandbox --hostile | tee reports/sandbox-hostile.txt
+      - name: Sandboxed render drill (new song per engine, tools, jobs, failed render under the station, cache)
+        run: |
+          set -o pipefail
+          docker run --name dj-drill --network none dj-image:ci python -m dj.sandboxdrill --out /tmp/drill | tee reports/sandbox-drill.txt || rc=$?
+          docker cp dj-drill:/tmp/drill/sandbox-drill.json reports/ || true
+          exit ${rc:-0}
+      - name: Fail closed with bubblewrap unavailable (agent code refused, seeds render, /sandbox/check not ok)
+        run: |
+          set -o pipefail
+          docker run --rm --network none --user 0 dj-image:ci sh -c 'mv /usr/bin/bwrap /usr/bin/bwrap.off && exec setpriv --reuid 65534 --regid 65534 --clear-groups python -m dj.sandboxdrill --failclosed' | tee reports/sandbox-failclosed.txt
       - name: Image id and fingerprint
         run: docker run --rm dj-image:ci cat /opt/dj/assets/image-id.json | tee reports/image-id.json
       - uses: actions/upload-artifact@v4

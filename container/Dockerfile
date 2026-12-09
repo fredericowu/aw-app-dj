@@ -8,9 +8,10 @@
 
 FROM ubuntu:24.04 AS engines
 ENV DEBIAN_FRONTEND=noninteractive
+# bubblewrap: every engine child runs inside it (dj/sandbox.py); util-linux supplies prlimit.
 # supercollider-server only: scsynth, never supercollider-language (QtWebEngine).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl git xz-utils ffmpeg libpipewire-0.3-0t64 libatomic1 \
+        ca-certificates curl git xz-utils ffmpeg libpipewire-0.3-0t64 libatomic1 bubblewrap util-linux \
         csound fluidsynth libfluidsynth3 supercollider-server python3 python3-venv \
  && rm -rf /var/lib/apt/lists/*
 
@@ -41,7 +42,7 @@ RUN mkdir -p /opt/dj/assets \
  && echo "${GUGS_SF2_SHA256}  /opt/dj/assets/GeneralUser-GS.sf2" | sha256sum -c - \
  && curl -fsSL -o /opt/dj/assets/GeneralUser-GS-LICENSE.txt "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/${GUGS_COMMIT}/documentation/LICENSE.txt" \
  && echo "${GUGS_LICENSE_SHA256}  /opt/dj/assets/GeneralUser-GS-LICENSE.txt" | sha256sum -c - \
- && dpkg-query -W -f='${Package} ${Version}\n' csound fluidsynth libfluidsynth3 supercollider-server ffmpeg libpipewire-0.3-0t64 > /opt/dj/assets/apt-versions.txt \
+ && dpkg-query -W -f='${Package} ${Version}\n' csound fluidsynth libfluidsynth3 supercollider-server ffmpeg libpipewire-0.3-0t64 bubblewrap > /opt/dj/assets/apt-versions.txt \
  && node -v > /opt/dj/assets/node-version.txt
 
 # Application code.

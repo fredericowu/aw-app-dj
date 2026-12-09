@@ -46,8 +46,17 @@ MIGRATIONS = [
     CREATE TABLE activity (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, kind TEXT NOT NULL,
                            song_id TEXT, revision INTEGER, queue_id INTEGER, detail TEXT);
     """,
+    # 3: sandboxed render jobs (Agents FM 04): the job table is live state, the two tool tables are index tables
+    """
+    CREATE TABLE render_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, song_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                              requested_by TEXT, state TEXT NOT NULL, reason TEXT, limit_hit TEXT, cache_hit INTEGER,
+                              sandboxed INTEGER, created_at REAL NOT NULL, started_at REAL, finished_at REAL, wall_time_s REAL);
+    CREATE TABLE tools (id TEXT PRIMARY KEY, title TEXT, current_revision INTEGER, created_at TEXT, created_by TEXT);
+    CREATE TABLE tool_revisions (tool_id TEXT, revision INTEGER, parent INTEGER, created_at TEXT, author_kind TEXT,
+                                 author_slug TEXT, run_id TEXT, source_sha256 TEXT, note TEXT, PRIMARY KEY (tool_id, revision));
+    """,
 ]
-INDEX_TABLES = ("songs", "revisions", "clearance", "lineups")
+INDEX_TABLES = ("songs", "revisions", "clearance", "lineups", "tools", "tool_revisions")
 
 
 def open_db(path: Path) -> sqlite3.Connection:
@@ -93,6 +102,16 @@ def reindex(conn: sqlite3.Connection, lib) -> dict:
             for seq, e in enumerate(lib.clearance_events(sid)):
                 conn.execute("INSERT INTO clearance VALUES (?,?,?,?,?,?,?,?)",
                              (sid, seq, e["revision"], e["action"], e["source_sha256"], e["by"], e["at"], e.get("note")))
+        for tid in lib.tool_ids():
+            m = lib.tool_meta(tid) or {}
+            conn.execute("INSERT INTO tools VALUES (?,?,?,?,?)",
+                         (tid, m.get("title"), m.get("current_revision"), m.get("created_at"), json.dumps(m.get("created_by"), sort_keys=True)))
+            for rev in lib.tool_revisions(tid):
+                r = lib.tool_revision_info(tid, rev) or {}
+                a = r.get("author", {})
+                conn.execute("INSERT INTO tool_revisions VALUES (?,?,?,?,?,?,?,?,?)",
+                             (tid, rev, r.get("parent"), r.get("created_at"), a.get("kind"), a.get("slug"), a.get("run_id"),
+                              r.get("source_sha256"), r.get("note")))
         for slug in lib.lineup_slugs():
             d = lib.load_lineup(slug) or {}
             conn.execute("INSERT INTO lineups VALUES (?,?,?,?,?,?)",
