@@ -1,4 +1,4 @@
-/* Agents FM operator window (card 06, slice A). No framework, no build step. Page, stream and JSON share one
+/* Agents FM operator window (card 06, slices A and B). No framework, no build step. Page, stream and JSON share one
    origin (the API host), so the workspace session cookie authenticates all of it and no token is handled here.
    The page holds no state the server does not have: it polls. No modal dialogs anywhere (an iframe swallows them):
    destructive actions use an in-page second click. */
@@ -44,7 +44,7 @@
   }
 
   /* ---------- state ---------- */
-  var S = { msg: null, station: null, np: [], songs: [], mirror: null, after: 0, events: [], sel: null, detail: null, tab: "onair" };
+  var S = { jobs: {}, tools: [], notes: [], requests: [], chat: [], rqBase: 0, chatAfter: 0, dj: null, sent: {}, msg: null, station: null, np: [], songs: [], mirror: null, after: 0, events: [], sel: null, detail: null, tab: "onair" };
 
   /* ---------- player: one abstraction, two adapters (hls.js, native HLS in Safari) ---------- */
   var Player = {
@@ -284,7 +284,7 @@
     var m = S.mirror;
     $("mirror").textContent = !m ? "Mirror status unavailable." :
       "Mirror: " + (m.remote_configured ? m.state + (m.unpushed_commits ? ", " + m.unpushed_commits + " unpushed" : "") +
-        (m.last_ok_at ? ", last push ok" : "") : "local only (no remote configured)") + (m.detail ? " (" + m.detail + ")" : "");
+        (m.last_ok_at ? ", last push ok" : "") : "local only (no remote configured)") + (m.remote_configured && m.detail ? " (" + m.detail + ")" : "");
   }
 
   function select(sid, rev) {
@@ -322,9 +322,12 @@
       box.appendChild(h("audio", { controls: "", preload: "none", src: API + "library/songs/" + encodeURIComponent(S.sel.sid) + "/revisions/" + S.sel.rev + "/preview" }));
     } else {
       box.appendChild(h("div", { class: "muted", text: "No cached render for this revision yet, so it cannot be previewed or cleared." }));
+      box.appendChild(renderControl(S.sel.sid, S.sel.rev));
     }
 
     box.appendChild(h("h3", { text: "Clearance" }));
+    if (rv.author && rv.author.kind === "agent" && !sm.cleared)
+      box.appendChild(h("div", { class: "muted small", text: "Written by the agent " + (rv.author.slug || "?") + ". It cannot air until you clear it." }));
     box.appendChild(h("div", { id: "clr-status" }));
     var note = h("input", { id: "clr-note", type: "text", placeholder: "Optional note", maxlength: "200" });
     var cb = h("button", { id: "clr-btn", class: "good" });
@@ -369,6 +372,192 @@
     });
   }
 
+
+  /* ---------- render control (a revision without a cached render) ---------- */
+  function jobKey(sid, rev) { return sid + "/" + rev; }
+  function renderControl(sid, rev) {
+    var wrap = h("div", { class: "row", "data-job": jobKey(sid, rev) });
+    var j = S.jobs[jobKey(sid, rev)];
+    var btn = h("button", { text: "Render preview" });
+    var st = h("span", { class: "muted small" });
+    if (j && (j.state === "queued" || j.state === "running")) { btn.disabled = true; st.textContent = "Render " + j.state + "…"; }
+    else if (j && j.state === "failed") st.textContent = "Render failed: " + (j.reason || "unknown") + (j.limit_hit ? " (" + j.limit_hit + ")" : "");
+    btn.addEventListener("click", function () {
+      btn.disabled = true; st.textContent = "Queued…";
+      api("library/songs/" + encodeURIComponent(sid) + "/revisions/" + rev + "/render", { method: "POST", body: {} }).then(function (r) {
+        if (!r.ok) { btn.disabled = false; st.textContent = "Could not start a render (" + r.status + ")"; return; }
+        S.jobs[jobKey(sid, rev)] = r.data; pollJobs();
+      }, function () { btn.disabled = false; st.textContent = "Connection lost"; });
+    });
+    wrap.appendChild(btn); wrap.appendChild(st);
+    return wrap;
+  }
+  function pollJobs() {
+    var open = Object.keys(S.jobs).filter(function (k) { var j = S.jobs[k]; return j.state === "queued" || j.state === "running"; });
+    return Promise.all(open.map(function (k) {
+      return api("renders/" + S.jobs[k].id).then(function (r) {
+        if (!r.ok) return;
+        var was = S.jobs[k].state; S.jobs[k] = r.data;
+        if (r.data.state !== was && (r.data.state === "done" || r.data.state === "failed")) { pollLibrary(); if (S.sel) { $("detail").dataset.key = ""; loadDetail(); } }
+        else if (S.sel && jobKey(S.sel.sid, S.sel.rev) === k) { $("detail").dataset.key = ""; loadDetail(); }
+      }, function () {});
+    }));
+  }
+
+  /* ---------- Library: music tools ---------- */
+  function renderTools() {
+    var ul = clear($("tools"));
+    S.tools.forEach(function (t) {
+      var d = h("details", {}, h("summary", {}, h("strong", { text: t.title || t.id }), pill(t.id), pill(t.revisions.length + (t.revisions.length === 1 ? " revision" : " revisions"))));
+      var body = h("div", { class: "muted small", text: "Loading…" });
+      d.appendChild(body);
+      d.addEventListener("toggle", function () {
+        if (!d.open || d.dataset.loaded) return;
+        d.dataset.loaded = "1";
+        var rev = t.current_revision || t.revisions[t.revisions.length - 1].revision;
+        api("library/tools/" + encodeURIComponent(t.id) + "/revisions/" + rev).then(function (r) {
+          clear(body); body.className = "";
+          if (!r.ok) { body.className = "muted small"; body.textContent = "Could not load (" + r.status + ")"; return; }
+          var rv = r.data.revision || {}, dl = h("dl");
+          kv(dl, "Revision", rev); kv(dl, "Created", rv.created_at); kv(dl, "Author", rv.author ? JSON.stringify(rv.author) : "");
+          kv(dl, "Description", (r.data.tool || {}).description); kv(dl, "Note", rv.note);
+          body.appendChild(dl);
+          (r.data.files || []).forEach(function (f) { body.appendChild(h("div", { class: "muted small", text: f.name })); if (f.text != null) body.appendChild(h("pre", { text: f.text })); });
+        }, function () {});
+      });
+      ul.appendChild(h("li", {}, d));
+    });
+    $("tools-empty").hidden = S.tools.length > 0;
+  }
+
+  /* ---------- DJ tab ---------- */
+  function when(ts) { return ts ? new Date(ts * 1000).toLocaleTimeString() : ""; }
+  function songTitle(sid) { var s = S.songs.filter(function (x) { return x.id === sid; })[0]; return s ? (s.title || sid) : sid; }
+  function revOf(sid, rev) {
+    var s = S.songs.filter(function (x) { return x.id === sid; })[0];
+    return s ? s.revisions.filter(function (r) { return r.revision === rev; })[0] : null;
+  }
+  function openInLibrary(sid, rev) { location.hash = "library"; showTab("library"); select(sid, rev); }
+  function resultNode(res) {
+    var box = h("div", { class: "result" });
+    ((res && res.songs) || []).forEach(function (it) {
+      var rv = revOf(it.song_id, it.revision), row = h("div", { class: "row wrap" },
+        h("strong", { text: songTitle(it.song_id) + " r" + it.revision }),
+        rv ? pill(rv.cleared ? "cleared" : "not cleared: needs your click in Library", rv.cleared ? "ok" : "warn") : null,
+        h("button", { text: "Open in Library", onclick: function () { openInLibrary(it.song_id, it.revision); } }));
+      box.appendChild(row);
+      if (rv && rv.rendered) box.appendChild(h("audio", { controls: "", preload: "none", src: API + "library/songs/" + encodeURIComponent(it.song_id) + "/revisions/" + it.revision + "/preview" }));
+      else if (rv) box.appendChild(renderControl(it.song_id, it.revision));
+    });
+    if (res && res.lineup) box.appendChild(h("div", { text: "Lineup: " + (typeof res.lineup === "string" ? res.lineup : JSON.stringify(res.lineup)) }));
+    if (res && res.note) box.appendChild(h("div", { class: "muted", text: "Note: " + res.note }));
+    return box;
+  }
+  function requestNode(r) {
+    var kind = r.state === "done" ? "ok" : r.state === "failed" || r.state === "unavailable" ? "bad" : r.state === "working" ? "warn" : "";
+    var el = h("div", { class: "rq", "data-id": r.id },
+      h("div", {}, h("strong", { text: "#" + r.id + " " + r.kind }), pill(r.state, kind), h("span", { class: "muted small", text: "  " + when(r.created_at) })),
+      h("div", { text: r.text }));
+    if (r.song_ids && r.song_ids.length) el.appendChild(h("div", { class: "muted small", text: "Songs: " + r.song_ids.map(songTitle).join(", ") }));
+    (r.messages || []).forEach(function (m) { el.appendChild(h("div", { class: "muted small", text: when(m.at) + "  " + m.text })); });
+    if (r.error) el.appendChild(h("div", { class: "msg bad", text: r.error }));
+    if (r.result && (r.result.songs || r.result.lineup || r.result.note)) el.appendChild(resultNode(r.result));
+    return el;
+  }
+  function sigOf(r) {
+    var rend = ((r.result && r.result.songs) || []).map(function (it) { var v = revOf(it.song_id, it.revision); return v ? (v.rendered ? 1 : 0) + "" + (v.cleared ? 1 : 0) : "x"; }).join("");
+    var jobs = ((r.result && r.result.songs) || []).map(function (it) { var j = S.jobs[jobKey(it.song_id, it.revision)]; return j ? j.state : ""; }).join(",");
+    return JSON.stringify([r.state, r.messages, r.result, r.error, rend, jobs]);
+  }
+  function renderRequests() {
+    var box = $("requests"), have = {};
+    S.requests.slice().sort(function (a, b) { return b.id - a.id; }).forEach(function (r, i) {
+      var el = box.querySelector('[data-id="' + r.id + '"]'), sig = sigOf(r);
+      have[r.id] = 1;
+      if (!el || el.dataset.sig !== sig) {
+        var n = requestNode(r); n.dataset.sig = sig;
+        if (el) box.replaceChild(n, el); else box.insertBefore(n, box.children[i] || null);
+      }
+    });
+    $("requests-empty").hidden = S.requests.length > 0;
+  }
+  function renderChat() {
+    var c = $("chat"), near = c.scrollHeight - c.scrollTop - c.clientHeight < 40;
+    if (c.childElementCount === S.chat.length) return;
+    clear(c);
+    S.chat.forEach(function (m) { c.appendChild(h("div", { class: "msgline " + m.role }, h("span", { class: "who", text: (m.role === "dj" ? "DJ" : "You") + "  " + when(m.at) }), h("div", { text: m.text }))); });
+    if (!S.chat.length) c.appendChild(h("div", { class: "muted", text: "No messages yet." }));
+    if (near) c.scrollTop = c.scrollHeight;
+  }
+  function renderDjStatus() {
+    var d = S.dj, box = clear($("dj-status"));
+    if (!d) { box.appendChild(h("div", { class: "muted", text: "Checking the DJ…" })); return; }
+    if (!d.configured) {
+      box.appendChild(h("div", {}, h("strong", { text: "The DJ is not configured" }), pill("unavailable", "bad")));
+      box.appendChild(h("div", { class: "muted", text: "Set agents_platform_base and dj_agent_api_key (a key scoped to the dj agent) in the DJ app settings, then ask again. The station keeps playing and the library works without it." }));
+    } else {
+      box.appendChild(h("div", {}, h("strong", { text: "The DJ is ready" }), pill(d.busy ? "working on #" + d.current_request : "idle", d.busy ? "warn" : "ok")));
+      if (d.last_error) box.appendChild(h("div", { class: "msg bad", text: "Last error: " + d.last_error }));
+    }
+    var ok = !!(d && d.configured);
+    $("rq-send").disabled = !ok; $("chat-send").disabled = !ok;
+  }
+  function renderNotes() {
+    var box = clear($("notes"));
+    if (!S.notes.length) { box.className = "muted"; box.textContent = "No notes yet."; return; }
+    box.className = "";
+    S.notes.forEach(function (n) { box.appendChild(h("div", {}, h("div", { class: "muted small", text: n.session + "  saved " + n.saved_at }), h("pre", { text: n.text }))); });
+  }
+  function renderRqPick() {
+    var sel = $("rq-songs"), keep = [].slice.call(sel.selectedOptions).map(function (o) { return o.value; });
+    var key = S.songs.map(function (s) { return s.id + ":" + s.revisions.map(function (r) { return r.cleared ? 1 : 0; }).join(""); }).join("|");
+    if (sel.dataset.key === key) return;
+    sel.dataset.key = key; clear(sel);
+    S.songs.forEach(function (s) {
+      s.revisions.forEach(function (r) {
+        if (r.cleared) { var o = h("option", { value: s.id, text: (s.title || s.id) + " (cleared r" + r.revision + ")" }); if (keep.indexOf(s.id) >= 0) o.selected = true; sel.appendChild(o); }
+      });
+    });
+  }
+  function sendRequest() {
+    var text = $("rq-text").value.trim(), ids = [].slice.call($("rq-songs").selectedOptions).map(function (o) { return o.value; });
+    if (!text) { $("rq-msg").textContent = "Write what you want first."; return; }
+    $("rq-send").disabled = true;
+    api("requests", { method: "POST", body: { kind: $("rq-kind").value, text: text, song_ids: ids } }).then(function (r) {
+      $("rq-send").disabled = !(S.dj && S.dj.configured);
+      if (!r.ok) { $("rq-msg").textContent = "Refused (" + r.status + "): " + ((r.data && r.data.error) || "error"); return; }
+      $("rq-msg").textContent = "Sent as #" + r.data.id + "."; $("rq-text").value = ""; pollDj();
+    }, function () { $("rq-send").disabled = false; $("rq-msg").textContent = "Connection lost, not sent."; });
+  }
+  function sendChat() {
+    var t = $("chat-text").value.trim(); if (!t) return;
+    $("chat-send").disabled = true;
+    api("chat", { method: "POST", body: { text: t } }).then(function (r) {
+      $("chat-send").disabled = !(S.dj && S.dj.configured);
+      if (r.ok) { $("chat-text").value = ""; pollDj(); }
+    }, function () { $("chat-send").disabled = false; });
+  }
+  function mergeById(list, add) {
+    add.forEach(function (x) { var i = list.findIndex(function (y) { return y.id === x.id; }); if (i < 0) list.push(x); else list[i] = x; });
+    list.sort(function (a, b) { return a.id - b.id; });
+  }
+  function pollDj() {
+    return Promise.all([api("dj/status"), api("requests?after=" + S.rqBase), api("chat?after=" + S.chatAfter)]).then(function (rs) {
+      if (rs[0].ok) S.dj = rs[0].data;
+      var before = JSON.stringify(S.requests.map(function (r) { return [r.id, r.state]; }));
+      if (rs[1].ok) {
+        var rows = rs[1].data.requests || []; mergeById(S.requests, rows);
+        // old finished requests never change: only re-ask from the oldest request that is still open
+        var open = S.requests.filter(function (r) { return r.state === "queued" || r.state === "working"; });
+        S.rqBase = open.length ? open[0].id - 1 : (S.requests.length ? S.requests[S.requests.length - 1].id : 0);
+        if (rows.length >= 100) S.rqBase = rows[rows.length - 1].id;
+      }
+      if (rs[2].ok) { var ms = rs[2].data.messages || []; mergeById(S.chat, ms); if (S.chat.length) S.chatAfter = S.chat[S.chat.length - 1].id; }
+      renderDjStatus(); renderRequests(); renderChat();
+      if (JSON.stringify(S.requests.map(function (r) { return [r.id, r.state]; })) !== before) pollLibrary();   // new songs and tools show without a reload
+    }, function () {});
+  }
+
   /* ---------- polling: station 2 s, activity 3 s, library 10 s; nothing while the tab is hidden ---------- */
   function pollStation() {
     return Promise.all([api("station"), api("now-playing")]).then(function (rs) {
@@ -385,10 +574,12 @@
     }, function () {});
   }
   function pollLibrary() {
-    return Promise.all([api("library/songs"), api("mirror/status")]).then(function (rs) {
+    return Promise.all([api("library/songs"), api("mirror/status"), api("library/tools"), api("library/notes")]).then(function (rs) {
       if (rs[0].ok) S.songs = rs[0].data.songs;
       S.mirror = rs[1].ok ? rs[1].data : null;
-      renderSongs(); renderPick(); renderMirror();
+      if (rs[2].ok) S.tools = rs[2].data.tools;
+      if (rs[3].ok) S.notes = rs[3].data.notes;
+      renderSongs(); renderPick(); renderMirror(); renderTools(); renderNotes(); renderRqPick(); renderRequests();
       if (S.sel) loadDetail();
     }, function () {});
   }
@@ -398,12 +589,12 @@
       Promise.resolve(p).then(function () { setTimeout(loop, ms); });
     })();
   }
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) { pollStation(); pollActivity(); pollLibrary(); } });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { pollStation(); pollActivity(); pollLibrary(); pollDj(); } });
 
   /* ---------- wiring ---------- */
   function showTab(name) {
-    S.tab = name === "library" ? "library" : "onair";
-    ["onair", "library"].forEach(function (t) {
+    S.tab = name === "library" || name === "dj" ? name : "onair";
+    ["onair", "library", "dj"].forEach(function (t) {
       $(t).hidden = t !== S.tab; $("tab-" + t).setAttribute("aria-selected", t === S.tab ? "true" : "false");
     });
   }
@@ -414,6 +605,9 @@
     if (Player.wanted) { Player.stop(); $("play").textContent = "Play"; } else { Player.start(); $("play").textContent = "Stop"; }
     renderNow();
   });
+  $("rq-send").addEventListener("click", sendRequest);
+  $("chat-send").addEventListener("click", sendChat);
+  $("chat-text").addEventListener("keydown", function (e) { if (e.key === "Enter") sendChat(); });
   $("pick-next").addEventListener("click", function () { enqueue("next"); });
   $("pick-end").addEventListener("click", function () { enqueue("end"); });
   ["f-text", "f-engine", "f-status"].forEach(function (id) { $(id).addEventListener("input", renderSongs); });
@@ -422,6 +616,8 @@
   every(pollStation, 2000);
   every(pollActivity, 3000);
   every(pollLibrary, 10000);
+  every(pollDj, 3000);
+  every(pollJobs, 2000);
   setInterval(function () { Player.watchdog(); renderNow(); }, 250);
   window.__agentsFm = { state: S, player: Player };   // read by the browser checks; carries nothing secret
 })();
