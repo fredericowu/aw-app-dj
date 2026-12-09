@@ -1,0 +1,10 @@
+.git
+.github
+.worktrees
+**/__pycache__
+**/.pytest_cache
+**/node_modules
+tests
+tools
+*.md
+!strudel-harness/README.md

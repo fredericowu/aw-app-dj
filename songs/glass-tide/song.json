@@ -1,0 +1,17 @@
+{
+  "id": "glass-tide",
+  "title": "Glass Tide",
+  "engine": "strudel",
+  "entry": "glass-tide.js",
+  "params": {"cps": 0.4, "seconds": 60},
+  "seed": 20261210,
+  "target_duration_s": 60,
+  "bpm": 96,
+  "key": "A minor",
+  "hook": "A sparse bell call-and-response (E5 then C5-D5, answered by E5 then C5-A4) thrown into a dotted-eighth echo, over a half-time snare on beat three and an Am-Dm-F-E turnaround.",
+  "provenance": {
+    "kind": "original",
+    "created_by": {"agent_slug": "coder", "run_id": "30c582238bd4458a8f58ac1082dc36f9"}
+  },
+  "cleared_for_broadcast": false
+}
