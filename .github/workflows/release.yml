@@ -49,6 +49,8 @@ jobs:
     uses: fredericowu/aw-marketplace/.github/workflows/app-release.yml@master
     with:
       bump: ${{ inputs.bump || '' }}
+      # The shared workflow's test step installs requirements.txt; numpy 2.5.5 needs Python 3.12.
+      python_version: "3.12"
     # Explicit mapping, not `secrets: inherit`: the called workflow lives in
     # another account, and inherit only crosses within one org.
     secrets:
