@@ -1,0 +1,40 @@
+name: Devteam Code Review
+
+# Thin caller for the shared Dev Team review -> merge lifecycle in
+# fredericowu/aw-shared-workflows (consumers pin @master, see that repo's
+# README "@master pin lint"). Triggers and concurrency belong to the caller.
+# `issue_comment` (/aw-review) and `workflow_run` only fire from the DEFAULT
+# branch copy of this file, so they cannot be exercised by the PR that adds it.
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize, closed]
+  issue_comment:
+    types: [created]
+  # The CI workflow's `name:` (test.yml starts with `name: Test`), not its
+  # filename or job id.
+  workflow_run:
+    workflows: ["Test"]
+    types: [completed]
+
+concurrency:
+  group: code-review-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    uses: fredericowu/aw-shared-workflows/.github/workflows/code-review-reusable.yml@master
+    with:
+      # `unit` is test.yml's job id and the check name reported on the PR head.
+      ci_check_name: unit
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      statuses: write
+      checks: read
+      actions: read
+    secrets:
+      AW_CODEREVIEW_V1_KEY: ${{ secrets.AW_CODEREVIEW_V1_KEY }}
+      AW_DEVTEAM_MERGE_TOKEN: ${{ secrets.AW_DEVTEAM_MERGE_TOKEN }}
+      AW_DEVTEAM_EVENT_SECRET: ${{ secrets.AW_DEVTEAM_EVENT_SECRET }}
