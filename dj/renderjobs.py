@@ -8,6 +8,7 @@ submit/get/list_jobs in process; no HTTP route is added here.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -19,6 +20,20 @@ from dj import rendercache, stationdb
 def _limit_of(reason: str) -> str | None:
     m = re.search(r"stopped: (.*?(?:limit [^;|]*))", reason or "")
     return m.group(1).strip() if m else ("sandbox unavailable" if (reason or "").startswith("sandbox unavailable") else None)
+
+
+def peak_feed_entry(song_id: str, revision, rep: dict, ok: bool, reason: str | None):
+    """(kind, detail JSON) for the DJ activity feed when a render hit the peak ceiling, else None.
+    Shared by the job queue and the station's own render worker so both log the same thing."""
+    r = rep.get("peak_retry")
+    if r:
+        kind, text = "render_peak_retry", (f"{song_id} r{revision}: peak {r['first_peak_dbfs']} dBFS was {r['over_db']} dB over the "
+                                           f"-1 dBFS ceiling; retried once at -{r['cut_db']} dB -> {'passed' if ok else 'failed again'}")
+    elif not ok and "above" in (reason or "") and "ceiling" in (reason or ""):
+        kind, text = "render_failed", f"{song_id} r{revision}: {reason}"
+    else:
+        return None
+    return kind, json.dumps({"text": text, "reason": reason}, sort_keys=True)
 
 
 class RenderJobs:
@@ -83,6 +98,14 @@ class RenderJobs:
             self._conn.execute("UPDATE render_jobs SET state='running', started_at=? WHERE id=?", (time.time(), r["id"]))
             return dict(r)
 
+    def _feed(self, job: dict, rep: dict, ok: bool, reason: str | None) -> None:
+        entry = peak_feed_entry(job["song_id"], job["revision"], rep, ok, reason)
+        if entry is None:
+            return
+        with self._lock:
+            self._conn.execute("INSERT INTO activity(at,kind,song_id,revision,detail) VALUES (?,?,?,?,?)",
+                               (time.time(), entry[0], job["song_id"], job["revision"], entry[1]))
+
     def run_one(self, cache) -> dict | None:
         job = self._next()
         if job is None:
@@ -93,6 +116,8 @@ class RenderJobs:
             rep = got.get("report") or {}
             ok, hit, sandboxed = bool(got.get("path")), bool(got.get("hit")), rep.get("sandboxed")
             reason = None if ok else str(rep.get("reason") or "render failed")
+            if not got.get("hit"):
+                self._feed(job, rep, ok, reason)
         except Exception as e:
             reason = f"{type(e).__name__}: {e}"
         with self._lock:

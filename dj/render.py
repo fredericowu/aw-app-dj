@@ -98,9 +98,28 @@ def render(song_dir: Path, out_dir: Path, assets: Path = DEFAULT_ASSETS, tool_di
             pcm = checks.to_pcm16(x * 10 ** (gain_db / 20))
             stats = checks.analyse(pcm, sr)
             stats["gain_db_applied"] = round(gain_db, 3)
+            if checks.peak_overshoot_db(stats["peak_dbfs"]) > 0:
+                # One measured retry: scale down by the overshoot (plus a small margin) and judge again with the
+                # same, unchanged checks. The overshoot is measured on the float signal, because the 16-bit
+                # conversion saturates at full scale and would hide how far over the peak really was.
+                first = stats
+                first_peak = round(checks.to_db(float(np.max(np.abs(x))) * 10 ** (gain_db / 20)), 3)
+                over = checks.peak_overshoot_db(first_peak)
+                cut = over + checks.RETRY_MARGIN_DB
+                gain_db -= cut
+                pcm = checks.to_pcm16(x * 10 ** (gain_db / 20))
+                stats = checks.analyse(pcm, sr)
+                stats["gain_db_applied"] = round(gain_db, 3)
+                report["peak_retry"] = {"first_peak_dbfs": first_peak, "over_db": round(over, 3),
+                                        "cut_db": round(cut, 3), "retry_peak_dbfs": stats["peak_dbfs"],
+                                        "passed": not checks.verdict(stats)}
             report["sandboxed"] = sandbox.last_run_sandboxed()
             report.update(stats)
             reasons = checks.verdict(stats)
+            if reasons and "peak_retry" in report:
+                r = report["peak_retry"]
+                reasons.append(f"auto-retry cut {r['cut_db']} dB (first peak {r['first_peak_dbfs']} dBFS, {r['over_db']} dB too loud) "
+                               f"and still failed; the DJ will revise the mix")
             report["reason"] = reasons
             report["pass"] = not reasons
             if report["pass"]:
