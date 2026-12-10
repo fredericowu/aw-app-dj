@@ -62,6 +62,15 @@ def normalise_gain_db(x: np.ndarray, sr: int, target: float = TARGET_LUFS) -> fl
     return target - lufs
 
 
+AUTOGAIN_TARGET_DBFS = -3.0   # owner-accepted limiter level; mix tools scale their sum to this sample peak
+RETRY_MARGIN_DB = 0.2         # the retry aims this far under the ceiling so 16-bit rounding cannot land on it
+
+
+def peak_overshoot_db(stats: dict) -> float:
+    """dB by which the measured sample peak is above the ceiling (<= 0 when it is not)."""
+    return stats["peak_dbfs"] - PEAK_CEILING_DBFS
+
+
 def to_pcm16(x: np.ndarray) -> np.ndarray:
     return np.clip(np.round(x * 32768.0), -32768, FULL_SCALE_INT16).astype(np.int16)
 
@@ -96,7 +105,8 @@ def verdict(stats: dict) -> list[str]:
     if stats["clipped_samples"]:
         why.append(f"{stats['clipped_samples']} clipped sample(s)")
     if stats["peak_dbfs"] > PEAK_CEILING_DBFS:
-        why.append(f"peak {stats['peak_dbfs']} dBFS above {PEAK_CEILING_DBFS:g} dBFS ceiling")
+        over = round(stats["peak_dbfs"] - PEAK_CEILING_DBFS, 2)
+        why.append(f"peak {stats['peak_dbfs']} dBFS above {PEAK_CEILING_DBFS:g} dBFS ceiling ({over} dB too loud)")
     lufs = stats["loudness_lufs"]
     if lufs is None or not math.isfinite(lufs) or abs(lufs - TARGET_LUFS) > LUFS_TOLERANCE:
         why.append(f"loudness {lufs} LUFS not within {LUFS_TOLERANCE:g} LU of {TARGET_LUFS:g}")

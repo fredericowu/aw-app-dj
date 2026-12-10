@@ -8,6 +8,7 @@ submit/get/list_jobs in process; no HTTP route is added here.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -83,6 +84,20 @@ class RenderJobs:
             self._conn.execute("UPDATE render_jobs SET state='running', started_at=? WHERE id=?", (time.time(), r["id"]))
             return dict(r)
 
+    def _feed(self, job: dict, rep: dict, ok: bool, reason: str | None) -> None:
+        """DJ activity feed: the peak auto-retry (whether it saved the render or not) and a peak failure."""
+        r = rep.get("peak_retry")
+        if r:
+            kind, text = "render_peak_retry", (f"{job['song_id']} r{job['revision']}: peak {r['first_peak_dbfs']} dBFS was {r['over_db']} dB over the "
+                                                f"-1 dBFS ceiling; retried once at -{r['cut_db']} dB -> {'passed' if ok else 'failed again'}")
+        elif not ok and "above" in (reason or "") and "ceiling" in (reason or ""):
+            kind, text = "render_failed", f"{job['song_id']} r{job['revision']}: {reason}"
+        else:
+            return
+        with self._lock:
+            self._conn.execute("INSERT INTO activity(at,kind,song_id,revision,detail) VALUES (?,?,?,?,?)",
+                               (time.time(), kind, job["song_id"], job["revision"], json.dumps({"text": text, "reason": reason}, sort_keys=True)))
+
     def run_one(self, cache) -> dict | None:
         job = self._next()
         if job is None:
@@ -93,6 +108,8 @@ class RenderJobs:
             rep = got.get("report") or {}
             ok, hit, sandboxed = bool(got.get("path")), bool(got.get("hit")), rep.get("sandboxed")
             reason = None if ok else str(rep.get("reason") or "render failed")
+            if not got.get("hit"):
+                self._feed(job, rep, ok, reason)
         except Exception as e:
             reason = f"{type(e).__name__}: {e}"
         with self._lock:
