@@ -98,3 +98,11 @@ def test_manifest_paths_are_guarded_not_public():
     assert m["runtime"]["env"]["DJ_MIRROR_REMOTE"] == "${config.mirror_remote_url}"
     assert m["config_schema"]["properties"]["mirror_remote_url"]["default"] == ""
     assert not any("token" in k or "secret" in k for k in m["config_schema"]["properties"])
+
+
+def test_manifest_exposes_only_now_playing_to_core_loopback():
+    m = json.loads((ROOT / "aw-app.json").read_text())
+    assert "routes:local" in m["permissions"]
+    routes = m["contributes"]["routes"]
+    assert [r["prefix"] for r in routes] == ["/api/apps/dj"]
+    assert routes[0]["local_paths"] == ["/now-playing"]
