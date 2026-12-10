@@ -23,7 +23,7 @@ import soundfile as sf
 
 from dj import library as libmod
 from dj import mixer as mixmod
-from dj import rendercache, stationdb
+from dj import rendercache, renderjobs, stationdb
 
 COMMIT_LEAD_S = 10.0
 SR_MIN = 44100     # an item with under a second left is not resumed
@@ -184,14 +184,19 @@ class Station:
 
     def process_render(self, conn, rc, key) -> bool:
         """One background render on its own connection and cache. A failure marks the queued items failed, with the reason."""
-        ok, why = False, ""
+        ok, why, rep, hit = False, "", {}, True
         try:
             who = conn.execute("SELECT requested_by FROM queue WHERE song_id=? AND revision=? ORDER BY id DESC LIMIT 1", key).fetchone()
             got = rc.get_or_render(*key, requested_by=(who["requested_by"] if who else None) or "station")
-            ok, why = bool(got.get("path")), str((got.get("report") or {}).get("reason") or "render failed")
+            rep, hit = got.get("report") or {}, bool(got.get("hit"))
+            ok, why = bool(got.get("path")), str(rep.get("reason") or "render failed")
         except Exception as e:
             why = f"{type(e).__name__}: {e}"
         now = time.time()
+        peak = None if hit else renderjobs.peak_feed_entry(key[0], key[1], rep, ok, why)
+        if peak and peak[0] == "render_peak_retry":
+            conn.execute("INSERT INTO activity(at,kind,song_id,revision,detail) VALUES (?,?,?,?,?)",
+                         (now, peak[0], key[0], key[1], peak[1]))
         if ok:
             conn.execute("INSERT INTO activity(at,kind,song_id,revision,detail) VALUES (?,?,?,?,?)",
                          (now, "render_done", key[0], key[1], "{}"))
@@ -200,7 +205,7 @@ class Station:
             conn.execute("UPDATE queue SET state='failed', reason=?, updated_at=? WHERE song_id=? AND revision=? AND state='queued'",
                          (why, now, key[0], key[1]))
             conn.execute("INSERT INTO activity(at,kind,song_id,revision,detail) VALUES (?,?,?,?,?)",
-                         (now, "render_failed", key[0], key[1], json.dumps({"reason": why})))
+                         (now, "render_failed", key[0], key[1], peak[1] if peak and peak[0] == "render_failed" else json.dumps({"reason": why})))
         self._rendering.discard(key)
         return ok
 

@@ -62,13 +62,12 @@ def normalise_gain_db(x: np.ndarray, sr: int, target: float = TARGET_LUFS) -> fl
     return target - lufs
 
 
-AUTOGAIN_TARGET_DBFS = -3.0   # owner-accepted limiter level; mix tools scale their sum to this sample peak
 RETRY_MARGIN_DB = 0.2         # the retry aims this far under the ceiling so 16-bit rounding cannot land on it
 
 
-def peak_overshoot_db(stats: dict) -> float:
-    """dB by which the measured sample peak is above the ceiling (<= 0 when it is not)."""
-    return stats["peak_dbfs"] - PEAK_CEILING_DBFS
+def peak_overshoot_db(peak_dbfs: float) -> float:
+    """dB by which a sample peak is above the ceiling (<= 0 when it is not)."""
+    return peak_dbfs - PEAK_CEILING_DBFS
 
 
 def to_pcm16(x: np.ndarray) -> np.ndarray:

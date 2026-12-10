@@ -22,6 +22,20 @@ def _limit_of(reason: str) -> str | None:
     return m.group(1).strip() if m else ("sandbox unavailable" if (reason or "").startswith("sandbox unavailable") else None)
 
 
+def peak_feed_entry(song_id: str, revision, rep: dict, ok: bool, reason: str | None):
+    """(kind, detail JSON) for the DJ activity feed when a render hit the peak ceiling, else None.
+    Shared by the job queue and the station's own render worker so both log the same thing."""
+    r = rep.get("peak_retry")
+    if r:
+        kind, text = "render_peak_retry", (f"{song_id} r{revision}: peak {r['first_peak_dbfs']} dBFS was {r['over_db']} dB over the "
+                                           f"-1 dBFS ceiling; retried once at -{r['cut_db']} dB -> {'passed' if ok else 'failed again'}")
+    elif not ok and "above" in (reason or "") and "ceiling" in (reason or ""):
+        kind, text = "render_failed", f"{song_id} r{revision}: {reason}"
+    else:
+        return None
+    return kind, json.dumps({"text": text, "reason": reason}, sort_keys=True)
+
+
 class RenderJobs:
     def __init__(self, lib, db_path, image_id: dict | None = None, assets=None, render_fn=None, max_mb=None):
         self.lib, self.db_path = lib, db_path
@@ -85,18 +99,12 @@ class RenderJobs:
             return dict(r)
 
     def _feed(self, job: dict, rep: dict, ok: bool, reason: str | None) -> None:
-        """DJ activity feed: the peak auto-retry (whether it saved the render or not) and a peak failure."""
-        r = rep.get("peak_retry")
-        if r:
-            kind, text = "render_peak_retry", (f"{job['song_id']} r{job['revision']}: peak {r['first_peak_dbfs']} dBFS was {r['over_db']} dB over the "
-                                                f"-1 dBFS ceiling; retried once at -{r['cut_db']} dB -> {'passed' if ok else 'failed again'}")
-        elif not ok and "above" in (reason or "") and "ceiling" in (reason or ""):
-            kind, text = "render_failed", f"{job['song_id']} r{job['revision']}: {reason}"
-        else:
+        entry = peak_feed_entry(job["song_id"], job["revision"], rep, ok, reason)
+        if entry is None:
             return
         with self._lock:
             self._conn.execute("INSERT INTO activity(at,kind,song_id,revision,detail) VALUES (?,?,?,?,?)",
-                               (time.time(), kind, job["song_id"], job["revision"], json.dumps({"text": text, "reason": reason}, sort_keys=True)))
+                               (time.time(), entry[0], job["song_id"], job["revision"], entry[1]))
 
     def run_one(self, cache) -> dict | None:
         job = self._next()

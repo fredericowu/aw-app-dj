@@ -88,3 +88,34 @@ def test_job_logs_retry_and_failure_to_the_activity_feed(tmp_path):
     rows = [dict(r) for r in conn.execute("SELECT kind, revision, detail FROM activity ORDER BY id")]
     assert [(r["kind"], r["revision"]) for r in rows] == [("render_peak_retry", 1), ("render_failed", 2)]
     assert "0.552 dB over" in json.loads(rows[0]["detail"])["text"] and "revise" in json.loads(rows[1]["detail"])["text"]
+
+
+def test_cut_is_measured_on_the_float_signal_not_the_saturated_pcm(tmp_path, monkeypatch):
+    # a +0.5 dBFS float transient saturates in 16-bit; the cut must still reflect the true 1.5 dB overshoot
+    rep, _, _ = run_render(tmp_path, monkeypatch, spiky(0.5))
+    r = rep["peak_retry"]
+    assert abs(r["first_peak_dbfs"] - 0.5) < 0.05 and abs(r["over_db"] - 1.5) < 0.05
+    assert r["cut_db"] > 1.5                        # not the ~1.2 dB a saturated measurement would give
+    assert r["retry_peak_dbfs"] <= checks.PEAK_CEILING_DBFS
+
+
+def test_station_render_worker_logs_the_retry(tmp_path):
+    from dj import station
+    conn = stationdb.open_db(tmp_path / "s.db")
+    retry = {"first_peak_dbfs": -0.448, "over_db": 0.552, "cut_db": 0.752, "retry_peak_dbfs": -1.2, "passed": True}
+
+    class Cache:
+        def __init__(self, got):
+            self.got = got
+
+        def get_or_render(self, *a, **k):
+            return self.got
+
+    st = station.Station.__new__(station.Station)
+    st._rendering, st._next_refresh = set(), 0.0
+    assert st.process_render(conn, Cache({"hit": False, "path": "x", "report": {"pass": True, "peak_retry": retry}}), ("s", 1))
+    assert not st.process_render(conn, Cache({"hit": False, "path": None, "report": {
+        "pass": False, "peak_retry": {**retry, "passed": False}, "reason": "peak -0.1 dBFS above -1 dBFS ceiling"}}), ("s", 2))
+    assert st.process_render(conn, Cache({"hit": True, "path": "x", "report": {"pass": True, "peak_retry": retry}}), ("s", 3))
+    rows = [(r["kind"], r["revision"]) for r in conn.execute("SELECT kind, revision FROM activity ORDER BY id")]
+    assert rows == [("render_peak_retry", 1), ("render_done", 1), ("render_peak_retry", 2), ("render_failed", 2), ("render_done", 3)]
