@@ -27,7 +27,7 @@ four seed songs. No mixer, DJ agent or streaming yet.
 - **Release**: manual only (`workflow_dispatch` on `release.yml`), one dispatch per release: build from the repository
   root with the commit SHA baked in, push `ghcr.io/fredericowu/aw-app-dj:latest` and `:<sha>`, bump and tag through the
   shared marketplace workflow, then add `:v<version>` to the same image (same digest, no rebuild). The installed app is
-  workspace-authenticated: no `routes:public`, no public paths. Never re-run a failed Release job (the bump has no
+  workspace-authenticated: no `routes:public`, no public paths. The one exception is `/now-playing` (`routes:local`, `local_paths`): readable without identity from core loopback only, for the Office rooftop DJ label. Never re-run a failed Release job (the bump has no
   "already released" guard).
 - Licence: GPL-3.0-or-later (`LICENSE`); `strudel-harness/` is AGPL-3.0. See
   `NOTICE` and `assets/ledger.json`.

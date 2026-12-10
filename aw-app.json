@@ -43,12 +43,16 @@
     "containers:manage",
     "fs:workspace-data",
     "routes:register",
+    "routes:local",
     "agents:contribute"
   ],
   "contributes": {
     "routes": [
       {
-        "prefix": "/api/apps/dj"
+        "prefix": "/api/apps/dj",
+        "local_paths": [
+          "/now-playing"
+        ]
       }
     ],
     "agents": {

@@ -1,4 +1,7 @@
-"""Routes of the station (Agents FM 03). Every path is behind the workspace guard: none is in public_paths."""
+"""Routes of the station (Agents FM 03). Every path is behind the workspace guard: none is in public_paths.
+
+One exception: /now-playing is a manifest local_path (routes:local), readable without identity only from
+core loopback (127.0.0.1) so the Office server can read the label. Titles and engine only; never add private fields."""
 from __future__ import annotations
 
 from dj import hls
