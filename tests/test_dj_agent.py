@@ -385,3 +385,35 @@ def test_the_mcp_path_is_not_served_on_the_edge_port(web):
     assert _call(base + "/mcp")[0] == 404 and _call(base + "/mcp", "POST", {})[0] == 404
     from dj import mcp_server
     assert mcp_server.PORT == 8081
+
+
+# -- default song length and arrangement guidance ---------------------------------------------
+def test_the_dj_prompt_defaults_to_three_minutes_with_an_arrangement_and_keeps_the_rules():
+    text = (ROOT / "prompts/dj.md").read_text()
+    assert "about three minutes" in text and "170-190 s" in text and "150 to 200 s" in text
+    assert "only when the operator asks" in text and "never below 55 s" in text
+    assert "not a one-minute loop" in text and "intro 16 | build 8 | drop 24 | breakdown 16" in text
+    assert "list_songs and get_dj_notes" in text and "motif" in text
+    # the rules that never bend are still there
+    assert "You cannot clear a song for air and you must not try" in text
+    assert 'provenance={kind: "original", licence: "CC0-1.0"}' in text
+    assert "one and three minutes" not in text
+
+
+def test_a_strudel_song_without_seconds_renders_three_minutes(tmp_path, monkeypatch):
+    from dj import engines
+    seen = {}
+
+    def fake_run(cmd, work, name, assets=None):
+        seen["cmd"] = cmd
+        (work / "raw.wav").write_bytes(b"x")
+        return ""
+
+    monkeypatch.setattr(engines, "_run", fake_run)
+    song = {"entry": "song.js", "seed": 1, "params": {"cps": 0.5}}
+    engines.strudel(song, tmp_path, tmp_path, tmp_path)
+    assert seen["cmd"][4] == "180"
+    engines.strudel({**song, "params": {"seconds": 60}}, tmp_path, tmp_path, tmp_path)
+    assert seen["cmd"][4] == "60"                      # an explicit seconds (Glass Tide) is kept
+    harness = (ROOT / "strudel-harness/render.mjs").read_text()
+    assert "seconds = '180'" in harness

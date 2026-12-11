@@ -15,6 +15,9 @@ four seed songs. No mixer, DJ agent or streaming yet.
 - **Songs** (`songs/<id>/song.json` + source): Neon Rain (Csound, the reference)
   and three originals: Dotted Lanterns (Python), Glass Tide (Strudel), Copper
   Wire (scsynth). All 96 BPM, A minor, uncleared (clearance lives in the library, not the song).
+- **DJ default length** (`prompts/dj.md`): songs the DJ writes default to about three minutes (170-190 s, 150-200 s
+  accepted) with a planned section arrangement and variety from recent songs; shorter only on request. The seed
+  songs stay at 60 s (Glass Tide pins `seconds: 60`); a Strudel song with no `seconds` param renders 180 s.
 - **Checks** (`dj/checks.py`): 55-200 s (one to about three minutes), not silent, zero clipped samples, peak at
   or below -1 dBFS, integrated loudness -16 LUFS +/- 1 LU for every track.
 - **Image**: `docker build -f container/Dockerfile .` (context = repo root). The
