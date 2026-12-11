@@ -11,6 +11,9 @@ Autorender: every new song or revision is submitted here as requested_by "auto" 
 BACKFILL_MAX per boot. Both skip a revision that already has a queued/running job, a valid cached render for
 this toolchain, or a failed job (a failure stays failed until someone presses Retry: autorender never loops).
 DJ_AUTORENDER=false (app setting `autorender`) turns both off; explicit Render clicks and DJ render calls still work.
+
+on_done(job, cache), when set, is called after every finished job (container/server.py wires auto-clear there). This module never
+clears anything itself.
 """
 from __future__ import annotations
 
@@ -63,6 +66,7 @@ class RenderJobs:
         self._conn = stationdb.open_db(db_path)
         self._lock = threading.Lock()
         self._peek_cache = None
+        self.on_done = None
 
     # -- API ------------------------------------------------------------------
     def submit(self, song_id: str, revision: int, requested_by: str = "unknown", unless_failed: bool = False) -> dict | None:
@@ -234,7 +238,10 @@ class RenderJobs:
             self._conn.execute("UPDATE render_jobs SET state=?, reason=?, limit_hit=?, cache_hit=?, sandboxed=?, finished_at=?, wall_time_s=? WHERE id=?",
                                ("done" if ok else "failed", reason, None if ok else _limit_of(reason), None if hit is None else int(hit),
                                 None if sandboxed is None else int(bool(sandboxed)), time.time(), round(time.time() - t0, 2), job["id"]))
-        return self.get(job["id"])
+        done = self.get(job["id"])
+        if self.on_done is not None:
+            self.on_done(done, cache)
+        return done
 
     def _loop(self) -> None:
         try:

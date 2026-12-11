@@ -11,7 +11,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from dj import dj_api, djtools, firstboot, hls, httpapi, library, library_api, mcp_server, mirror, onair, renderjobs, sandbox, station, station_api, stationdb, ui
+from dj import autoclear, dj_api, djtools, firstboot, hls, httpapi, library, library_api, mcp_server, mirror, onair, renderjobs, sandbox, station, station_api, stationdb, ui
 from dj import requests as djrequests
 
 DATA = firstboot.DEFAULTS["data"]
@@ -126,6 +126,7 @@ if __name__ == "__main__":
     STATE["station"].start()
     STATE["jobs"] = renderjobs.RenderJobs(STATE["lib"], DATA / "station.db", image_id=STATE["station"].rc.image_id,
                                           assets=STATE["station"].rc.assets)
+    autoclear.attach(STATE["jobs"], STATE["lib"], log=lambda t: print(t, flush=True))   # off unless the operator turned it on
     STATE["jobs"].start()
     # Autorender backfill: current revisions with no render, capped per boot (renderjobs.BACKFILL_MAX).
     threading.Thread(target=lambda: STATE["jobs"].backfill(log=lambda t: print(t, flush=True)), daemon=True).start()

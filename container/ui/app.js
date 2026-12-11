@@ -298,11 +298,34 @@
         li.appendChild(h("div", { class: "rev" + (sel ? " sel" : ""), onclick: function () { select(s.id, r.revision); } },
           h("span", { text: "r" + r.revision }),
           pill(r.cleared ? "cleared" : r.revoked ? "revoked" : "not cleared", r.cleared ? "ok" : r.revoked ? "bad" : ""),
+          r.auto_cleared ? pill("auto-cleared", "warn") : null,
+          r.pending_manual && S.autoClear && S.autoClear.enabled ? pill("needs manual clear", "") : null,
           renderPill(r)));
       });
       ul.appendChild(li);
     });
     $("songs-empty").hidden = shown > 0;
+  }
+  /* auto-clear: an operator switch, off by default; turning it on takes two clicks */
+  function renderAutoClear() {
+    var a = S.autoClear, btn = $("ac-btn");
+    $("autoclear").hidden = !a;          // the server sends it only to a signed-in person
+    if (!a) return;
+    var st = $("ac-state");
+    st.textContent = a.enabled ? "ON" : "off"; st.className = "pill " + (a.enabled ? "warn" : "");
+    if (!btn.classList.contains("armed")) btn.textContent = a.enabled ? "Turn auto-clear off" : "Turn auto-clear on";
+    btn.classList.toggle("danger", !a.enabled);
+    if (document.activeElement !== $("ac-scope")) $("ac-scope").value = a.scope;
+    $("ac-pending").textContent = a.pending_manual + " pending manual clear";
+  }
+  function setAutoClear(body) {
+    api("library/auto-clear", { method: "POST", body: body }).then(function (r) {
+      var m = $("ac-msg");
+      m.className = "msg small " + (r.ok ? "ok" : "bad");
+      m.textContent = r.ok ? "Saved: auto-clear " + (r.data.enabled ? "on" : "off") + ", scope " + r.data.scope + "." :
+        "Refused (" + r.status + "): " + ((r.data && r.data.error) || "error");
+      pollLibrary();
+    });
   }
   function renderMirror() {
     var m = S.mirror;
@@ -355,6 +378,10 @@
     if (rv.author && rv.author.kind === "agent" && !sm.cleared)
       box.appendChild(h("div", { class: "muted small", text: "Written by the agent " + (rv.author.slug || "?") + ". It cannot air until you clear it." }));
     box.appendChild(h("div", { id: "clr-status" }));
+    if (sm.auto_cleared)
+      box.appendChild(h("div", { class: "small" }, pill("auto-cleared", "warn"), h("span", { text: " by the auto-clear rule: " + (sm.auto_clear_rule || "") })));
+    else if (sm.auto_clear && !sm.auto_clear.eligible && sm.auto_clear.reason !== "auto-clear is off")
+      box.appendChild(h("div", { class: "muted small", text: "Waits for a manual clear: " + sm.auto_clear.reason }));
     var note = h("input", { id: "clr-note", type: "text", placeholder: "Optional note", maxlength: "200" });
     var cb = h("button", { id: "clr-btn", class: "good" });
     var rb = h("button", { id: "rev-btn", class: "danger" });
@@ -644,7 +671,7 @@
   }
   function pollLibrary() {
     return Promise.all([api("library/songs"), api("mirror/status"), api("library/tools"), api("library/notes"), api("library/songs?deleted=1")]).then(function (rs) {
-      if (rs[0].ok) S.songs = rs[0].data.songs;
+      if (rs[0].ok) { S.songs = rs[0].data.songs; S.autoClear = rs[0].data.auto_clear || null; }
       // an automatic render (or one started elsewhere) is tracked like a clicked one, so its state updates every 2 s
       S.songs.forEach(function (s) { s.revisions.forEach(function (r) {
         var x = r.render; if (!x || !x.job_id || (x.state !== "queued" && x.state !== "running")) return;
@@ -656,7 +683,7 @@
       if (rs[3].ok) S.notes = rs[3].data.notes;
       if (rs[4].ok) S.deleted = rs[4].data.songs;
       if (S.sel && !S.songs.some(function (x) { return x.id === S.sel.sid; })) { S.sel = null; S.detail = null; $("detail").dataset.key = ""; renderDetail(); }
-      renderSongs(); renderPick(); renderMirror(); renderTools(); renderNotes(); renderRqPick(); renderRequests(); renderDeleted();
+      renderSongs(); renderPick(); renderMirror(); renderAutoClear(); renderTools(); renderNotes(); renderRqPick(); renderRequests(); renderDeleted();
       if (S.sel) loadDetail();
     }, function () {});
   }
@@ -689,6 +716,20 @@
   $("pick-next").addEventListener("click", function () { enqueue("next"); });
   $("pick-end").addEventListener("click", function () { enqueue("end"); });
   ["f-text", "f-engine", "f-status"].forEach(function (id) { $(id).addEventListener("input", renderSongs); });
+  (function () {
+    var btn = $("ac-btn"), timer = null;
+    btn.addEventListener("click", function () {          // off: one click; on: click, then click again within 4 s
+      var a = S.autoClear; if (!a) return;
+      if (a.enabled) return setAutoClear({ enabled: false });
+      if (!btn.classList.contains("armed")) {
+        btn.classList.add("armed"); btn.textContent = "Click again: songs may air unheard";
+        timer = setTimeout(function () { btn.classList.remove("armed"); renderAutoClear(); }, 4000);
+        return;
+      }
+      clearTimeout(timer); btn.classList.remove("armed"); setAutoClear({ enabled: true });
+    });
+    $("ac-scope").addEventListener("change", function () { setAutoClear({ scope: $("ac-scope").value }); });
+  })();
 
   showTab(location.hash.slice(1));
   every(pollStation, 2000);

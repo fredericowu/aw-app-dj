@@ -272,16 +272,29 @@ def test_tools_and_notes_are_readable(env):
 
 
 def test_nothing_the_dj_or_the_config_can_do_clears_a_revision():
-    """B4: no tool, no route without an operator identity, no config key that clears or auto-clears."""
+    """B4, revised for operator auto-clear (card 4335bf3b): auto-clear exists, but only as an operator switch.
+    No tool, no config key, no env var clears or switches auto-clear; the DJ side never clears; the only clearers are
+    the operator route and dj.autoclear (actor "auto-clear"); the only writer of the switch is the operator route."""
     m = json.loads((ROOT / "aw-app.json").read_text())
     allow = m["contributes"]["mcp"]["profiles"]["dj"]["tools_allow"]
-    assert not [t for t in allow if "clear" in t or "revoke" in t or "approve" in t or "mirror" in t]
+    assert not [t for t in allow if "clear" in t or "revoke" in t or "approve" in t or "mirror" in t or "auto" in t]
     props = dict(m["config_schema"]["properties"])
     render = json.dumps(props.pop("autorender", {})).lower()     # autorender queues renders; it never clears
     assert "clear" not in render and "approv" not in render
     keys = json.dumps({**m["config_schema"], "properties": props}).lower()
-    assert "auto" not in keys and "clear" not in keys
+    assert "auto" not in keys and "clear" not in keys              # auto-clear is NOT an app setting an agent could flip
     assert not [e for e in m["runtime"]["env"] if "CLEAR" in e.upper()]
     for mod in ("djtools", "mcp_server", "requests", "dj_api", "station", "station_api", "renderjobs", "mirror"):
-        assert not re.search(r"\blib(rary)?\.(clear|revoke)\(|\.lib\.(clear|revoke)\(", (ROOT / "dj" / f"{mod}.py").read_text()), mod   # the DJ side never clears
-    assert "lib.clear(" in (ROOT / "dj" / "library_api.py").read_text()                            # only the operator route does
+        src = (ROOT / "dj" / f"{mod}.py").read_text()
+        assert not re.search(r"\blib(rary)?\.(clear|revoke)\(|\.lib\.(clear|revoke)\(", src), mod   # the DJ side never clears
+        assert "autoclear" not in src and "set_settings" not in src, mod                           # nor reads or flips the switch
+    drills = ("drill.py", "sandboxdrill.py", "stationset.py")     # offline `python -m` drills on their own scratch library
+    server = (ROOT / "container" / "server.py").read_text()
+    assert not [d for d in drills if re.search(rf"\b{d[:-3]}\b", server)]                      # never loaded by the service
+    clearers = sorted(p.name for p in (ROOT / "dj").glob("*.py") if p.name not in drills and re.search(r"\blib\.clear\(", p.read_text()))
+    assert clearers == ["autoclear.py", "library_api.py"]                                        # the operator route, and auto-clear
+    ac = (ROOT / "dj" / "autoclear.py").read_text()
+    assert len(re.findall(r"\blib\.clear\(", ac)) == 1 and "lib.clear(sid, rev, ACTOR," in ac     # always as "auto-clear"
+    writers = sorted(p.name for p in (ROOT / "dj").glob("*.py") if "set_settings(" in p.read_text() and p.name != "autoclear.py")
+    assert writers == ["library_api.py"]
+    assert "auto-clear in Library (off by default)" in m["description"]

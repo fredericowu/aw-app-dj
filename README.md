@@ -77,6 +77,39 @@ fails, only the image's seed songs may render (unsandboxed, as before) and every
   (`docker build -f container/Dockerfile .`); the UI footer links it; `strudel-harness/` carries its AGPL text.
 - The image starts and plays with `--network none` (CI runs first boot and the seed set that way).
 
+## Security: clearance and auto-clear
+
+Nothing airs until a revision is cleared. A clear is an operator's click in Library (`POST
+/library/songs/<id>/revisions/<n>/clear`): it needs the identity the edge proxy sets from a signed-in session,
+refuses an API key, and needs a passing cached render. Every clear and revoke is appended to
+`songs/<id>/clearance.jsonl` with who, when and the source hash. The DJ agent and its MCP tools cannot clear,
+revoke, or read or change the auto-clear switch.
+
+**Auto-clear** (`dj/autoclear.py`) is an optional operator switch in Library, **off by default**. The risk: when it
+is on, a song an agent wrote can go on air without anyone hearing it first, so an agent could publish something
+unwanted (an infringing melody the rules cannot detect, an offensive title the denylist misses). Turn it on only if
+you accept that, and audit the Library.
+
+- The switch is not an app setting, env var or tool: it is `library/auto-clear.jsonl` (append-only, who/when/note
+  per change, absent = off), written only by `POST /library/auto-clear` behind the same signed-in-person check as
+  Clear. Reading it (`GET /library/auto-clear`) needs that person too. Turning it on in the UI takes two clicks.
+- Scope: `dj` (default) only revisions written by the DJ agent (author `agent:$DJ_AGENT_SLUG`); `all` any author.
+- When on, after each render job a revision is auto-cleared only when **all** of these hold:
+  1. the job finished and a valid cached render exists for the current source under the **current toolchain
+     fingerprint** (which hashes `dj/checks.py`, so a render from before the checks changed never counts), and its
+     report re-passes duration 55-200 s, loudness -16 +/- 1 LUFS and peak <= -1 dBFS;
+  2. the song is not deleted, it is not already cleared, and it was never revoked under the current fingerprint (a revoke records the
+     fingerprint; a revoke from before this feature blocks auto-clear for good);
+  3. it is in scope;
+  4. engine `python`, `csound`, `strudel` or `scsynth`: provenance kind `original` or a CC0 `licence` that the
+     author actually stated (`provenance.declared`, recorded by the DJ tools; a default is not a declaration), no
+     `source_url`, and no known copyrighted title or artist (`KNOWN_WORKS`, whole words) in the title or metadata;
+     engine `tool` (mixes, mashups): every pinned input revision is cleared right now. Any other engine: never.
+- Anything else stays pending; Library shows "needs manual clear" with the reason, and a pending count.
+- The clear is logged in the same `clearance.jsonl` with `by: "auto-clear"`, the `rule`, `render_job_id`,
+  `render_sha256` and `fingerprint`, and shows an "auto-cleared" badge. Revoke works exactly as for a person's clear.
+- Turning it on does not sweep existing renders: it applies to render jobs that finish afterwards.
+
 ## Capabilities and the entrypoint
 
 The core adds `CAP_CHOWN` to every container; podman makes it an ambient capability for a non-root user, and

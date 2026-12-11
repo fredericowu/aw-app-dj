@@ -7,11 +7,16 @@ passing cached render exists, because nobody can have heard the revision.
 
 Delete and restore of a song are operator actions in the same way. Delete is soft (see Library.soft_delete) and is
 refused with 409 while the song is queued or on air. GET /library/songs hides deleted songs; ?deleted=1 lists only them.
+
+Auto-clear (dj.autoclear) is switched only here, by the same operator check, at /library/auto-clear; reading the
+switch and the per-revision pending reasons needs that same signed-in person. A revoke records the toolchain
+fingerprint it was made under, so auto-clear does not clear that revision again until it re-renders under a new one.
 """
 from __future__ import annotations
 
 import json
 
+from dj import autoclear
 from dj import library as libmod
 from dj import preview as previewmod
 
@@ -51,13 +56,25 @@ def _revision_row(lib, rc, sid: str, rev: int, events: list, job: dict | None = 
     evs = [e for e in events if e["revision"] == rev]
     last = evs[-1] if evs else None
     cleared = lib.is_cleared(sid, rev)
+    auto = bool(cleared and last and last["by"] == autoclear.ACTOR)
     return {"revision": rev, "created_at": info.get("created_at"), "author": info.get("author"),
             "provenance_kind": (info.get("provenance") or {}).get("kind"), "source_sha256": info.get("source_sha256"),
             "cleared": cleared, "cleared_by": last["by"] if cleared and last else None,
             "cleared_at": last["at"] if cleared and last else None,
             "revoked": bool(last and last["action"] == "revoke"),
+            "auto_cleared": auto, "auto_clear_rule": last.get("rule") if auto else None,
             "rendered": cached is not None, "duration_s": cached.get("duration_s") if cached else None,
             "render": render_state(cached, job)}
+
+
+def _auto_view(lib, rc, sid: str, rev: int, row: dict, cfg: dict) -> None:
+    """Operator view only: why a rendered, uncleared revision waits for a manual click (or that auto-clear may take it)."""
+    if row["cleared"] or not row["rendered"]:
+        row["pending_manual"] = False
+        return
+    v = autoclear.evaluate(lib, rc, sid, rev, cfg, verify_audio=False)
+    row["auto_clear"] = v
+    row["pending_manual"] = not v["eligible"]
 
 
 def register(router, get_lib, get_station, get_jobs=None) -> None:
@@ -86,17 +103,26 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         jobs = get_jobs() if get_jobs else None
         latest = jobs.latest_all() if jobs is not None else {}
         deleted = req.query.get("deleted", "") in ("1", "true")
-        out = []
+        cfg = autoclear.settings(lib) if operator(req) and not deleted else None
+        out, pending = [], 0
         for sid in (lib.deleted_song_ids() if deleted else lib.live_song_ids()):
             meta = lib.meta(sid) or {}
             events = lib.clearance_events(sid)
+            rows = [_revision_row(lib, cache, sid, r, events, latest.get((sid, r))) for r in lib.revisions(sid)]
+            if cfg is not None:
+                for row in rows:
+                    _auto_view(lib, cache, sid, row["revision"], row, cfg)
+                    pending += row["pending_manual"]
             row = {"id": sid, "title": meta.get("title"), "engine": meta.get("engine"),
                    "archived": bool(meta.get("archived")), "current_revision": meta.get("current_revision"),
-                   "revisions": [_revision_row(lib, cache, sid, r, events, latest.get((sid, r))) for r in lib.revisions(sid)]}
+                   "revisions": rows}
             if deleted:
                 row.update(deleted_at=meta.get("deleted_at"), deleted_by=meta.get("deleted_by"))
             out.append(row)
-        req.send_json(200, {"songs": out}, {"Cache-Control": "no-cache"})
+        doc = {"songs": out}
+        if cfg is not None:
+            doc["auto_clear"] = {"enabled": cfg["enabled"], "scope": cfg["scope"], "pending_manual": pending}
+        req.send_json(200, doc, {"Cache-Control": "no-cache"})
 
     def song_state(req, action: str, sid: str):
         """POST /library/songs/<id>/delete | /restore, body {note}."""
@@ -157,9 +183,12 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         cached = cache.peek(sid, rev) if cache is not None else None
         jobs = get_jobs() if get_jobs else None
         job = jobs.latest(sid, rev) if jobs is not None else None
+        summary = _revision_row(lib, cache, sid, rev, events, job)
+        if operator(req):
+            _auto_view(lib, cache, sid, rev, summary, autoclear.settings(lib))
         req.send_json(200, {"song": json.loads((d / "song.json").read_text()),
                             "revision": lib.revision_info(sid, rev), "files": files_of(d),
-                            "renders": lib.renders(sid, rev), "summary": _revision_row(lib, cache, sid, rev, events, job),
+                            "renders": lib.renders(sid, rev), "summary": summary,
                             "preview_available": cached is not None,
                             "clearance": [e for e in events if e["revision"] == rev]},
                       {"Cache-Control": "no-cache"})
@@ -210,7 +239,8 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
                                            "render and listen to it before clearing it"})
             ev = lib.clear(sid, rev, who, note[:500])
         else:
-            ev = lib.revoke(sid, rev, who, note[:500])
+            cache = rc()
+            ev = lib.revoke(sid, rev, who, note[:500], extra={"fingerprint": cache.fingerprint} if cache is not None else None)
         req.send_json(200, {"event": ev, "cleared": lib.is_cleared(sid, rev)})
 
     def render(req):
@@ -224,6 +254,34 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         if jobs is None:
             return req.send_json(503, {"error": "render jobs not running"})
         req.send_json(201, jobs.submit(sid, rev, f"user:{req.identity}"))
+
+    def auto_clear(req):
+        """GET: the switch, its change history and the pending-for-manual count. POST {enabled, scope, note}: change it.
+        Both need a signed-in person: an API key, a missing identity or an agent gets 403, like Clear."""
+        who = operator(req)
+        if who is None:
+            return req.send_json(403, {"error": "auto-clear is an operator setting: it needs a signed-in person, not an API key"})
+        lib = get_lib()
+        if req.method == "POST":
+            body = req.json()
+            if not isinstance(body, dict):
+                return req.send_json(400, {"error": "expected an object"})
+            try:
+                with lib.lock():        # an omitted field keeps the latest committed value, not a stale read
+                    cur = autoclear.settings(lib)
+                    autoclear.set_settings(lib, body.get("enabled", cur["enabled"]), body.get("scope", cur["scope"]), who,
+                                           body.get("note", ""))
+            except ValueError as e:
+                return req.send_json(400, {"error": str(e)})
+        cfg, cache, pending = autoclear.settings(lib), rc(), 0
+        for sid in lib.live_song_ids():
+            events = lib.clearance_events(sid)
+            for r in lib.revisions(sid):
+                row = _revision_row(lib, cache, sid, r, events)
+                _auto_view(lib, cache, sid, r, row, cfg)
+                pending += row["pending_manual"]
+        req.send_json(200, {**cfg, "pending_manual": pending, "history": autoclear.history(lib)[-20:]},
+                      {"Cache-Control": "no-cache"})
 
     def post(req):
         got = req.rest.strip("/").split("/")
@@ -295,6 +353,7 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         req.send_json(404, {"error": "not found"})
 
     router.add("GET", "/library/songs", songs)
+    router.add(("GET", "POST"), "/library/auto-clear", auto_clear)
     router.add(("GET", "HEAD"), "/library/songs/", get, prefix=True)
     router.add("POST", "/library/songs/", post, prefix=True)
     router.add("GET", "/library/tools", tools)

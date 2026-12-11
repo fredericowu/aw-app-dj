@@ -9,6 +9,7 @@ Layout under <data>/library (a git worktree, see dj.mirror):
     songs/<id>/revisions/<NNNN>/renders.json    latest render per toolchain fingerprint
     songs/<id>/clearance.jsonl               append-only clear / revoke events
     songs/<id>/meta.json deleted_at/deleted_by   soft delete (whole song): hidden everywhere, files kept until a purge
+    auto-clear.jsonl                         append-only operator switch for auto-clear (dj.autoclear), off when absent
     tools/<id>/meta.json                     music tools: sandboxed Python programs, same shape as songs
     tools/<id>/revisions/<NNNN>/tool.json + tool.py + revision.json   immutable, hashed like a song revision
     lineups/<slug>.json   history/<yyyy-mm>.jsonl   dj-notes/<session>.md
@@ -309,11 +310,11 @@ class Library:
                     out.append(json.loads(line))
         return out
 
-    def _clearance_append(self, song_id: str, action: str, revision: int, by: str, note: str) -> dict:
+    def _clearance_append(self, song_id: str, action: str, revision: int, by: str, note: str, extra: dict | None = None) -> dict:
         with self.lock():
             if int(revision) not in self.revisions(song_id):
                 raise LibraryError(f"no revision {revision} of {song_id}")
-            ev = {"action": action, "revision": int(revision),
+            ev = {**(extra or {}), "action": action, "revision": int(revision),
                   "source_sha256": dir_source_sha256(self.revision_dir(song_id, revision)),
                   "by": by, "at": _iso(), "note": note}
             p = self._clearance_path(song_id)
@@ -324,11 +325,12 @@ class Library:
             self._touch()
             return ev
 
-    def clear(self, song_id: str, revision: int, by: str, note: str = "") -> dict:
-        return self._clearance_append(song_id, "clear", revision, by, note)
+    def clear(self, song_id: str, revision: int, by: str, note: str = "", extra: dict | None = None) -> dict:
+        """extra: more fields for the event (auto-clear records its rule, render job and toolchain fingerprint)."""
+        return self._clearance_append(song_id, "clear", revision, by, note, extra)
 
-    def revoke(self, song_id: str, revision: int, by: str, note: str = "") -> dict:
-        return self._clearance_append(song_id, "revoke", revision, by, note)
+    def revoke(self, song_id: str, revision: int, by: str, note: str = "", extra: dict | None = None) -> dict:
+        return self._clearance_append(song_id, "revoke", revision, by, note, extra)
 
     def is_cleared(self, song_id: str, revision: int) -> bool:
         """The only answer the mixer may use: the last clearance event for this revision
