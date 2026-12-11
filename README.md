@@ -81,6 +81,40 @@ bubblewrap refuses to start while any capability is held. The image `ENTRYPOINT`
 entrypoint: ask `GET /sandbox/check`, or prefix exec'd checks with the same wrapper. The app can never chown inside
 its container.
 
+## Deleting songs (soft delete) and retention
+
+- **Delete** is an operator action: the Delete button in a song's detail in Library (two clicks, the second one
+  within 4 s, no modal), or `POST /api/apps/dj/library/songs/<id>/delete` with a signed-in session. An API key is
+  refused (403), like clearance. It deletes the **whole song**, every revision: revisions are an immutable
+  history of one song, and "stop this revision from airing" is already a revoke.
+- **Soft**: `library/songs/<id>/meta.json` gets `deleted_at`, `deleted_by` and a `deletion_log` entry (mirrored with
+  the library); station.db migration 5 indexes the two fields. No revision, render or `clearance.jsonl` line is
+  touched: the clearance log stays append-only and the song keeps its history.
+- **Hidden everywhere**: Library list and search, the queue pickers, MCP `list_songs` / `get_song` (both take
+  `include_deleted=true` to see them), `render`, rotation (a deleted song is never cleared for air), `queue_song`
+  and saved lineups (entry skipped with `error: deleted`), `save_lineup` and new tool songs (refused).
+- **Queue protection**: delete is refused with 409 and the reason while the song is queued ("remove it from the
+  queue first"), locked as next, or on air. Nothing is pulled off the queue or off air behind the operator's back.
+  A queued row that slips past this (a race) is dropped at the commit point with "song deleted before it aired".
+- **Mashups**: an existing tool song whose input was deleted keeps rendering and airing (its pins and files are
+  intact). A new tool song cannot use a deleted input.
+- **Restore**: Library > Deleted songs > Restore, `POST .../library/songs/<id>/restore`, or
+  `docker exec aw-app-dj python -m dj.trash restore <id> --by <name>`. The song comes back exactly as it was,
+  clearance included.
+- **Retention policy**: a deleted song is kept for at least **365 days**. Nothing purges automatically. A purge is a
+  manual, dry-run-by-default command:
+
+  ```bash
+  docker exec aw-app-dj python -m dj.trash list                          # deleted songs, oldest first
+  docker exec aw-app-dj python -m dj.trash purge                         # dry run: due (>= 365 days) and blocked
+  docker exec aw-app-dj python -m dj.trash purge --older-than-days 400   # a different threshold, still a dry run
+  docker exec aw-app-dj python -m dj.trash purge --apply                 # really remove the due ones
+  ```
+
+  `--apply` removes `songs/<id>` from the library (the mirror's git history keeps it) and the song's cached renders.
+  A song still pinned as an input by a tool song that is not being purged in the same run is reported as
+  `blocked` with `blocked_by` and is never removed.
+
 ## Known limits
 
 The contributed agent hardcodes workspace slug `aw`; a DJ turn is about 80k prompt tokens (mostly cache reads);

@@ -73,6 +73,14 @@
       <div class="card" id="detail"><div class="muted">Pick a revision to see its source, provenance and preview.</div></div>
     </div>
     <div class="card">
+      <details id="deleted-box">
+        <summary><strong>Deleted songs</strong> <span id="deleted-count" class="muted small"></span></summary>
+        <div class="muted small">Hidden from Library, the DJ and the station. Restore brings a song back as it was, clearance included.
+          Songs deleted over a year ago can be purged by hand (see the README); nothing is purged automatically.</div>
+        <ul id="deleted" class="list"></ul>
+      </details>
+    </div>
+    <div class="card">
       <h2>Music tools</h2>
       <div class="muted small">Reusable sandboxed programs the DJ wrote. Songs can be built from them.</div>
       <ul id="tools" class="list"></ul>

@@ -7,7 +7,8 @@ Play history is kept in the library (append_play), which is mirrored. reindex() 
 INDEX_TABLES, so the station tables survive it.
 
 Migrations are ordered and tracked by PRAGMA user_version. Later cards append to MIGRATIONS;
-never edit an entry that has shipped.
+never edit an entry that has shipped. An entry is SQL text or a callable(conn) for a step that has to look
+before it writes (ALTER TABLE ADD COLUMN has no IF NOT EXISTS in SQLite).
 """
 from __future__ import annotations
 
@@ -64,6 +65,18 @@ MIGRATIONS = [
                                 at REAL NOT NULL, request_id INTEGER)
     """,
 ]
+
+
+def _m5_soft_delete(conn: sqlite3.Connection) -> None:
+    """5: soft delete of a song (deleted_at, deleted_by on the songs index). Idempotent: adds only missing columns.
+    The authoritative copy is library/songs/<id>/meta.json; this is the index, rebuilt by reindex()."""
+    have = {r[1] for r in conn.execute("PRAGMA table_info(songs)")}
+    for col in ("deleted_at", "deleted_by"):
+        if col not in have:
+            conn.execute(f"ALTER TABLE songs ADD COLUMN {col} TEXT")
+
+
+MIGRATIONS.append(_m5_soft_delete)
 INDEX_TABLES = ("songs", "revisions", "clearance", "lineups", "tools", "tool_revisions")
 
 
@@ -78,8 +91,11 @@ def open_db(path: Path) -> sqlite3.Connection:
     for i, sql in enumerate(MIGRATIONS[version:], start=version + 1):
         conn.execute("BEGIN IMMEDIATE")
         try:
-            for stmt in [s for s in sql.split(";") if s.strip()]:
-                conn.execute(stmt)
+            if callable(sql):
+                sql(conn)
+            else:
+                for stmt in [s for s in sql.split(";") if s.strip()]:
+                    conn.execute(stmt)
             conn.execute(f"PRAGMA user_version={i}")
             conn.execute("COMMIT")
         except Exception:
@@ -96,9 +112,11 @@ def reindex(conn: sqlite3.Connection, lib) -> dict:
             conn.execute(f"DELETE FROM {t}")
         for sid in lib.song_ids():
             m = lib.meta(sid) or {}
-            conn.execute("INSERT INTO songs VALUES (?,?,?,?,?,?,?)",
+            conn.execute("INSERT INTO songs(id,title,engine,current_revision,archived,created_at,created_by,deleted_at,deleted_by)"
+                         " VALUES (?,?,?,?,?,?,?,?,?)",
                          (sid, m.get("title"), m.get("engine"), m.get("current_revision"),
-                          int(bool(m.get("archived"))), m.get("created_at"), json.dumps(m.get("created_by"), sort_keys=True)))
+                          int(bool(m.get("archived"))), m.get("created_at"), json.dumps(m.get("created_by"), sort_keys=True),
+                          m.get("deleted_at"), m.get("deleted_by")))
             for rev in lib.revisions(sid):
                 r = lib.revision_info(sid, rev) or {}
                 a, p = r.get("author", {}), r.get("provenance", {})
@@ -130,6 +148,11 @@ def reindex(conn: sqlite3.Connection, lib) -> dict:
         conn.execute("ROLLBACK")
         raise
     return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in INDEX_TABLES}
+
+
+def index_deleted(conn: sqlite3.Connection, song_id: str, meta: dict) -> None:
+    """Mirror a soft delete or restore (meta.json is the truth) into the songs index."""
+    conn.execute("UPDATE songs SET deleted_at=?, deleted_by=? WHERE id=?", (meta.get("deleted_at"), meta.get("deleted_by"), song_id))
 
 
 def dump(conn: sqlite3.Connection, tables=INDEX_TABLES) -> dict:

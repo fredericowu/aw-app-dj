@@ -44,7 +44,7 @@
   }
 
   /* ---------- state ---------- */
-  var S = { jobs: {}, tools: [], notes: [], requests: [], chat: [], rqBase: 0, chatAfter: 0, dj: null, sent: {}, msg: null, station: null, np: [], songs: [], mirror: null, after: 0, events: [], sel: null, detail: null, tab: "onair" };
+  var S = { jobs: {}, tools: [], notes: [], requests: [], chat: [], rqBase: 0, chatAfter: 0, dj: null, sent: {}, msg: null, station: null, np: [], songs: [], deleted: [], mirror: null, after: 0, events: [], sel: null, detail: null, tab: "onair" };
 
   /* ---------- player: one abstraction, two adapters (hls.js, native HLS in Safari) ---------- */
   var Player = {
@@ -370,6 +370,14 @@
       box.appendChild(ul);
     }
 
+    box.appendChild(h("h3", { text: "Delete" }));
+    var db = h("button", { id: "del-btn", class: "danger" });
+    twoClick(db, "Delete song " + S.sel.sid, "Click again to delete " + S.sel.sid, function () { delSong(S.sel.sid); });
+    box.appendChild(h("div", { class: "row wrap" }, db));
+    box.appendChild(h("div", { id: "del-msg", class: "msg" }));
+    box.appendChild(h("div", { class: "muted small", text: "Hides the whole song (every revision) from Library, the DJ, the queue and rotation. " +
+      "Nothing is removed: it can be restored from Deleted songs below. Refused while the song is queued or on air." }));
+
     box.appendChild(h("h3", { text: "Source (read only)" }));
     (d.files || []).forEach(function (f) {
       box.appendChild(h("div", { class: "muted small", text: f.name + "  (" + f.size + " bytes)" }));
@@ -398,6 +406,38 @@
     });
   }
 
+  function delSong(sid) {
+    var msg = $("del-msg");
+    api("library/songs/" + encodeURIComponent(sid) + "/delete", { method: "POST", body: {} }).then(function (r) {
+      if (!r.ok) {
+        msg.className = "msg bad";
+        msg.textContent = "Refused (" + r.status + "): " + ((r.data && (r.data.detail || r.data.error)) || "error");
+        return;
+      }
+      S.sel = null; S.detail = null; S.msg = null; $("detail").dataset.key = "";
+      renderDetail("Deleted " + sid + ". Restore it from Deleted songs below.");
+      pollLibrary();
+    });
+  }
+  function restoreSong(sid, btn, st) {
+    btn.disabled = true;
+    api("library/songs/" + encodeURIComponent(sid) + "/restore", { method: "POST", body: {} }).then(function (r) {
+      if (!r.ok) { btn.disabled = false; st.textContent = "Refused (" + r.status + "): " + ((r.data && (r.data.detail || r.data.error)) || "error"); return; }
+      pollLibrary();
+    }, function () { btn.disabled = false; st.textContent = "Connection lost"; });
+  }
+  function renderDeleted() {
+    var ul = clear($("deleted")), n = S.deleted.length;
+    $("deleted-count").textContent = n ? "(" + n + ")" : "(none)";
+    S.deleted.forEach(function (s) {
+      var b = h("button", { text: "Restore" }), st = h("span", { class: "muted small" });
+      b.addEventListener("click", function () { restoreSong(s.id, b, st); });
+      ul.appendChild(h("li", {}, h("div", {}, h("strong", { text: s.title || s.id }), pill(s.engine || "?"), pill("deleted", "bad")),
+        h("div", { class: "muted small", text: s.id + "  deleted " + s.deleted_at + " by " + s.deleted_by }),
+        h("div", { class: "row" }, b, st)));
+    });
+    if (!n) ul.appendChild(h("li", { class: "muted", text: "No deleted songs." }));
+  }
 
   /* ---------- render control (a revision without a cached render) ---------- */
   function jobKey(sid, rev) { return sid + "/" + rev; }
@@ -603,7 +643,7 @@
     }, function () {});
   }
   function pollLibrary() {
-    return Promise.all([api("library/songs"), api("mirror/status"), api("library/tools"), api("library/notes")]).then(function (rs) {
+    return Promise.all([api("library/songs"), api("mirror/status"), api("library/tools"), api("library/notes"), api("library/songs?deleted=1")]).then(function (rs) {
       if (rs[0].ok) S.songs = rs[0].data.songs;
       // an automatic render (or one started elsewhere) is tracked like a clicked one, so its state updates every 2 s
       S.songs.forEach(function (s) { s.revisions.forEach(function (r) {
@@ -614,7 +654,9 @@
       S.mirror = rs[1].ok ? rs[1].data : null;
       if (rs[2].ok) S.tools = rs[2].data.tools;
       if (rs[3].ok) S.notes = rs[3].data.notes;
-      renderSongs(); renderPick(); renderMirror(); renderTools(); renderNotes(); renderRqPick(); renderRequests();
+      if (rs[4].ok) S.deleted = rs[4].data.songs;
+      if (S.sel && !S.songs.some(function (x) { return x.id === S.sel.sid; })) { S.sel = null; S.detail = null; $("detail").dataset.key = ""; renderDetail(); }
+      renderSongs(); renderPick(); renderMirror(); renderTools(); renderNotes(); renderRqPick(); renderRequests(); renderDeleted();
       if (S.sel) loadDetail();
     }, function () {});
   }

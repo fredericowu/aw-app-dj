@@ -4,6 +4,9 @@ Every path is behind the workspace guard. Reads go through Library and RenderCac
 revoke are an operator's click, stricter than everything else: they need the identity header the edge proxy sets
 from the verified session, refuse an API key (automation, not a person), and a clear is refused with 409 when no
 passing cached render exists, because nobody can have heard the revision.
+
+Delete and restore of a song are operator actions in the same way. Delete is soft (see Library.soft_delete) and is
+refused with 409 while the song is queued or on air. GET /library/songs hides deleted songs; ?deleted=1 lists only them.
 """
 from __future__ import annotations
 
@@ -82,14 +85,49 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         lib, cache = get_lib(), rc()
         jobs = get_jobs() if get_jobs else None
         latest = jobs.latest_all() if jobs is not None else {}
+        deleted = req.query.get("deleted", "") in ("1", "true")
         out = []
-        for sid in lib.song_ids():
+        for sid in (lib.deleted_song_ids() if deleted else lib.live_song_ids()):
             meta = lib.meta(sid) or {}
             events = lib.clearance_events(sid)
-            out.append({"id": sid, "title": meta.get("title"), "engine": meta.get("engine"),
-                        "archived": bool(meta.get("archived")), "current_revision": meta.get("current_revision"),
-                        "revisions": [_revision_row(lib, cache, sid, r, events, latest.get((sid, r))) for r in lib.revisions(sid)]})
+            row = {"id": sid, "title": meta.get("title"), "engine": meta.get("engine"),
+                   "archived": bool(meta.get("archived")), "current_revision": meta.get("current_revision"),
+                   "revisions": [_revision_row(lib, cache, sid, r, events, latest.get((sid, r))) for r in lib.revisions(sid)]}
+            if deleted:
+                row.update(deleted_at=meta.get("deleted_at"), deleted_by=meta.get("deleted_by"))
+            out.append(row)
         req.send_json(200, {"songs": out}, {"Cache-Control": "no-cache"})
+
+    def song_state(req, action: str, sid: str):
+        """POST /library/songs/<id>/delete | /restore, body {note}."""
+        who = operator(req)
+        if who is None:
+            return req.send_json(403, {"error": f"{action} is an operator action: it needs a signed-in person, not an API key"})
+        try:
+            libmod.check_slug(sid, "song id")
+        except libmod.LibraryError as e:
+            return req.send_json(400, {"error": str(e)})
+        body = req.json()
+        note = body.get("note", "") if isinstance(body, dict) else ""
+        if not isinstance(note, str):
+            raise ValueError("note must be a string")
+        st = get_station()
+        if action == "delete":
+            if st is None:          # nothing can tell whether it is queued or on air: refuse rather than guess
+                return req.send_json(503, {"error": "station not running: cannot check the queue, try again shortly"})
+            code, out = st.delete_song(sid, who, note[:500])
+        elif st is not None:
+            code, out = st.restore_song(sid, who, note[:500])
+        else:
+            lib = get_lib()
+            if lib.meta(sid) is None:
+                code, out = 404, {"error": "no such song"}
+            elif not lib.is_deleted(sid):
+                code, out = 409, {"error": "not_deleted"}
+            else:
+                lib.restore(sid, who, note[:500])
+                code, out = 200, {"song_id": sid, "restored": True}
+        req.send_json(code, out)
 
     def files_of(d) -> list[dict]:
         out = []
@@ -187,6 +225,8 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
 
     def post(req):
         got = req.rest.strip("/").split("/")
+        if len(got) == 2 and got[1] in ("delete", "restore"):
+            return song_state(req, got[1], got[0])
         if len(got) == 4 and got[3] in ("clear", "revoke"):
             return clearance(req, got[3])
         if len(got) == 4 and got[3] == "render":

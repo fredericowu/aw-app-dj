@@ -152,6 +152,10 @@ class Station:
         a background render is asked for and rotation airs meanwhile; the item stays queued."""
         for row in self._queued():
             key = (row["song_id"], row["revision"])
+            if self.lib.is_deleted(key[0]):         # delete refuses a queued song; this covers a race with it
+                self._set_state(row["id"], "dropped", "song deleted before it aired")
+                self._activity("dropped", key[0], key[1], row["id"], {"reason": "song deleted before it aired"})
+                continue
             if not self.lib.is_cleared(*key):
                 self._set_state(row["id"], "dropped", "clearance revoked before it aired")
                 self._activity("dropped", key[0], key[1], row["id"], {"reason": "clearance revoked before it aired"})
@@ -227,10 +231,15 @@ class Station:
         return self._api_conn
 
     def enqueue(self, song_id: str, revision, position: str = "end", crossfade_s=None, requested_by: str = "unknown") -> dict:
-        """Returns the queue row, or {"error": "not_cleared"|"no_such_revision"} (the caller answers 409)."""
-        meta = self.lib.meta(song_id) if song_id and isinstance(song_id, str) else None
+        """Returns the queue row, or {"error": "not_cleared"|"no_such_revision"|"deleted"} (the caller answers 409)."""
+        try:
+            meta = self.lib.meta(song_id) if song_id and isinstance(song_id, str) else None
+        except libmod.LibraryError:
+            meta = None
         if meta is None:
             return {"error": "no_such_revision"}
+        if meta.get("deleted_at"):
+            return {"error": "deleted"}
         try:
             rev = int(meta.get("current_revision", 1) if revision in (None, "") else revision)
         except (TypeError, ValueError):
@@ -242,6 +251,8 @@ class Station:
         xf = mixmod.clamp_crossfade(self.default_xf if crossfade_s in (None, "") else crossfade_s)
         now = time.time()
         with self.api_lock:
+            if self.lib.is_deleted(song_id):        # re-checked under the lock delete_song holds
+                return {"error": "deleted"}
             c = self._api()
             c.execute("BEGIN IMMEDIATE")
             try:
@@ -279,6 +290,58 @@ class Station:
                 c.execute("ROLLBACK")
                 raise
         return 200, {"id": qid, "state": "removed"}
+
+    # -- soft delete (HTTP threads) ---------------------------------------------
+    def song_in_use(self, song_id: str) -> str | None:
+        """Why this song cannot be deleted now, or None. Queued, locked or on air (current or committed next)."""
+        cur = self.mixer.cursor
+        with self.lock:
+            airing = [e for e in self.entries if e["song_id"] == song_id and e["placed"].end > cur]
+        if any(e["placed"].start <= cur for e in airing):
+            return "it is on air now: delete it after it has played"
+        if airing:
+            return "it is committed to air next: delete it after it has played"
+        with self.api_lock:
+            rows = self._api().execute("SELECT id, state FROM queue WHERE song_id=? AND state IN ('queued','locked') "
+                                       "ORDER BY id", (song_id,)).fetchall()
+        if any(r["state"] == "locked" for r in rows):
+            return "it is locked as next on air: delete it after it has played"
+        if rows:
+            return "it is in the queue (item %s): remove it from the queue first" % ", ".join("#%d" % r["id"] for r in rows)
+        return None
+
+    def delete_song(self, song_id: str, by: str, note: str = "") -> tuple[int, dict]:
+        """Soft delete, refused with 409 while the song is queued or on air (it is never pulled off the queue
+        or off air behind the operator's back). Under api_lock, so no enqueue can slip in between."""
+        with self.api_lock:
+            if self.lib.meta(song_id) is None:
+                return 404, {"error": "no such song"}
+            if self.lib.is_deleted(song_id):
+                return 409, {"error": "already_deleted"}
+            why = self.song_in_use(song_id)
+            if why:
+                return 409, {"error": "in_use", "detail": f"{song_id} cannot be deleted: {why}"}
+            meta = self.lib.soft_delete(song_id, by, note)
+            c = self._api()
+            stationdb.index_deleted(c, song_id, meta)
+            c.execute("INSERT INTO activity(at,kind,song_id,detail) VALUES (?,?,?,?)",
+                      (time.time(), "song_deleted", song_id, json.dumps({"by": by}, sort_keys=True)))
+        self._next_refresh = 0.0                    # out of rotation and unpinned on the next step
+        return 200, {"song_id": song_id, "deleted_at": meta["deleted_at"], "deleted_by": meta["deleted_by"]}
+
+    def restore_song(self, song_id: str, by: str, note: str = "") -> tuple[int, dict]:
+        with self.api_lock:
+            if self.lib.meta(song_id) is None:
+                return 404, {"error": "no such song"}
+            if not self.lib.is_deleted(song_id):
+                return 409, {"error": "not_deleted"}
+            meta = self.lib.restore(song_id, by, note)
+            c = self._api()
+            stationdb.index_deleted(c, song_id, meta)
+            c.execute("INSERT INTO activity(at,kind,song_id,detail) VALUES (?,?,?,?)",
+                      (time.time(), "song_restored", song_id, json.dumps({"by": by}, sort_keys=True)))
+        self._next_refresh = 0.0
+        return 200, {"song_id": song_id, "restored": True}
 
     def enqueue_lineup(self, slug: str, requested_by: str) -> dict | None:
         doc = self.lib.load_lineup(slug)
