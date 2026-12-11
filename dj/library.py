@@ -8,6 +8,7 @@ Layout under <data>/library (a git worktree, see dj.mirror):
     songs/<id>/revisions/<NNNN>/revision.json   author, provenance, params, seed, source_sha256
     songs/<id>/revisions/<NNNN>/renders.json    latest render per toolchain fingerprint
     songs/<id>/clearance.jsonl               append-only clear / revoke events
+    songs/<id>/meta.json deleted_at/deleted_by   soft delete (whole song): hidden everywhere, files kept until a purge
     tools/<id>/meta.json                     music tools: sandboxed Python programs, same shape as songs
     tools/<id>/revisions/<NNNN>/tool.json + tool.py + revision.json   immutable, hashed like a song revision
     lineups/<slug>.json   history/<yyyy-mm>.jsonl   dj-notes/<session>.md
@@ -149,6 +150,51 @@ class Library:
     def meta(self, song_id: str) -> dict | None:
         return _read_json(self.song_dir(song_id) / "meta.json")
 
+    # -- soft delete -------------------------------------------------------
+    # A delete hides the whole song (every revision): Library, the DJ's tools, rotation, the queue and
+    # lineups. Nothing is removed: revisions, renders and clearance.jsonl stay as they were, so a restore
+    # brings the song back exactly as it was (including its clearance). Rows and files only go in a purge
+    # (dj.trash), which is manual. meta.json carries the current state and an append-only trail.
+    def is_deleted(self, song_id: str) -> bool:
+        try:
+            return bool((self.meta(song_id) or {}).get("deleted_at"))
+        except LibraryError:
+            return False
+
+    def live_song_ids(self) -> list[str]:
+        """Every song that is not soft-deleted: what a list shows by default."""
+        return [s for s in self.song_ids() if not self.is_deleted(s)]
+
+    def deleted_song_ids(self) -> list[str]:
+        return [s for s in self.song_ids() if self.is_deleted(s)]
+
+    def soft_delete(self, song_id: str, by: str, note: str = "") -> dict:
+        with self.lock():
+            meta = self.meta(song_id)
+            if meta is None:
+                raise LibraryError(f"no such song {song_id}")
+            if meta.get("deleted_at"):
+                raise LibraryError(f"song {song_id} is already deleted")
+            at = _iso()
+            meta.update({"deleted_at": at, "deleted_by": by})
+            meta.setdefault("deletion_log", []).append({"action": "delete", "by": by, "at": at, "note": note[:500]})
+            _write_json(self.song_dir(song_id) / "meta.json", meta)
+            self._touch()
+            return meta
+
+    def restore(self, song_id: str, by: str, note: str = "") -> dict:
+        with self.lock():
+            meta = self.meta(song_id)
+            if meta is None:
+                raise LibraryError(f"no such song {song_id}")
+            if not meta.get("deleted_at"):
+                raise LibraryError(f"song {song_id} is not deleted")
+            meta.update({"deleted_at": None, "deleted_by": None})
+            meta.setdefault("deletion_log", []).append({"action": "restore", "by": by, "at": _iso(), "note": note[:500]})
+            _write_json(self.song_dir(song_id) / "meta.json", meta)
+            self._touch()
+            return meta
+
     def revisions(self, song_id: str) -> list[int]:
         d = self.song_dir(song_id) / "revisions"
         return sorted(int(p.name) for p in d.iterdir() if p.name.isdigit() and (p / "revision.json").is_file()) if d.is_dir() else []
@@ -211,6 +257,8 @@ class Library:
             meta = self.meta(song_id)
             if meta is None:
                 raise LibraryError(f"no such song {song_id}")
+            if meta.get("deleted_at"):
+                raise LibraryError(f"song {song_id} is deleted: restore it before adding a revision")
             parent = self.revisions(song_id)[-1]
             info = self._write_revision(song_id, parent + 1, song_json, files, author, provenance,
                                         params, seed, note, parent)
@@ -283,7 +331,10 @@ class Library:
 
     def is_cleared(self, song_id: str, revision: int) -> bool:
         """The only answer the mixer may use: the last clearance event for this revision
-        is 'clear' and the source hash it recorded equals the hash of the files on disk."""
+        is 'clear' and the source hash it recorded equals the hash of the files on disk, and the song is not
+        soft-deleted (a restore brings the clearance back untouched: the log is never edited)."""
+        if self.is_deleted(song_id):
+            return False
         try:
             d = self.revision_dir(song_id, revision)
             events = [e for e in self.clearance_events(song_id) if e["revision"] == int(revision)]
@@ -370,6 +421,8 @@ class Library:
             sid, rev = i.get("song_id"), int(i.get("revision", 0))
             if self.meta(sid) is None or rev not in self.revisions(sid):
                 raise LibraryError(f"input {sid} revision {rev} does not exist")
+            if self.is_deleted(sid):
+                raise LibraryError(f"input {sid} is deleted")
             if not self.is_cleared(sid, rev):
                 raise LibraryError(f"input {sid} revision {rev} is not cleared")
             pins.append({"song_id": sid, "revision": rev, "source_sha256": dir_source_sha256(self.revision_dir(sid, rev))})
@@ -403,6 +456,8 @@ class Library:
         for e in entries:
             if int(e["revision"]) not in self.revisions(e["song_id"]):
                 raise LibraryError(f"lineup entry {e['song_id']} revision {e['revision']} does not exist")
+            if self.is_deleted(e["song_id"]):
+                raise LibraryError(f"lineup entry {e['song_id']} is deleted")
             clean.append({"song_id": e["song_id"], "revision": int(e["revision"]),
                           "crossfade_s": float(e.get("crossfade_s", 0))})
         with self.lock():
@@ -480,5 +535,5 @@ class Library:
     def status(self) -> dict:
         songs = self.song_ids()
         return {"initialised": self.marker() is not None, "station_id": (self.marker() or {}).get("station_id"),
-                "songs": len(songs), "revisions": sum(len(self.revisions(s)) for s in songs),
+                "songs": len(songs), "deleted_songs": len(self.deleted_song_ids()), "revisions": sum(len(self.revisions(s)) for s in songs),
                 "lineups": len(self.lineup_slugs()), "tools": len(self.tool_ids())}

@@ -1,6 +1,6 @@
 """The DJ agent's tools: thin wrappers over the same in-process functions the UI routes use.
 
-Deliberately absent: anything that clears or revokes a revision, touches the mirror credential or
+Deliberately absent: anything that clears or revokes a revision, deletes or restores a song, touches the mirror credential or
 runs code outside a render job. Clearance is an operator click in the UI. Port 8081 is reachable from
 the app network and the caller headers can be forged there, so a tool must never be something only an
 operator should do. Each public method takes a Caller first (set from the gateway's x-aw-caller-*
@@ -24,6 +24,8 @@ ENGINES = ("csound", "python", "scsynth", "strudel")
 ENTRY_SUFFIX = {"csound": ".csd", "strudel": ".js"}
 NOT_CLEARED = "not_cleared"
 NOT_CLEARED_MSG = "That revision is not cleared for air. Ask the operator to clear it in Library."
+DELETED = "deleted"
+DELETED_MSG = "The operator deleted that song. It cannot be queued, rendered, lined up or used as an input; only an operator can restore it."
 
 
 @dataclass
@@ -100,6 +102,8 @@ class DjTools:
         r = self.station.enqueue(song_id, revision, position, crossfade_s, caller.tag)
         if r.get("error") == NOT_CLEARED:
             r["message"] = NOT_CLEARED_MSG
+        elif r.get("error") == DELETED:
+            r["message"] = DELETED_MSG
         return r
 
     def queue_lineup(self, caller: Caller, slug: str) -> dict:
@@ -120,21 +124,28 @@ class DjTools:
         return body if code == 200 else {**body, "status": code}
 
     # -- library ----------------------------------------------------------------
-    def list_songs(self, caller: Caller) -> dict:
-        """Every song with its current revision, engine and which revisions are cleared."""
+    def list_songs(self, caller: Caller, include_deleted: bool = False) -> dict:
+        """Every song with its current revision, engine and which revisions are cleared. Songs an operator deleted
+        are left out unless include_deleted is true (they cannot be queued, lined up or used as inputs)."""
         out = []
-        for sid in self.lib.song_ids():
+        for sid in (self.lib.song_ids() if include_deleted else self.lib.live_song_ids()):
             m = self.lib.meta(sid) or {}
             revs = self.lib.revisions(sid)
-            out.append({"id": sid, "title": m.get("title"), "engine": m.get("engine"), "current_revision": m.get("current_revision"),
-                        "cleared_revisions": [r for r in revs if self.lib.is_cleared(sid, r)], "revisions": revs})
+            row = {"id": sid, "title": m.get("title"), "engine": m.get("engine"), "current_revision": m.get("current_revision"),
+                   "cleared_revisions": [r for r in revs if self.lib.is_cleared(sid, r)], "revisions": revs}
+            if m.get("deleted_at"):
+                row["deleted_at"] = m["deleted_at"]
+            out.append(row)
         return {"songs": out}
 
-    def get_song(self, caller: Caller, song_id: str, revision: int | None = None) -> dict:
-        """A revision's source files, provenance, author and clearance."""
+    def get_song(self, caller: Caller, song_id: str, revision: int | None = None, include_deleted: bool = False) -> dict:
+        """A revision's source files, provenance, author and clearance. A deleted song answers error=deleted
+        unless include_deleted is true."""
         m = self.lib.meta(song_id)
         if m is None:
             return {"error": "no_such_song"}
+        if m.get("deleted_at") and not include_deleted:
+            return {"error": DELETED, "message": DELETED_MSG}
         rev = int(m["current_revision"] if revision is None else revision)
         info = self.lib.revision_info(song_id, rev)
         if info is None:
@@ -249,6 +260,8 @@ class DjTools:
         m = self.lib.meta(song_id)
         if m is None:
             return {"error": "no_such_song"}
+        if m.get("deleted_at"):
+            return {"error": DELETED, "message": DELETED_MSG}
         rev = int(m["current_revision"] if revision is None else revision)
         if rev not in self.lib.revisions(song_id):
             return {"error": "no_such_revision"}

@@ -220,6 +220,8 @@ class RenderJobs:
             return None
         t0, ok, reason, hit, sandboxed = time.time(), False, None, None, None
         try:
+            if self.lib is not None and self.lib.is_deleted(job["song_id"]):     # deleted after submit (inputs of a mashup render through the cache, not here)
+                raise RuntimeError("song deleted before the job ran")
             got = cache.get_or_render(job["song_id"], job["revision"], requested_by=job["requested_by"])
             rep = got.get("report") or {}
             ok, hit, sandboxed = bool(got.get("path")), bool(got.get("hit")), rep.get("sandboxed")
