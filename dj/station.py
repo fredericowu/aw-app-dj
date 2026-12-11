@@ -369,6 +369,14 @@ class Station:
         return [{"id": r["id"], "at": r["at"], "kind": r["kind"], "song_id": r["song_id"], "revision": r["revision"],
                  "queue_id": r["queue_id"], "detail": json.loads(r["detail"] or "{}")} for r in rows]
 
+    def played(self, limit: int = 10) -> list:
+        """The most recently aired timeline rows, newest first, with station-clock times (for the on-air view)."""
+        with self.api_lock:
+            rows = self._api().execute("SELECT song_id, revision, title, engine, start_sample, end_sample FROM timeline "
+                                       "WHERE played=1 ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
+        return [{"song_id": r["song_id"], "revision": r["revision"], "title": r["title"], "engine": r["engine"],
+                 "start": self.epoch_of(r["start_sample"]), "end": self.epoch_of(r["end_sample"])} for r in rows]
+
     # -- restart ---------------------------------------------------------------
     def resume(self) -> dict | None:
         """After a restart: put the item that was airing back on air at its recorded offset (only if it is still
