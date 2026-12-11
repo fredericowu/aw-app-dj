@@ -29,7 +29,7 @@ def test_good_track_passes_after_gain_to_target():
     assert abs(st["loudness_lufs"] - checks.TARGET_LUFS) < 0.2
 
 
-@pytest.mark.parametrize("seconds,ok", [(54.0, False), (55.5, True), (64.5, True), (66.0, False)])
+@pytest.mark.parametrize("seconds,ok", [(54.0, False), (55.5, True), (64.5, True), (180.0, True), (199.5, True), (201.0, False)])
 def test_duration_window(seconds, ok):
     x = music(seconds)
     x = x * 10 ** (checks.normalise_gain_db(x, SR) / 20)
