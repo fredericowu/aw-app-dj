@@ -52,6 +52,17 @@ def register(router, root: Path | None = None) -> None:
     def slash(req):
         req.send(301, b"", None, {"Location": req.raw_path.rstrip("/") + "/"})
 
+    def onair(req):
+        # #onairview (read-only broadcast page): files under container/ui/onair, same guard as the panel.
+        base = (root or ui_dir()) / "onair"
+        f = resolve(base, req.rest) if "/" not in req.rest.strip("/") else None
+        if f is None:
+            return req.send_json(404, {"error": "not found"})
+        req.send(200, f.read_bytes(), TYPES[f.suffix], {"Cache-Control": "no-cache"})
+
     router.add(("GET", "HEAD"), "/panel", slash)
+    router.add(("GET", "HEAD"), "/onair", slash)
+    router.add(("GET", "HEAD"), "/onair/", onair)
+    router.add(("GET", "HEAD"), "/onair/", onair, prefix=True)
     router.add(("GET", "HEAD"), "/panel/", serve)
     router.add(("GET", "HEAD"), "/panel/", serve, prefix=True)

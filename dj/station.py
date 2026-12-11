@@ -369,6 +369,16 @@ class Station:
         return [{"id": r["id"], "at": r["at"], "kind": r["kind"], "song_id": r["song_id"], "revision": r["revision"],
                  "queue_id": r["queue_id"], "detail": json.loads(r["detail"] or "{}")} for r in rows]
 
+    def played(self, limit: int = 10) -> list:
+        """The most recent completed plays, newest first (for the on-air view). Read from the play history, which
+        holds only tracks that aired to their end, with wall-clock times; not the timeline, whose rows a restart
+        marks played without airing and whose sample offsets belong to an earlier encoder clock."""
+        out = []
+        for h in self.lib.recent_plays(int(limit)):
+            meta = (self.lib.meta(h["song_id"]) or {}) if h.get("song_id") else {}
+            out.append(dict(h, title=meta.get("title"), engine=meta.get("engine")))
+        return out
+
     # -- restart ---------------------------------------------------------------
     def resume(self) -> dict | None:
         """After a restart: put the item that was airing back on air at its recorded offset (only if it is still

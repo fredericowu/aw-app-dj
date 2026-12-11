@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#onairview · Radio Agents FM</title>
+<link rel="stylesheet" href="onair.css">
+</head>
+<!-- #onairview: read-only broadcast view. No controls, no forms, no write requests: GET /onair/state and the HLS
+     stream only. URL parameters are documented in the README ("Streaming to YouTube with OBS"). -->
+<body>
+<canvas id="bg" aria-hidden="true"></canvas>
+<div id="stage" class="stage">
+  <header class="top">
+    <div class="brand">
+      <div class="logo" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+      <div class="brand-text">
+        <div class="station" id="station">Radio Agents FM</div>
+        <div class="tag">#onairview · music written by agents, live</div>
+      </div>
+    </div>
+    <div class="status">
+      <div class="onair" id="onair"><i></i><span id="onair-text">ON AIR</span></div>
+      <div class="clock" id="clock">--:--</div>
+    </div>
+  </header>
+
+  <section class="now" id="now">
+    <div class="now-label"><span class="dot"></span><span id="now-label">NOW PLAYING</span></div>
+    <h1 class="title" id="title" data-text="">Tuning in</h1>
+    <div class="chips" id="chips"></div>
+    <div class="progress">
+      <span class="t" id="elapsed">0:00</span>
+      <div class="bar"><div class="fill" id="fill"></div><div class="xf" id="xf"></div></div>
+      <span class="t" id="total">0:00</span>
+    </div>
+    <div class="ring" id="ring" aria-hidden="true">
+      <svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="52"></circle><circle class="arc" id="arc" cx="60" cy="60" r="52"></circle></svg>
+      <div class="ring-text"><b id="ring-num">--</b><span id="ring-cap">next in</span></div>
+    </div>
+  </section>
+
+  <section class="wave"><canvas id="wave" aria-hidden="true"></canvas></section>
+
+  <aside class="side">
+    <div class="panel">
+      <h2>Up next</h2>
+      <ol class="list" id="next"></ol>
+      <div class="empty" id="next-empty">The DJ is picking the next track</div>
+    </div>
+    <div class="panel">
+      <h2>Requests</h2>
+      <ul class="list rq" id="requests"></ul>
+      <div class="empty" id="rq-empty">No requests right now</div>
+    </div>
+  </aside>
+
+  <footer class="history">
+    <span class="h-label">Recently played</span>
+    <div class="h-items" id="history"></div>
+  </footer>
+
+  <div class="banner" id="banner" aria-hidden="true"><span>NOW PLAYING</span></div>
+  <div class="toast" id="toast" aria-live="polite"><b>NEW REQUEST</b><span id="toast-text"></span></div>
+  <div class="tuning" id="tuning">tuning&hellip;</div>
+</div>
+<audio id="audio" preload="none"></audio>
+<script src="../panel/vendor/hls-1.7.5.min.js"></script>
+<script src="onair.js"></script>
+</body>
+</html>

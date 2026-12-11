@@ -670,6 +670,7 @@
 
   /* ---------- wiring ---------- */
   function showTab(name) {
+    if (name === "onairview") { location.href = API + "onair/" + location.search; return; }   // #onairview alias of the broadcast view
     S.tab = name === "library" || name === "dj" ? name : "onair";
     ["onair", "library", "dj"].forEach(function (t) {
       $(t).hidden = t !== S.tab; $("tab-" + t).setAttribute("aria-selected", t === S.tab ? "true" : "false");

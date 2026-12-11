@@ -11,7 +11,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from dj import dj_api, djtools, firstboot, hls, httpapi, library, library_api, mcp_server, mirror, renderjobs, sandbox, station, station_api, stationdb, ui
+from dj import dj_api, djtools, firstboot, hls, httpapi, library, library_api, mcp_server, mirror, onair, renderjobs, sandbox, station, station_api, stationdb, ui
 from dj import requests as djrequests
 
 DATA = firstboot.DEFAULTS["data"]
@@ -75,6 +75,7 @@ ROUTER.add("POST", "/mirror/sync", _mirror_post)
 station_api.register(ROUTER, lambda: STATE["station"])
 dj_api.register(ROUTER, lambda: STATE["requests"])
 library_api.register(ROUTER, lambda: STATE["lib"], lambda: STATE["station"], lambda: STATE["jobs"])
+onair.register(ROUTER, onair.OnAir(lambda: STATE["lib"], lambda: STATE["station"], lambda: STATE["requests"]))
 ui.register(ROUTER)
 
 

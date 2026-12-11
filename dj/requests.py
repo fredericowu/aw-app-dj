@@ -87,6 +87,11 @@ class Requests:
         with self._lock:
             return [self._row(r) for r in self._conn.execute("SELECT * FROM requests WHERE id>? ORDER BY id LIMIT ?", (after, limit))]
 
+    def recent(self, limit: int = 40) -> list[dict]:
+        """The newest requests first (the on-air view filters and redacts them)."""
+        with self._lock:
+            return [self._row(r) for r in self._conn.execute("SELECT * FROM requests ORDER BY id DESC LIMIT ?", (int(limit),))]
+
     def add_chat(self, role: str, text: str, request_id=None) -> int:
         with self._lock:
             return self._conn.execute("INSERT INTO chat_messages(role,text,at,request_id) VALUES (?,?,?,?)",

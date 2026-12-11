@@ -119,6 +119,53 @@ its container.
   A song still pinned as an input by a tool song that is not being purged in the same run is reported as
   `blocked` with `blocked_by` and is never removed.
 
+## #onairview: the broadcast view
+
+A read-only, full-screen page of the station made to be captured and streamed: station name and ON AIR, now playing
+(title, engine, bpm, key, mood, progress, countdown ring to the next track), up next (5), recently played (5) and the
+requests panel, over audio-reactive waves (bars plus an oscilloscope line, tinted by the song) and a beat-synced
+background. A track change slides the title in with a glitch and sweeps a NOW PLAYING banner; the 8 s crossfade
+pulses; queue and request rows slide in and out; a new request pops a NEW REQUEST toast. It has no controls at all.
+
+- Page: `/api/apps/dj/onair/` on the workspace API host (`#onairview` in the operator window redirects there).
+- Data: `GET /api/apps/dj/onair/state`, polled every 2.5 s, backing off to 20 s on failure. A failed poll keeps the
+  last state on screen with a quiet "tuning..." tag; errors are never shown. `dj/onair.py` builds the body field by
+  field (an allow-list): titles, engine names, bpm/key/mood and times only. Never song ids, queue or request ids,
+  identities (requesters show as Studio, DJ or Rotation), clearance, uncleared or deleted songs, failed or dropped
+  queue items, render failures, request errors, DJ replies or chat. Request text is one line, at most 80
+  characters, with links, e-mails, paths and token-like strings hidden and obvious profanity masked.
+- Waves: the page plays the station's own HLS stream into a Web Audio analyser. If autoplay is blocked or the stream
+  is unreachable, the waves are synthesized from the track's bpm, so the screen never looks dead. The title follows
+  the stream's program date while the stream plays (so it matches what is heard, about 15 s behind the station
+  clock), the station clock otherwise.
+- Access: the same exposure as the stream itself. `/live.m3u8` and `/segment` are behind the workspace guard (this app
+  declares no `routes:public`), so the view is too: it needs a signed-in workspace session, and nothing about it is
+  public. A tokened public URL was not added because public paths would also have to expose the stream, and the
+  music is cleared for the private, workspace-authenticated station only (see Rights above).
+
+### Streaming to YouTube with OBS
+
+1. In OBS add a **Browser** source: URL `https://<workspace API host>/api/apps/dj/onair/?audio=1&chrome=0`,
+   width 1920, height 1080, FPS 30, tick **Control audio via OBS** (OBS then captures the page audio).
+2. The source needs the workspace session: right-click the source, **Interact**, and sign in once. The OBS browser
+   keeps the cookie.
+3. Settings > Output: video 1920x1080 at 30 fps. Settings > Stream: service YouTube - RTMPS, paste the stream key
+   from YouTube Studio, then **Start Streaming**. (Pushing RTMP from the app itself is not part of this view.)
+
+URL parameters:
+
+| Parameter | Effect |
+|---|---|
+| `?audio=1` | Station audio out loud (for OBS audio capture). Default: muted; the stream still drives the waves. |
+| `?stream=0` | Never open the stream; waves synthesized from the bpm. |
+| `?chrome=0` | No cursor, no scrollbars. |
+| `?bg=transparent` | Transparent page background, for an OBS overlay over other video. |
+| `?calm=1` | Less motion (also on when the OS asks for reduced motion). |
+| `?fps=30` / `?fps=60` | Animation frame cap, 10 to 60 (default 30). |
+
+The layout is a fixed 1920x1080 stage scaled to the window, so 1280x720 is the same picture; a portrait window gets
+a 1080x1920 layout.
+
 ## Known limits
 
 The contributed agent hardcodes workspace slug `aw`; a DJ turn is about 80k prompt tokens (mostly cache reads);
