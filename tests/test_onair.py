@@ -152,6 +152,15 @@ def test_page_keeps_its_last_state_on_a_failed_poll():
     assert 'if (!r.ok) throw new Error("http")' in js and "S.data = d" in js
 
 
+def test_transparent_mode_clears_the_root_background():
+    """?bg=transparent must clear <html> too, or OBS still gets an opaque root (a 'body.transparent html' selector
+    never matches: html is body's parent)."""
+    d = ROOT / "container" / "ui" / "onair"
+    css, js = (d / "onair.css").read_text(), (d / "onair.js").read_text()
+    assert "html.transparent" in css
+    assert 'document.documentElement.classList.add("transparent")' in js
+
+
 def test_history_after_a_restart_lists_only_completed_plays(env):  # noqa: F811
     lib, conn, rc = env
     add(lib, rc, "a")
