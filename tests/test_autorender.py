@@ -157,3 +157,37 @@ def test_manifest_declares_the_autorender_setting():
     s = m["config_schema"]["properties"]["autorender"]
     assert s["type"] == "boolean" and s["default"] is True
     assert m["runtime"]["env"]["DJ_AUTORENDER"] == "${config.autorender}"
+
+
+def test_a_failure_recorded_after_the_backfill_scan_is_not_retried(made, jobs, monkeypatch):
+    real = jobs._why_not
+
+    def scan_then_operator_render_fails(sid, rev):
+        why = real(sid, rev)                                  # eligible at scan time
+        manual = jobs.submit(sid, rev, "user:7")              # meanwhile an operator renders it and it fails
+        jobs._next()
+        jobs._conn.execute("UPDATE render_jobs SET state='failed', reason='boom' WHERE id=?", (manual["id"],))
+        return why
+    monkeypatch.setattr(jobs, "_why_not", scan_then_operator_render_fails)
+    out = jobs.backfill()
+    assert out["queued"] == [] and [(j["requested_by"], j["state"]) for j in rows(jobs)] == [("user:7", "failed")]
+    assert jobs.submit("s1", 1, "auto", unless_failed=True) is None and jobs.submit("s1", 1, "user:7")["state"] == "queued"
+
+
+def test_a_cached_row_whose_audio_is_gone_is_rendered_again(made, jobs):
+    rc = cache(made)
+    wav = rc.get_or_render("s1", 1)["path"]
+    wav.unlink()                                              # the index row stays, the file does not
+    assert rc.peek("s1", 1) is not None
+    got = jobs.auto_submit("s1", 1)
+    assert got["submitted"] is True
+    assert [(q["song_id"], q["revision"]) for q in jobs.backfill()["queued"]] == []   # already queued, not twice
+    assert len(rows(jobs)) == 1
+
+
+def test_a_finished_render_only_rebuilds_the_selected_revisions_detail():
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "container" / "ui" / "app.js").read_text()
+    body = js[js.index("function pollJobs()"):js.index("/* ---------- Library: music tools")]
+    done = [ln for ln in body.splitlines() if '"done"' in ln and "failed" in ln][0]
+    assert 'jobKey(S.sel.sid, S.sel.rev) === k' in done and 'dataset.key = ""' in done

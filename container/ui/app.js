@@ -426,7 +426,8 @@
       return api("renders/" + S.jobs[k].id).then(function (r) {
         if (!r.ok) return;
         var was = S.jobs[k].state; S.jobs[k] = r.data;
-        if (r.data.state !== was && (r.data.state === "done" || r.data.state === "failed")) { pollLibrary(); if (S.sel) { $("detail").dataset.key = ""; loadDetail(); } }
+        // refresh the list on completion; rebuild the detail pane (and its audio) only for the selected revision
+        if (r.data.state !== was && (r.data.state === "done" || r.data.state === "failed")) { pollLibrary(); if (S.sel && jobKey(S.sel.sid, S.sel.rev) === k) { $("detail").dataset.key = ""; loadDetail(); } }
         else if (S.sel && jobKey(S.sel.sid, S.sel.rev) === k) { $("detail").dataset.key = ""; loadDetail(); }
       }, function () {});
     }));

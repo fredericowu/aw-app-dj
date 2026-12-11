@@ -65,13 +65,19 @@ class RenderJobs:
         self._peek_cache = None
 
     # -- API ------------------------------------------------------------------
-    def submit(self, song_id: str, revision: int, requested_by: str = "unknown") -> dict:
-        """Queue a render. A (song, revision) that already has a queued or running job gets that job back."""
+    def submit(self, song_id: str, revision: int, requested_by: str = "unknown", unless_failed: bool = False) -> dict | None:
+        """Queue a render. A (song, revision) that already has a queued or running job gets that job back.
+        unless_failed (autorender): None instead of a new job when the newest job failed, checked under the same lock
+        as the insert, so a failure recorded after the caller's own check still is not retried automatically."""
         with self._lock:
             r = self._conn.execute("SELECT id FROM render_jobs WHERE song_id=? AND revision=? AND state IN ('queued','running') "
                                    "ORDER BY id LIMIT 1", (song_id, int(revision))).fetchone()
+            last = None if r is not None or not unless_failed else self._conn.execute(
+                "SELECT state FROM render_jobs WHERE song_id=? AND revision=? ORDER BY id DESC LIMIT 1", (song_id, int(revision))).fetchone()
             if r is not None:
                 jid = r["id"]
+            elif last is not None and last["state"] == "failed":
+                return None
             else:
                 jid = self._conn.execute("INSERT INTO render_jobs(song_id,revision,requested_by,state,created_at) VALUES (?,?,?,?,?)",
                                          (song_id, int(revision), requested_by, "queued", time.time())).lastrowid
@@ -101,10 +107,12 @@ class RenderJobs:
         return {(r["song_id"], r["revision"]): dict(r) for r in rows}
 
     def _cached(self, song_id: str, revision: int) -> bool:
+        """A valid cached render: lookup() checks the file and its hash (and drops a row whose audio is gone),
+        the same check the preview route makes, so a lost WAV is rendered again rather than skipped."""
         with self._lock:
             if self._peek_cache is None:
                 self._peek_cache = rendercache.RenderCache(self._conn, self.lib, **self._kw)
-            return self._peek_cache.peek(song_id, revision) is not None
+            return self._peek_cache.lookup(song_id, revision) is not None
 
     def _why_not(self, song_id: str, revision: int) -> str | None:
         """Why autorender should leave this revision alone, or None when it should render."""
@@ -130,7 +138,10 @@ class RenderJobs:
         why = self._why_not(song_id, int(revision))
         if why:
             return {"submitted": False, "skipped": why}
-        return {"submitted": True, "job": self.submit(song_id, int(revision), requested_by)}
+        job = self.submit(song_id, int(revision), requested_by, unless_failed=True)
+        if job is None:
+            return {"submitted": False, "skipped": "failed before: press Retry to render it again"}
+        return {"submitted": True, "job": job}
 
     def backfill(self, limit: int = BACKFILL_MAX, log=print) -> dict:
         """On boot: queue the current revision of every live song with no render, at most `limit` of them."""
@@ -144,7 +155,11 @@ class RenderJobs:
             rev = int(meta["current_revision"])
             if self._why_not(sid, rev) is None:
                 todo.append((sid, rev))
-        queued = [{"song_id": s, "revision": r, "job_id": self.submit(s, r, AUTO_BACKFILL)["id"]} for s, r in todo[:limit]]
+        queued = []
+        for s, r in todo[:limit]:
+            job = self.submit(s, r, AUTO_BACKFILL, unless_failed=True)     # rechecked under the insert's lock
+            if job is not None:
+                queued.append({"song_id": s, "revision": r, "job_id": job["id"]})
         deferred = [{"song_id": s, "revision": r} for s, r in todo[limit:]]
         out = {"enabled": True, "queued": queued, "deferred": deferred}
         if queued or deferred:
