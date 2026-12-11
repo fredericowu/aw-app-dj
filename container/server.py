@@ -126,6 +126,8 @@ if __name__ == "__main__":
     STATE["jobs"] = renderjobs.RenderJobs(STATE["lib"], DATA / "station.db", image_id=STATE["station"].rc.image_id,
                                           assets=STATE["station"].rc.assets)
     STATE["jobs"].start()
+    # Autorender backfill: current revisions with no render, capped per boot (renderjobs.BACKFILL_MAX).
+    threading.Thread(target=lambda: STATE["jobs"].backfill(log=lambda t: print(t, flush=True)), daemon=True).start()
     # The DJ agent: requests and chat are rows, one dispatcher sends them to the agent; its tools are served on
     # port 8081, which the edge proxy (8080 only) never forwards.
     STATE["requests"] = djrequests.Requests(DATA / "station.db", os.environ.get("DJ_AGENT_BASE", ""),

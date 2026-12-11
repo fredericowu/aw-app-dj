@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ASSETS = Path("/opt/dj/assets")
 SEED_LIST = ASSETS / "seed-sources.json"
 
-LIMITS = {"wall_s": 300, "cpu_s": 600, "mem_mb": 1024, "output_mb": 256, "procs": 64, "nice": 10}
+LIMITS = {"wall_s": 720, "cpu_s": 900, "mem_mb": 1024, "output_mb": 256, "procs": 64, "nice": 10}
 UNAVAILABLE = "sandbox unavailable"
 
 _ctx = threading.local()

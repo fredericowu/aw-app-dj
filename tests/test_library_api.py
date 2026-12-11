@@ -276,7 +276,10 @@ def test_nothing_the_dj_or_the_config_can_do_clears_a_revision():
     m = json.loads((ROOT / "aw-app.json").read_text())
     allow = m["contributes"]["mcp"]["profiles"]["dj"]["tools_allow"]
     assert not [t for t in allow if "clear" in t or "revoke" in t or "approve" in t or "mirror" in t]
-    keys = json.dumps(m["config_schema"]).lower()
+    props = dict(m["config_schema"]["properties"])
+    render = json.dumps(props.pop("autorender", {})).lower()     # autorender queues renders; it never clears
+    assert "clear" not in render and "approv" not in render
+    keys = json.dumps({**m["config_schema"], "properties": props}).lower()
     assert "auto" not in keys and "clear" not in keys
     assert not [e for e in m["runtime"]["env"] if "CLEAR" in e.upper()]
     for mod in ("djtools", "mcp_server", "requests", "dj_api", "station", "station_api", "renderjobs", "mirror"):

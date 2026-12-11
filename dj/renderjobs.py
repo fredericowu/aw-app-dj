@@ -5,6 +5,12 @@ RenderCache.get_or_render (so every render is sandboxed and lands in the capped 
 before). A failed job keeps its reason and the limit that stopped it. A job that was running when
 the process died is marked failed on the next start, never left running. Cards 05 and 06 call
 submit/get/list_jobs in process; no HTTP route is added here.
+
+Autorender: every new song or revision is submitted here as requested_by "auto" right after it is written
+(auto_submit), and on boot backfill() queues the current revision of songs that have no render, at most
+BACKFILL_MAX per boot. Both skip a revision that already has a queued/running job, a valid cached render for
+this toolchain, or a failed job (a failure stays failed until someone presses Retry: autorender never loops).
+DJ_AUTORENDER=false (app setting `autorender`) turns both off; explicit Render clicks and DJ render calls still work.
 """
 from __future__ import annotations
 
@@ -14,7 +20,18 @@ import re
 import threading
 import time
 
+from dj import library as libmod
 from dj import rendercache, stationdb
+
+AUTO = "auto"
+AUTO_BACKFILL = "auto:backfill"
+BACKFILL_MAX = 10
+OPEN = ("queued", "running")
+
+
+def autorender_enabled() -> bool:
+    """On unless DJ_AUTORENDER says off (the app setting arrives as text: True/False)."""
+    return (os.environ.get("DJ_AUTORENDER") or "true").strip().lower() not in ("0", "false", "off", "no")
 
 
 def _limit_of(reason: str) -> str | None:
@@ -45,13 +62,19 @@ class RenderJobs:
         self._thread: threading.Thread | None = None
         self._conn = stationdb.open_db(db_path)
         self._lock = threading.Lock()
+        self._peek_cache = None
 
     # -- API ------------------------------------------------------------------
     def submit(self, song_id: str, revision: int, requested_by: str = "unknown") -> dict:
+        """Queue a render. A (song, revision) that already has a queued or running job gets that job back."""
         with self._lock:
-            cur = self._conn.execute("INSERT INTO render_jobs(song_id,revision,requested_by,state,created_at) VALUES (?,?,?,?,?)",
-                                     (song_id, int(revision), requested_by, "queued", time.time()))
-            jid = cur.lastrowid
+            r = self._conn.execute("SELECT id FROM render_jobs WHERE song_id=? AND revision=? AND state IN ('queued','running') "
+                                   "ORDER BY id LIMIT 1", (song_id, int(revision))).fetchone()
+            if r is not None:
+                jid = r["id"]
+            else:
+                jid = self._conn.execute("INSERT INTO render_jobs(song_id,revision,requested_by,state,created_at) VALUES (?,?,?,?,?)",
+                                         (song_id, int(revision), requested_by, "queued", time.time())).lastrowid
         self._wake.set()
         return self.get(jid)
 
@@ -63,6 +86,76 @@ class RenderJobs:
     def list_jobs(self, limit: int = 50) -> list[dict]:
         with self._lock:
             return [dict(r) for r in self._conn.execute("SELECT * FROM render_jobs ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def latest(self, song_id: str, revision: int) -> dict | None:
+        with self._lock:
+            r = self._conn.execute("SELECT * FROM render_jobs WHERE song_id=? AND revision=? ORDER BY id DESC LIMIT 1",
+                                   (song_id, int(revision))).fetchone()
+        return dict(r) if r else None
+
+    def latest_all(self) -> dict:
+        """{(song_id, revision): newest job} for every revision that ever had a job (one query, for the library view)."""
+        with self._lock:
+            rows = self._conn.execute("SELECT j.* FROM render_jobs j JOIN (SELECT MAX(id) id FROM render_jobs "
+                                      "GROUP BY song_id, revision) m ON j.id=m.id").fetchall()
+        return {(r["song_id"], r["revision"]): dict(r) for r in rows}
+
+    def _cached(self, song_id: str, revision: int) -> bool:
+        with self._lock:
+            if self._peek_cache is None:
+                self._peek_cache = rendercache.RenderCache(self._conn, self.lib, **self._kw)
+            return self._peek_cache.peek(song_id, revision) is not None
+
+    def _why_not(self, song_id: str, revision: int) -> str | None:
+        """Why autorender should leave this revision alone, or None when it should render."""
+        if not autorender_enabled():
+            return "autorender is off"
+        last = self.latest(song_id, revision)
+        if last and last["state"] in OPEN:
+            return "already " + last["state"]
+        if self._cached(song_id, revision):
+            return "already rendered"
+        if last and last["state"] == "failed":
+            return "failed before: press Retry to render it again"
+        try:
+            song = json.loads((self.lib.revision_dir(song_id, revision) / "song.json").read_text())
+            if song.get("engine") == "tool":
+                self.lib.resolve_tool_song(song)      # every pinned input revision (and the tool) must exist
+        except (OSError, ValueError, libmod.LibraryError) as e:
+            return f"not renderable: {e}"
+        return None
+
+    def auto_submit(self, song_id: str, revision: int, requested_by: str = AUTO) -> dict:
+        """Submit a render for a revision that was just written. {"submitted": bool, "job" | "skipped"}."""
+        why = self._why_not(song_id, int(revision))
+        if why:
+            return {"submitted": False, "skipped": why}
+        return {"submitted": True, "job": self.submit(song_id, int(revision), requested_by)}
+
+    def backfill(self, limit: int = BACKFILL_MAX, log=print) -> dict:
+        """On boot: queue the current revision of every live song with no render, at most `limit` of them."""
+        if not autorender_enabled():
+            return {"enabled": False, "queued": [], "deferred": []}
+        todo = []
+        for sid in self.lib.song_ids():
+            meta = self.lib.meta(sid) or {}
+            if meta.get("deleted_at") or meta.get("archived") or not meta.get("current_revision"):
+                continue
+            rev = int(meta["current_revision"])
+            if self._why_not(sid, rev) is None:
+                todo.append((sid, rev))
+        queued = [{"song_id": s, "revision": r, "job_id": self.submit(s, r, AUTO_BACKFILL)["id"]} for s, r in todo[:limit]]
+        deferred = [{"song_id": s, "revision": r} for s, r in todo[limit:]]
+        out = {"enabled": True, "queued": queued, "deferred": deferred}
+        if queued or deferred:
+            text = (f"autorender backfill: queued {len(queued)} unrendered revision(s)"
+                    + (f"; {len(deferred)} more left for the next boot: " + ", ".join(f"{d['song_id']} r{d['revision']}" for d in deferred)
+                       if deferred else ""))
+            log(text)
+            with self._lock:
+                self._conn.execute("INSERT INTO activity(at,kind,song_id,revision,detail) VALUES (?,?,?,?,?)",
+                                   (time.time(), "autorender_backfill", None, None, json.dumps({"text": text}, sort_keys=True)))
+        return out
 
     def wait(self, job_id: int, timeout: float = 600.0) -> dict | None:
         end = time.time() + timeout

@@ -39,14 +39,24 @@ four seed songs. No mixer, DJ agent or streaming yet.
 Every engine child process runs inside bubblewrap (`dj/sandbox.py`): new user, mount, PID, network, IPC
 and UTS namespaces, no `/proc`, no `/data`, an empty environment, a read-only root with only `/usr`, `/etc`,
 `/opt/venv`, the assets and the Strudel harness bound in, and one writable directory, the render scratch.
-The song is copied into the scratch first, so an engine never sees the library. Limits: 300 s wall time,
-600 s CPU, 1 GB memory for the process tree (watchdog), 256 MB of output, 64 processes. A boot self-test
+The song is copied into the scratch first, so an engine never sees the library. Limits: 720 s wall time,
+900 s CPU, 1 GB memory for the process tree (watchdog), 256 MB of output, 64 processes. A boot self-test
 (`GET /sandbox/check`, the "DJ sandbox" doctor entry) runs hostile canaries through the same path; if it
 fails, only the image's seed songs may render (unsandboxed, as before) and everything else is refused with
 `sandbox unavailable`. `DJ_SANDBOX=off` exists for unit tests only.
 
 - `dj/renderjobs.py`: one sequential low-priority worker; a failed job keeps its reason and the limit hit; a
-  job running at restart is marked failed.
+  job running at restart is marked failed. A (song, revision) with a queued or running job is never queued twice.
+  The wall limit leaves room for a 200 s track: the slowest engine measured (Python, pretty_midi + FluidSynth +
+  Pedalboard) took 110.7 s for a 64 s song, about 1.7x real time, so a 200 s track needs about 350 s.
+- Autorender (app setting `autorender`, env `DJ_AUTORENDER`, default on): every song or revision the DJ writes
+  (`create_song`, including tool songs, and `add_revision`) is queued as `requested_by: auto` right after the write.
+  On start, the current revision of every live song with no render is queued as `auto:backfill`, at most 10 per
+  boot; the rest are listed in the log and the activity feed and picked up on the next boot. Skipped: a revision
+  with a queued/running job, a valid cached render for this toolchain, a failed job (a failure stays failed with
+  its reason until someone presses Retry), a tool song whose pinned tool or inputs are missing, and archived or
+  soft-deleted songs. A new tool revision renders nothing by itself (a tool has no audio); the tool song that pins
+  it does. The Library shows each revision as queued, rendering, rendered (checks passed) or failed (reason).
 - Music tools (`library/tools/<id>/revisions/<NNNN>/tool.py`): sandboxed Python programs, run only as the
   render of a song with `engine: "tool"` that pins the tool revision and its cleared inputs by hash.
 - `python -m dj.sandbox --hostile` (hostile fixtures), `python -m dj.sandboxdrill` (the image drill) and
