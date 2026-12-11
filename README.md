@@ -101,7 +101,8 @@ you accept that, and audit the Library.
   2. the song is not deleted, it is not already cleared, and it was never revoked under the current fingerprint (a revoke records the
      fingerprint; a revoke from before this feature blocks auto-clear for good);
   3. it is in scope;
-  4. engine `python`, `csound`, `strudel` or `scsynth`: provenance kind `original` or a CC0 licence, no
+  4. engine `python`, `csound`, `strudel` or `scsynth`: provenance kind `original` or a CC0 `licence` that the
+     author actually stated (`provenance.declared`, recorded by the DJ tools; a default is not a declaration), no
      `source_url`, and no known copyrighted title or artist (`KNOWN_WORKS`, whole words) in the title or metadata;
      engine `tool` (mixes, mashups): every pinned input revision is cleared right now. Any other engine: never.
 - Anything else stays pending; Library shows "needs manual clear" with the reason, and a pending count.

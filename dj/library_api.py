@@ -266,10 +266,11 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
             body = req.json()
             if not isinstance(body, dict):
                 return req.send_json(400, {"error": "expected an object"})
-            cur = autoclear.settings(lib)
             try:
-                autoclear.set_settings(lib, body.get("enabled", cur["enabled"]), body.get("scope", cur["scope"]), who,
-                                       body.get("note", ""))
+                with lib.lock():        # an omitted field keeps the latest committed value, not a stale read
+                    cur = autoclear.settings(lib)
+                    autoclear.set_settings(lib, body.get("enabled", cur["enabled"]), body.get("scope", cur["scope"]), who,
+                                           body.get("note", ""))
             except ValueError as e:
                 return req.send_json(400, {"error": str(e)})
         cfg, cache, pending = autoclear.settings(lib), rc(), 0

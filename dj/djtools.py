@@ -75,11 +75,15 @@ def _entry(engine: str, files: dict, entry) -> str:
     return found[0]
 
 
-def _provenance(p) -> dict:
+def _provenance(p, inherited: bool = False) -> dict:
+    """declared: which of kind / licence the caller actually supplied (auto-clear trusts only those, never a default).
+    An inherited provenance keeps the earlier revision's own list; one from before the list existed declares nothing."""
     if not isinstance(p, dict):
         p = {}
+    declared = ([f for f in (p.get("declared") or []) if f in ("kind", "licence")] if inherited
+                else [f for f in ("kind", "licence") if p.get(f) not in (None, "")])
     return {"kind": p.get("kind", "original"), "source_url": p.get("source_url"), "licence": p.get("licence", "CC0-1.0"),
-            "notes": str(p.get("notes", ""))[:1000]}
+            "notes": str(p.get("notes", ""))[:1000], "declared": declared}
 
 
 class DjTools:
@@ -211,7 +215,7 @@ class DjTools:
         doc = self._song_doc(m["engine"], song_id, title or m["title"], _entry(m["engine"], f, entry),
                              params if params is not None else cur.get("params", {}),
                              int(seed) if seed is not None else cur.get("seed", 0))
-        info = self.lib.add_revision(song_id, doc, f, caller.author, _provenance(provenance or cur.get("provenance")), note=note)
+        info = self.lib.add_revision(song_id, doc, f, caller.author, (_provenance(provenance) if provenance else _provenance(cur.get("provenance"), inherited=True)), note=note)
         return {"song_id": song_id, "revision": info["revision"], "source_sha256": info["source_sha256"], "cleared": False,
                 "render": self._autorender(song_id, info["revision"])}
 

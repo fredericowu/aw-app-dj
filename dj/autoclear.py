@@ -206,15 +206,17 @@ def evaluate(lib, rc, song_id: str, revision: int, cfg: dict | None = None, foun
     engine = song.get("engine")
     prov = info.get("provenance") or {}
     if engine in SOURCE_ENGINES:
-        licence = str(prov.get("licence") or prov.get("license") or song.get("licence") or song.get("license") or "").strip().lower()
-        if prov.get("kind") != "original" and licence not in CC0:
+        declared = prov.get("declared") if isinstance(prov.get("declared"), list) else []    # never trust a default
+        original = prov.get("kind") == "original" and "kind" in declared
+        licence = str(prov.get("licence") or "").strip().lower() if "licence" in declared else ""
+        if not original and licence not in CC0:
             return no(f"no originality declaration (provenance {prov.get('kind')!r}, licence {licence or 'none'!r})")
         if prov.get("source_url"):
             return no("provenance points at an external source")
         hit = known_work_in({k: v for k, v in song.items() if k not in ("seed", "params")}, prov, info.get("note") or "")
         if hit:
             return no(f"title or metadata names a known work or artist ({hit!r})")
-        rule = "original" if prov.get("kind") == "original" else "cc0"
+        rule = "original" if original else "cc0"
         return {"eligible": True, "rule": f"{engine}: {rule} declaration, no known work named, all checks passed"}
     if engine == "tool":
         try:
@@ -234,19 +236,22 @@ def on_render_done(lib, rc, job: dict | None, log=print) -> dict | None:
     """Called by RenderJobs after every job, with the worker's own cache. Clears the revision when evaluate() allows."""
     if not job or job.get("state") != "done":
         return None
-    cfg = settings(lib)
-    if not cfg["enabled"]:
+    if not settings(lib)["enabled"]:
         return None
     sid, rev = job["song_id"], int(job["revision"])
     found = rc.lookup(sid, rev)
     if found is None:
         return None
-    verdict = evaluate(lib, rc, sid, rev, cfg, found=found)
-    if not verdict["eligible"]:
-        return verdict
-    ev = lib.clear(sid, rev, ACTOR, note=verdict["rule"],
-                   extra={"rule": verdict["rule"], "render_job_id": job.get("id"), "fingerprint": rc.fingerprint,
-                          "render_sha256": (found.get("report") or {}).get("sha256"), "scope": cfg["scope"]})
+    # The switch, revokes and input clearances are re-read under the library lock, held through the append, so an
+    # operator's revoke or switch-off that lands meanwhile is either seen here or ordered after this clear.
+    with lib.lock():
+        cfg = settings(lib)
+        verdict = evaluate(lib, rc, sid, rev, cfg, found=found)
+        if not verdict["eligible"]:
+            return verdict
+        ev = lib.clear(sid, rev, ACTOR, note=verdict["rule"],
+                       extra={"rule": verdict["rule"], "render_job_id": job.get("id"), "fingerprint": rc.fingerprint,
+                              "render_sha256": (found.get("report") or {}).get("sha256"), "scope": cfg["scope"]})
     log(f"auto-clear: {sid} r{rev} cleared ({verdict['rule']}; job {job.get('id')})")
     return {**verdict, "event": ev}
 

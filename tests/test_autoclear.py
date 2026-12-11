@@ -15,6 +15,7 @@ from tests.test_library_api import call, who
 DJ = {"kind": "agent", "slug": "dj", "run_id": "r9"}
 CODER = {"kind": "agent", "slug": "coder", "run_id": "r1"}
 PERSON = {"kind": "user", "slug": "7"}
+DPROV = {**PROV, "declared": ["kind", "licence"]}      # what DjTools stores when the DJ states its provenance
 OTHER_FP = {**IMAGE_ID, "toolchain_sha256": "cd" * 32, "fingerprint": "cd" * 8}
 
 
@@ -54,7 +55,7 @@ def render(lib, jobs, sid, rev=1, image_id=IMAGE_ID, **rep):
     return jobs.run_one(cache(lib, image_id, **rep))
 
 
-def song(lib, sid, author=DJ, prov=PROV, **kw):
+def song(lib, sid, author=DJ, prov=DPROV, **kw):
     lib.create_song(song_json(sid, **kw), {"song.py": sid.encode()}, author, prov)
 
 
@@ -147,14 +148,14 @@ def test_dj_slug_follows_the_configured_agent_slug(lib, st, monkeypatch):
 @pytest.mark.parametrize("prov,ok", [
     ({"kind": "original", "licence": "CC0-1.0"}, True),
     ({"kind": "adapted", "licence": "CC0-1.0"}, True),
-    ({"kind": "adapted", "license": "cc0"}, True),
+    ({"kind": "adapted", "license": "cc0"}, False),       # only the "licence" DjTools stores counts as declared
     ({"kind": "adapted", "licence": "CC-BY-4.0"}, False),
     ({"kind": "external_ref", "licence": ""}, False),
     ({"kind": "original", "licence": "CC0-1.0", "source_url": "https://example.org/x"}, False),
 ])
 def test_originality_declaration_is_required(lib, st, prov, ok):
     on(lib)
-    song(lib, "s1", prov={"source_url": None, "notes": "", **prov})
+    song(lib, "s1", prov={"source_url": None, "notes": "", **prov, "declared": [k for k in ("kind", "licence") if k in prov]})
     render(lib, st, "s1")
     assert lib.is_cleared("s1", 1) is ok
 
@@ -171,7 +172,7 @@ def test_a_known_title_or_artist_in_title_or_metadata_stays_pending(lib, st, fie
 
 def test_known_work_in_provenance_notes_stays_pending_and_words_inside_words_do_not_match(lib, st):
     on(lib)
-    song(lib, "s1", prov={**PROV, "notes": "inspired by Radiohead"})
+    song(lib, "s1", prov={**DPROV, "notes": "inspired by Radiohead"})
     song(lib, "s2", title="Princess of Queensland")         # 'prince' and 'queen' only inside other words
     render(lib, st, "s1")
     render(lib, st, "s2")
@@ -194,7 +195,7 @@ def test_tool_song_needs_every_input_cleared_now(lib, st):
     lib.create_tool("mix", "Mix", b"print(1)\n", DJ)
     mk = lambda sid: lib.create_tool_song({"id": sid, "title": sid, "seed": 3}, {"id": "mix", "revision": 1},
                                           [{"song_id": "in1", "revision": 1}, {"song_id": "in2", "revision": 1}], {}, DJ,
-                                          {"kind": "adapted", "licence": ""})
+                                          {"kind": "adapted", "licence": "", "declared": ["kind"]})
     on(lib)
     mk("t1")
     render(lib, st, "t1")
@@ -340,3 +341,84 @@ def test_a_deleted_song_is_never_auto_cleared(lib, st):
     render(lib, st, "s1")
     assert not lib.is_cleared("s1", 1)
     assert autoclear.evaluate(lib, cache(lib), "s1", 1)["reason"] == "the song is deleted"
+
+
+# -- review round 1 regressions -----------------------------------------------------------------------------------
+def test_dj_defaults_are_not_a_declaration_only_a_stated_provenance_is(lib, st):
+    on(lib)
+    tools = DjTools(lib, None, st, None)
+    c = Caller("dj", "r1")
+    bare = tools.create_song(c, engine="python", title="Bare", files={"song.py": "x"})           # no provenance given
+    said = tools.create_song(c, engine="python", title="Said", files={"song.py": "y"}, provenance={"kind": "original"})
+    assert lib.revision_info(bare["song_id"], 1)["provenance"]["declared"] == []
+    st.run_one(cache(lib)), st.run_one(cache(lib))
+    assert not lib.is_cleared(bare["song_id"], 1) and lib.is_cleared(said["song_id"], 1)
+    assert "no originality declaration" in autoclear.evaluate(lib, cache(lib), bare["song_id"], 1)["reason"]
+    tools.add_revision(c, said["song_id"], files={"song.py": "z"})                                 # inherits the stated one
+    assert lib.revision_info(said["song_id"], 2)["provenance"]["declared"] == ["kind"]
+    tools.add_revision(c, bare["song_id"], files={"song.py": "w"}, provenance={"declared": ["kind"]})   # cannot be faked
+    assert lib.revision_info(bare["song_id"], 2)["provenance"]["declared"] == []
+
+
+def test_a_record_from_before_the_declared_list_needs_a_manual_clear(lib, st):
+    on(lib)
+    song(lib, "old", prov=PROV)                                                                   # no "declared" at all
+    render(lib, st, "old")
+    assert not lib.is_cleared("old", 1)
+
+
+def test_a_revoke_and_switch_off_racing_the_worker_wins(lib, st, monkeypatch):
+    """The worker found the revision eligible; the operator revokes and turns auto-clear off before it appends."""
+    on(lib)
+    song(lib, "s1")
+    lib.clear("s1", 1, "user:7")                     # cleared by a person, then revoked mid-decision below
+    real = autoclear.evaluate
+    done = threading.Event()
+
+    def racing(lib_, rc_, sid, rev, cfg=None, **kw):
+        v = real(lib_, rc_, sid, rev, cfg, **kw)
+        if sid == "s1" and not done.is_set():
+            def operator():
+                lib_.revoke(sid, rev, "user:7", extra={"fingerprint": rc_.fingerprint})
+                autoclear.set_settings(lib_, False, "dj", "user:7")
+                done.set()
+            threading.Thread(target=operator, daemon=True).start()
+            done.wait(0.5)                           # old code: the operator finishes here, before the append
+        return v
+    lib.revoke("s1", 1, "user:7", extra={"fingerprint": OTHER_FP["fingerprint"]})   # an old revoke: still eligible now
+    monkeypatch.setattr(autoclear, "evaluate", racing)
+    render(lib, st, "s1")
+    done.wait(5)
+    assert lib.clearance_events("s1")[-1]["action"] == "revoke" and not lib.is_cleared("s1", 1)
+    assert autoclear.settings(lib)["enabled"] is False
+
+
+def test_a_scope_change_does_not_resurrect_a_concurrent_switch_off(lib, monkeypatch):
+    on(lib)
+    real, done, threads = autoclear.settings, threading.Event(), []
+
+    def racing(lib_):
+        cur = real(lib_)
+        if not done.is_set():
+            done.set()
+            t = threading.Thread(target=lambda: autoclear.set_settings(lib_, False, "dj", "user:8"), daemon=True)
+            threads.append(t)
+            t.start()
+            t.join(0.5)                              # old code: the switch-off lands between the read and the append
+        return cur
+    monkeypatch.setattr(autoclear, "settings", racing)
+    rc = cache(lib)
+
+    class Req:
+        method, identity = "POST", "7"
+        def json(self): return {"scope": "all"}
+        def send_json(self, code, doc, headers=None): self.out = (code, doc)
+    r = httpapi.Router()
+    library_api.register(r, lambda: lib, lambda: type("S", (), {"rc": rc})(), lambda: None)
+    handler = r.exact[("POST", "/library/auto-clear")]
+    req = Req()
+    handler(req)
+    threads[0].join(5)
+    monkeypatch.setattr(autoclear, "settings", real)
+    assert req.out[0] == 200 and [h["by"] for h in autoclear.history(lib)][-1] == "user:8"
+    assert autoclear.settings(lib)["enabled"] is False
