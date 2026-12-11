@@ -26,7 +26,7 @@
   var body = document.body;
   if (CFG.calm) body.classList.add("calm");
   if (!CFG.chrome) body.classList.add("nochrome");
-  if (CFG.transparent) body.classList.add("transparent");
+  if (CFG.transparent) { body.classList.add("transparent"); document.documentElement.classList.add("transparent"); }
 
   var ENGINES = { csound: "Csound", python: "Python", strudel: "Strudel", scsynth: "SuperCollider", tool: "DJ tool" };
   function engineName(e) { return ENGINES[e] || (e ? e.charAt(0).toUpperCase() + e.slice(1) : ""); }
