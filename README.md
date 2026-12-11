@@ -15,7 +15,7 @@ four seed songs. No mixer, DJ agent or streaming yet.
 - **Songs** (`songs/<id>/song.json` + source): Neon Rain (Csound, the reference)
   and three originals: Dotted Lanterns (Python), Glass Tide (Strudel), Copper
   Wire (scsynth). All 96 BPM, A minor, uncleared (clearance lives in the library, not the song).
-- **Checks** (`dj/checks.py`): 55-65 s, not silent, zero clipped samples, peak at
+- **Checks** (`dj/checks.py`): 55-200 s (one to about three minutes), not silent, zero clipped samples, peak at
   or below -1 dBFS, integrated loudness -16 LUFS +/- 1 LU for every track.
 - **Image**: `docker build -f container/Dockerfile .` (context = repo root). The
   last build stage renders every song with the network disabled and runs the
