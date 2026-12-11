@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 STRUDEL_HARNESS = ROOT / "strudel-harness"
 SC_PLUGINS = "/usr/lib/SuperCollider/plugins"
 ENGINE_TIMEOUT_S = 900
+DEFAULT_STRUDEL_SECONDS = 180      # create_song stores this on a new strudel song that omits params.seconds;
+                                   # the 60 s render fallback stays so stored (maybe cleared) revisions keep their length
 
 
 class EngineError(RuntimeError):

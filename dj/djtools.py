@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dj import library as libmod
+from dj.engines import DEFAULT_STRUDEL_SECONDS
 
 MAX_FILES_BYTES = 512 * 1024
 MAX_SOURCE_BYTES = 256 * 1024
@@ -185,6 +186,8 @@ class DjTools:
                                              caller.author, prov, note=note)
         else:
             f = _files(files)
+            if engine == "strudel":     # persisted, so the render fallback never changes a stored revision's length
+                params = {"seconds": DEFAULT_STRUDEL_SECONDS, **(params or {})}
             info = self.lib.create_song(self._song_doc(engine, sid, title, _entry(engine, f, entry), params, seed), f,
                                         caller.author, prov, note=note)
         auto = self._autorender(sid, info["revision"])
