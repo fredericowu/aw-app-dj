@@ -400,8 +400,15 @@ def test_the_dj_prompt_defaults_to_three_minutes_with_an_arrangement_and_keeps_t
     assert "one and three minutes" not in text
 
 
-def test_a_strudel_song_without_seconds_renders_three_minutes(tmp_path, monkeypatch):
+def test_a_new_strudel_song_stores_three_minutes_and_stored_revisions_keep_their_length(tools, tmp_path, monkeypatch):
     from dj import engines
+    r = tools.create_song(CALLER, "strudel", "Long Tide", {"song.js": "note('a')"}, params={"cps": 0.5})
+    assert tools.lib.revision_info(r["song_id"], r["revision"])["params"] == {"seconds": 180, "cps": 0.5}
+    r2 = tools.create_song(CALLER, "strudel", "Short Tide", {"song.js": "note('a')"}, params={"seconds": 70})
+    assert tools.lib.revision_info(r2["song_id"], r2["revision"])["params"] == {"seconds": 70}
+    r3 = tools.create_song(CALLER, "python", "Not Strudel", {"song.py": "1"})
+    assert "seconds" not in (tools.lib.revision_info(r3["song_id"], r3["revision"])["params"] or {})
+    # a revision stored without seconds (made before this default, maybe already cleared) still renders 60 s
     seen = {}
 
     def fake_run(cmd, work, name, assets=None):
@@ -410,10 +417,6 @@ def test_a_strudel_song_without_seconds_renders_three_minutes(tmp_path, monkeypa
         return ""
 
     monkeypatch.setattr(engines, "_run", fake_run)
-    song = {"entry": "song.js", "seed": 1, "params": {"cps": 0.5}}
-    engines.strudel(song, tmp_path, tmp_path, tmp_path)
-    assert seen["cmd"][4] == "180"
-    engines.strudel({**song, "params": {"seconds": 60}}, tmp_path, tmp_path, tmp_path)
-    assert seen["cmd"][4] == "60"                      # an explicit seconds (Glass Tide) is kept
-    harness = (ROOT / "strudel-harness/render.mjs").read_text()
-    assert "seconds = '180'" in harness
+    engines.strudel({"entry": "song.js", "seed": 1, "params": {"cps": 0.5}}, tmp_path, tmp_path, tmp_path)
+    assert seen["cmd"][4] == "60"
+    assert "seconds = '60'" in (ROOT / "strudel-harness/render.mjs").read_text()

@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 STRUDEL_HARNESS = ROOT / "strudel-harness"
 SC_PLUGINS = "/usr/lib/SuperCollider/plugins"
 ENGINE_TIMEOUT_S = 900
-DEFAULT_STRUDEL_SECONDS = 180      # a strudel song with no params.seconds renders about three minutes
+DEFAULT_STRUDEL_SECONDS = 180      # create_song stores this on a new strudel song that omits params.seconds;
+                                   # the 60 s render fallback stays so stored (maybe cleared) revisions keep their length
 
 
 class EngineError(RuntimeError):
@@ -116,7 +117,7 @@ def strudel(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
     raw = work / "raw.wav"
     p = song.get("params", {})
     log = _run(["node", str(STRUDEL_HARNESS / "render.mjs"), str(song_dir / song["entry"]), str(raw),
-                str(p.get("seconds", DEFAULT_STRUDEL_SECONDS)), str(p.get("cps", 0.4)), str(song["seed"])], work, "strudel", assets)
+                str(p.get("seconds", 60)), str(p.get("cps", 0.4)), str(song["seed"])], work, "strudel", assets)
     if not raw.exists():
         raise EngineError("strudel wrote no output")
     return raw

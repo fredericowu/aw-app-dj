@@ -5,7 +5,7 @@
 // error fails the render.
 import { readFileSync, writeFileSync } from 'node:fs';
 import * as wa from 'node-web-audio-api';
-const [, , compPath, outPath, seconds = '180', cps = '0.4', seed = '1'] = process.argv;
+const [, , compPath, outPath, seconds = '60', cps = '0.4', seed = '1'] = process.argv;
 // Deterministic: a seeded PRNG replaces Math.random (noise buffers, reverb impulses) so repeated renders agree.
 let _s = Number(seed) | 0 || 0x9e3779b9;
 Math.random = () => { _s |= 0; _s = (_s + 0x6d2b79f5) | 0; let t = Math.imul(_s ^ (_s >>> 15), 1 | _s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
