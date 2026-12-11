@@ -18,10 +18,16 @@ def state():
     nxt = [dict(t, eta=t["start"]) for t in tl if t["start"] > now]
     q = [{"title": "Dotted Lanterns", "engine": "python", "bpm": 96.0, "key": "A minor", "by": "Studio"},
          {"title": ("Midnight Mashup: " + "Very Long Name " * 8) if LONG else "Midnight Mashup", "engine": "tool", "by": "DJ"},
-         {"title": "Copper Wire (Extended)", "engine": "scsynth", "bpm": 96.0, "by": "Studio"}]
+         {"title": "Copper Wire (Extended)", "engine": "scsynth", "bpm": 96.0, "by": "Studio"},
+         {"title": "Lantern Dub", "engine": "python", "bpm": 90.0, "by": "DJ"},
+         {"title": "Tidal Lights", "engine": "strudel", "bpm": 120.0, "key": "C major", "by": "Studio"}]
     rq = [{"text": "mix neon rain and glass tide, this is f****** great [link]", "kind": "mashup", "status": "In the studio", "at": T0 - 30},
-          {"text": "Play something chill with lofi drums for the morning", "kind": "song", "status": "Queued", "at": T0 - 100}]
+          {"text": "Play something chill with lofi drums for the morning", "kind": "song", "status": "Queued", "at": T0 - 100},
+          {"text": "A slower take on copper wire for the evening", "kind": "mix", "status": "Done", "at": T0 - 300},
+          {"text": "Something with strings and a big drop", "kind": "song", "status": "Done", "at": T0 - 400},
+          {"text": "Anything in A minor please", "kind": "other", "status": "Done", "at": T0 - 500}]
     if now > T0 + 4:
+        rq = rq[:4]
         rq.insert(0, {"text": "A happy chiptune for the office rooftop party", "kind": "song", "status": "Queued", "at": T0 + 4})
     return {"station": "Radio Agents FM", "server_time": now, "on_air": True, "state": "on_air", "timeline": tl,
             "up_next": (nxt + q)[:5], "history": [{"title": "Copper Wire", "engine": "scsynth"}, {"title": "Dotted Lanterns", "engine": "python"},

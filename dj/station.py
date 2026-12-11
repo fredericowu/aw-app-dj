@@ -370,12 +370,14 @@ class Station:
                  "queue_id": r["queue_id"], "detail": json.loads(r["detail"] or "{}")} for r in rows]
 
     def played(self, limit: int = 10) -> list:
-        """The most recently aired timeline rows, newest first, with station-clock times (for the on-air view)."""
-        with self.api_lock:
-            rows = self._api().execute("SELECT song_id, revision, title, engine, start_sample, end_sample FROM timeline "
-                                       "WHERE played=1 ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
-        return [{"song_id": r["song_id"], "revision": r["revision"], "title": r["title"], "engine": r["engine"],
-                 "start": self.epoch_of(r["start_sample"]), "end": self.epoch_of(r["end_sample"])} for r in rows]
+        """The most recent completed plays, newest first (for the on-air view). Read from the play history, which
+        holds only tracks that aired to their end, with wall-clock times; not the timeline, whose rows a restart
+        marks played without airing and whose sample offsets belong to an earlier encoder clock."""
+        out = []
+        for h in self.lib.recent_plays(int(limit)):
+            meta = (self.lib.meta(h["song_id"]) or {}) if h.get("song_id") else {}
+            out.append(dict(h, title=meta.get("title"), engine=meta.get("engine")))
+        return out
 
     # -- restart ---------------------------------------------------------------
     def resume(self) -> dict | None:

@@ -143,7 +143,26 @@ def test_endpoint_never_returns_an_error(lib):
         def send_json(self, code, body, headers=None):
             sent.update(code=code, body=body)
     r.find("GET", "/onair/state")[0](Req())
-    assert sent["code"] == 200 and sent["body"]["state"] == "tuning" and "locked" not in json.dumps(sent["body"])
+    # non-2xx: the page keeps its last good state and backs off instead of showing an empty OFF AIR screen
+    assert sent["code"] == 503 and sent["body"] == {"state": "tuning"}
+
+
+def test_page_keeps_its_last_state_on_a_failed_poll():
+    js = (ROOT / "container" / "ui" / "onair" / "onair.js").read_text()
+    assert 'if (!r.ok) throw new Error("http")' in js and "S.data = d" in js
+
+
+def test_history_after_a_restart_lists_only_completed_plays(env):  # noqa: F811
+    lib, conn, rc = env
+    add(lib, rc, "a")
+    st = station.Station(lib, conn, Sink(), rc=rc)
+    run(st, 3)                                     # committed and locked, nothing has aired to its end
+    assert st.entries and lib.recent_plays(5) == []
+    st2 = station.Station(lib, conn, Sink(anchor=1_800_000_500.0), rc=rc)
+    st2.resume()                                   # marks the old timeline rows played without airing them
+    assert st2.played(5) == []
+    s = onair.OnAir(lambda: lib, lambda: st2, lambda: None).state()
+    assert s["history"] == []
 
 
 def test_with_a_real_station(env):  # noqa: F811

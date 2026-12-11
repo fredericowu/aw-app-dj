@@ -1,4 +1,6 @@
 import subprocess, sys, time, json
+from pathlib import Path
+HERE = Path(__file__).resolve().parent
 from playwright.sync_api import sync_playwright
 UI, OUT = sys.argv[1], sys.argv[2]
 EXE = "/opt/aw-workspace/.aw-workspace/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell"
@@ -10,12 +12,16 @@ CHECK = """() => { const r = {}; const vw = innerWidth, vh = innerHeight;
     if (e.scrollWidth > e.clientWidth + 1) r.overflow.push(id + ':w'); }
   for (const sel of ['.now','.side','.history','.panel']) document.querySelectorAll(sel).forEach((e,i)=>{ const b=e.getBoundingClientRect();
     if (b.right > st.right + 1 || b.bottom > st.bottom + 1) r.overflow.push(sel+i); });
+  r.clipped_rows = [];
+  for (const id of ['next','requests']) { const ul = document.getElementById(id), pb = ul.closest('.panel').getBoundingClientRect();
+    const lis = [...ul.children].filter(li => !li.classList.contains('out')); r[id + '_rows'] = lis.length;
+    lis.forEach((li, i) => { const b = li.getBoundingClientRect(); if (b.bottom > pb.bottom + 0.5 || b.right > pb.right + 0.5) r.clipped_rows.push(id + i); }); }
   r.doc_scroll = document.documentElement.scrollWidth > vw || document.documentElement.scrollHeight > vh;
   r.title = document.getElementById('title').textContent; r.buttons = document.querySelectorAll('button,input,form,select,textarea').length;
   return r; }"""
 res = {}
 for mode, port in (("normal", 8765), ("long", 8766)):
-    srv = subprocess.Popen([sys.executable, "/opt/aw-workspace/.tmp/onairview/harness.py", UI, mode, str(port)])
+    srv = subprocess.Popen([sys.executable, str(HERE / "harness.py"), UI, mode, str(port)])
     time.sleep(2.5)
     try:
         with sync_playwright() as p:
@@ -38,3 +44,5 @@ for mode, port in (("normal", 8765), ("long", 8766)):
     finally:
         srv.kill()
 print(json.dumps(res, indent=1))
+bad = {k: v for k, v in res.items() if not v["stage_fits"] or v["overflow"] or v["clipped_rows"] or v["errors"] or v["methods"] != ["GET"]}
+sys.exit(1 if bad else 0)

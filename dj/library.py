@@ -18,6 +18,7 @@ write goes through this module under an flock on <data>/locks/library.lock.
 """
 from __future__ import annotations
 
+import calendar
 import contextlib
 import fcntl
 import hashlib
@@ -496,6 +497,28 @@ class Library:
         out = []
         for p in sorted((self.root / "history").glob("*.jsonl")):
             out += [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+        return out
+
+    def recent_plays(self, limit: int = 10) -> list[dict]:
+        """The newest completed plays first, with epoch times. Reads the newest month files only as far as needed."""
+        def epoch(v):
+            try:
+                return float(calendar.timegm(time.strptime(v, "%Y-%m-%dT%H:%M:%SZ"))) if v else None
+            except (TypeError, ValueError):
+                return None
+        out: list[dict] = []
+        for p in sorted((self.root / "history").glob("*.jsonl"), reverse=True):
+            for x in reversed(p.read_text().splitlines()):
+                if not x.strip():
+                    continue
+                try:
+                    h = json.loads(x)
+                except ValueError:
+                    continue
+                out.append({"song_id": h.get("song_id"), "revision": h.get("revision"),
+                            "start": epoch(h.get("started_at")), "end": epoch(h.get("ended_at"))})
+                if len(out) >= limit:
+                    return out
         return out
 
     def save_note(self, session: str, text: str) -> None:

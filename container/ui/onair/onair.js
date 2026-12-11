@@ -183,7 +183,7 @@
     syncList($("requests"), rqs, function (r) { return String(r.at); }, function (r) {
       var li = el("li"); var m = el("div", "li-main");
       m.appendChild(el("div", "li-title", "“" + r.text + "”"));
-      m.appendChild(el("div", "li-sub", r.kind === "other" ? "request" : r.kind)); li.appendChild(m);
+      li.appendChild(el("span", "kind", r.kind === "other" ? "ask" : r.kind)); li.appendChild(m);
       li.appendChild(el("span", "badge " + r.status.split(" ")[0], r.status));
       return li;
     });
@@ -249,8 +249,11 @@
       else if (Date.now() - this.lastMove > 12000) { this.live = false; this.lastMove = Date.now(); this.restart(); }
     },
     programDate: function () {
-      if (!this.live || !this.hls || !this.hls.playingDate) return null;
-      return this.hls.playingDate.getTime() / 1000;
+      if (!this.live) return null;
+      if (this.hls) return this.hls.playingDate ? this.hls.playingDate.getTime() / 1000 : null;
+      // native HLS (Safari): EXT-X-PROGRAM-DATE-TIME of the stream start plus the media position
+      var sd = this.el.getStartDate ? this.el.getStartDate() : null, t0 = sd ? sd.getTime() : NaN;
+      return isFinite(t0) && t0 > 0 ? t0 / 1000 + this.el.currentTime : null;
     },
     // true when the analyser carries real signal (context running and not silent)
     sample: function () {

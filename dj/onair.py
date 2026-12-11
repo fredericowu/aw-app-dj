@@ -192,9 +192,10 @@ def register(router, onair: OnAir) -> None:
     def state(req):
         try:
             body = onair.state()
-        except Exception:                       # never a stack trace or a raw error on a broadcast
-            body = {"station": STATION_NAME, "server_time": round(time.time(), 3), "on_air": False, "state": "tuning",
-                    "timeline": [], "up_next": [], "history": [], "requests": []}
+        except Exception:
+            # Never a stack trace or a raw error on a broadcast; a non-2xx keeps the page on its last good state
+            # (it shows "tuning..." and backs off) instead of replacing it with an empty OFF AIR screen.
+            return req.send_json(503, {"state": "tuning"}, {"Cache-Control": "no-cache"})
         req.send_json(200, body, {"Cache-Control": "no-cache"})
 
     router.add(("GET", "HEAD"), "/onair/state", state)
