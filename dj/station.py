@@ -437,7 +437,14 @@ class Station:
                 self._activity("load_failed", sid, rev, detail={"error": str(e)})
                 item = self._after_failed(item)
                 continue
-            self._commit(source, qrow, sid, rev, pcm, xf)
+            with self.api_lock:                     # delete_song holds this across its check: commit and delete never interleave
+                if self.lib.is_deleted(sid):
+                    self._activity("skipped_deleted", sid, rev, qrow["id"] if qrow else None)
+                    if qrow:
+                        self._set_state(qrow["id"], "dropped", "song deleted before it aired")
+                    item = self._after_failed(item)
+                    continue
+                self._commit(source, qrow, sid, rev, pcm, xf)
             self.standby_reason = ""
             return
         self._retry_at = now + RETRY_S

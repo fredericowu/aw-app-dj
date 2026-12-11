@@ -64,10 +64,20 @@ def purge(lib: libmod.Library, older_than_days: float = RETENTION_DAYS, apply: b
         raise ValueError("older_than_days must not be negative")
     due, blocked, purged = [], [], []
     old = [r for r in deleted(lib, now) if r["age_days"] >= older_than_days]
-    going = {r["song_id"] for r in old}
-    for r in old:               # a pin from a song purged in the same run does not block
-        deps = [d for d in dependents(lib, r["song_id"]) if d not in going]
-        (blocked if deps else due).append({**r, "blocked_by": deps} if deps else r)
+    deps = {r["song_id"]: dependents(lib, r["song_id"]) for r in old}
+    going = set(deps)
+    changed = True
+    while changed:              # a pin from a song purged in the same run does not block; one kept (blocked) does
+        changed = False
+        for sid in sorted(going):
+            if any(d not in going for d in deps[sid]):
+                going.discard(sid)
+                changed = True
+    for r in old:
+        if r["song_id"] in going:
+            due.append(r)
+        else:
+            blocked.append({**r, "blocked_by": [d for d in deps[r["song_id"]] if d not in going]})
     if apply:
         with lib.lock():
             for r in due:

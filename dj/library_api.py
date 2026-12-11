@@ -218,6 +218,8 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         if got is None:
             return
         sid, rev, _ = got
+        if get_lib().is_deleted(sid):
+            return req.send_json(409, {"error": "deleted", "detail": f"{sid} is deleted: restore it before rendering"})
         jobs = get_jobs() if get_jobs else None
         if jobs is None:
             return req.send_json(503, {"error": "render jobs not running"})

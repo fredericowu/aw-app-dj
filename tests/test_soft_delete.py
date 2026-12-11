@@ -301,3 +301,69 @@ def test_cli_list_restore_and_purge_dry_run(env, capsys):
     capsys.readouterr()
     assert not lib.is_deleted("a") and lib.meta("a")["deletion_log"][-1]["by"] == "cli:fred"
     assert trash.main(data + ["restore", "a"]) == 1
+
+
+# -- review round 1 ------------------------------------------------------------------------------
+def test_purge_keeps_the_input_of_a_mashup_kept_because_a_live_one_pins_it(env):
+    lib, conn, rc, st = env
+    lib.create_tool("mix", "Mix", b"print(1)\n", AUTHOR)
+    for sid, inp in (("t1", "a"), ("t2", "t1")):
+        if not lib.is_cleared(inp, 1):
+            lib.clear(inp, 1, "t")
+        lib.create_tool_song({"id": sid, "title": sid, "seed": 1}, {"id": "mix", "revision": 1},
+                             [{"song_id": inp, "revision": 1}], {}, AUTHOR, PROV)
+    st.delete_song("a", "user:7")
+    st.delete_song("t1", "user:7")                 # t2 (live) pins t1, t1 pins a: both must stay
+    r = trash.purge(lib, older_than_days=0, apply=True, conn=conn, now=time.time() + 5)
+    assert r["due"] == [] and r["purged"] == []
+    assert {x["song_id"]: x["blocked_by"] for x in r["blocked"]} == {"a": ["t1"], "t1": ["t2"]}
+    assert lib.song_dir("a").is_dir() and lib.song_dir("t1").is_dir()
+    lib.resolve_tool_song(json.loads((lib.revision_dir("t1", 1) / "song.json").read_text()))
+
+
+def test_a_delete_between_selection_and_commit_wins_and_the_song_never_airs(env):
+    lib, conn, rc, st = env
+    lib.soft_delete("b", "x")
+    lib.soft_delete("c", "x")                       # only "a" is airable
+    st._refresh(0.0)
+    lib.restore("b", "x"); lib.restore("c", "x")
+    results, real_load = [], st._load
+
+    def load_then_delete(path):                    # rotation picked "a"; an operator deletes it during the load
+        t = threading.Thread(target=lambda: results.append(st.delete_song("a", "user:7")))
+        t.start()
+        t.join(5)
+        return real_load(path)
+    st._load = load_then_delete
+    st._commit_if_due(1.0)
+    st._load = real_load
+    assert results and results[0][0] == 200
+    assert all(e["song_id"] != "a" for e in st.entries)
+    assert any(e["kind"] == "skipped_deleted" and e["song_id"] == "a" for e in st.activity_since(0))
+
+
+def test_render_of_a_deleted_song_is_refused_on_submit_and_when_the_job_starts(env):
+    from dj import renderjobs
+    lib, conn, rc, st = env
+    jobs = renderjobs.RenderJobs(lib, lib.data / "station.db", image_id=IMAGE_ID, render_fn=WavRender(5))
+    router = httpapi.Router()
+    library_api.register(router, lambda: lib, lambda: st, lambda: jobs)
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(s): router.dispatch(s, "POST")
+        def log_message(s, *a): pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{httpd.server_port}/api/apps/dj"
+        job = call(base + "/library/songs/b/revisions/1/render", "POST", sub="7")
+        assert job[0] == 201
+        st.delete_song("a", "user:7")
+        code, out = call(base + "/library/songs/a/revisions/1/render", "POST", sub="7")
+        assert code == 409 and out["error"] == "deleted"
+        st.delete_song("b", "user:7")              # deleted after it was submitted
+        done = jobs.run_one(rc)
+        assert done["state"] == "failed" and "deleted" in done["reason"]
+    finally:
+        httpd.shutdown()
