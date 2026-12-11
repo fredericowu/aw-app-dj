@@ -176,8 +176,12 @@ class DjTools:
             f = _files(files)
             info = self.lib.create_song(self._song_doc(engine, sid, title, _entry(engine, f, entry), params, seed), f,
                                         caller.author, prov, note=note)
+        auto = self._autorender(sid, info["revision"])
         return {"song_id": sid, "revision": info["revision"], "source_sha256": info["source_sha256"], "cleared": False,
-                "next": "render it with render(song_id, revision); an operator clears it in Library before it can air"}
+                "render": auto,
+                "next": ("a render job was queued automatically: wait_render(job_id) for the checks"
+                         if auto.get("submitted") else "render it with render(song_id, revision)")
+                        + "; an operator clears it in Library before it can air"}
 
     def add_revision(self, caller: Caller, song_id: str, files: dict[str, str], params: dict | None = None,
                      seed: int | None = None, provenance: dict | None = None, note: str = "", title: str | None = None,
@@ -194,7 +198,15 @@ class DjTools:
                              params if params is not None else cur.get("params", {}),
                              int(seed) if seed is not None else cur.get("seed", 0))
         info = self.lib.add_revision(song_id, doc, f, caller.author, _provenance(provenance or cur.get("provenance")), note=note)
-        return {"song_id": song_id, "revision": info["revision"], "source_sha256": info["source_sha256"], "cleared": False}
+        return {"song_id": song_id, "revision": info["revision"], "source_sha256": info["source_sha256"], "cleared": False,
+                "render": self._autorender(song_id, info["revision"])}
+
+    def _autorender(self, song_id: str, revision: int) -> dict:
+        """Queue the render of a revision that was just written (see renderjobs.auto_submit). Never fails the write."""
+        try:
+            return self.jobs.auto_submit(song_id, int(revision))
+        except Exception as e:      # the song is already saved; a render can still be started by hand
+            return {"submitted": False, "skipped": f"{type(e).__name__}: {e}"}
 
     def list_tools(self, caller: Caller) -> dict:
         """Stored music tools with their current revision."""
@@ -224,7 +236,8 @@ class DjTools:
 
     def add_tool_revision(self, caller: Caller, tool_id: str, source: str, title: str | None = None,
                           description: str = "", note: str = "") -> dict:
-        """A new revision of a tool. Songs already made keep the revision they pinned."""
+        """A new revision of a tool. Songs already made keep the revision they pinned. A tool has no audio of its
+        own: nothing renders until a tool song uses this revision (that song is then rendered automatically)."""
         if not isinstance(source, str) or len(source.encode()) > MAX_SOURCE_BYTES:
             raise ValueError("source must be text under 256 KB")
         info = self.lib.add_tool_revision(tool_id, source.encode(), caller.author, title, description, note)

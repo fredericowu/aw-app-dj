@@ -23,7 +23,26 @@ def operator(req) -> str | None:
     return None if sub in NOT_A_PERSON or len(sub) > 200 else f"user:{sub}"
 
 
-def _revision_row(lib, rc, sid: str, rev: int, events: list) -> dict:
+def render_state(cached: dict | None, job: dict | None) -> dict:
+    """One state per revision for the Library: queued, running, rendered (checks passed: only a passing render is
+    cached), failed (with the reason and the limit that stopped it) or none."""
+    if job and job["state"] in ("queued", "running"):
+        state = job["state"]
+    elif cached is not None:
+        state = "rendered"
+    elif job and job["state"] == "failed":
+        state = "failed"
+    else:
+        state = "none"
+    out = {"state": state, "job_id": job["id"] if job else None, "requested_by": job.get("requested_by") if job else None}
+    if state == "failed":
+        out.update(reason=job.get("reason"), limit_hit=job.get("limit_hit"))
+    if cached is not None:
+        out["checks"] = {"pass": True, "duration_s": cached.get("duration_s"), "loudness_lufs": cached.get("loudness_lufs")}
+    return out
+
+
+def _revision_row(lib, rc, sid: str, rev: int, events: list, job: dict | None = None) -> dict:
     info = lib.revision_info(sid, rev) or {}
     cached = rc.peek(sid, rev) if rc is not None else None
     evs = [e for e in events if e["revision"] == rev]
@@ -34,7 +53,8 @@ def _revision_row(lib, rc, sid: str, rev: int, events: list) -> dict:
             "cleared": cleared, "cleared_by": last["by"] if cleared and last else None,
             "cleared_at": last["at"] if cleared and last else None,
             "revoked": bool(last and last["action"] == "revoke"),
-            "rendered": cached is not None, "duration_s": cached.get("duration_s") if cached else None}
+            "rendered": cached is not None, "duration_s": cached.get("duration_s") if cached else None,
+            "render": render_state(cached, job)}
 
 
 def register(router, get_lib, get_station, get_jobs=None) -> None:
@@ -60,13 +80,15 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
 
     def songs(req):
         lib, cache = get_lib(), rc()
+        jobs = get_jobs() if get_jobs else None
+        latest = jobs.latest_all() if jobs is not None else {}
         out = []
         for sid in lib.song_ids():
             meta = lib.meta(sid) or {}
             events = lib.clearance_events(sid)
             out.append({"id": sid, "title": meta.get("title"), "engine": meta.get("engine"),
                         "archived": bool(meta.get("archived")), "current_revision": meta.get("current_revision"),
-                        "revisions": [_revision_row(lib, cache, sid, r, events) for r in lib.revisions(sid)]})
+                        "revisions": [_revision_row(lib, cache, sid, r, events, latest.get((sid, r))) for r in lib.revisions(sid)]})
         req.send_json(200, {"songs": out}, {"Cache-Control": "no-cache"})
 
     def files_of(d) -> list[dict]:
@@ -95,9 +117,11 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         d = lib.revision_dir(sid, rev)
         events = lib.clearance_events(sid)
         cached = cache.peek(sid, rev) if cache is not None else None
+        jobs = get_jobs() if get_jobs else None
+        job = jobs.latest(sid, rev) if jobs is not None else None
         req.send_json(200, {"song": json.loads((d / "song.json").read_text()),
                             "revision": lib.revision_info(sid, rev), "files": files_of(d),
-                            "renders": lib.renders(sid, rev), "summary": _revision_row(lib, cache, sid, rev, events),
+                            "renders": lib.renders(sid, rev), "summary": _revision_row(lib, cache, sid, rev, events, job),
                             "preview_available": cached is not None,
                             "clearance": [e for e in events if e["revision"] == rev]},
                       {"Cache-Control": "no-cache"})

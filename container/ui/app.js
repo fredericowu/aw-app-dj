@@ -246,13 +246,37 @@
   function revState(r) {
     return { cleared: r.cleared, rendered: r.rendered };
   }
+  /* render state of a revision: queued, running, rendered (checks passed), failed (reason) or none */
+  function renderOf(r) { return r.render || { state: r.rendered ? "rendered" : "none" }; }
+  var RENDER_PILL = { queued: ["render queued", "warn"], running: ["rendering…", "warn"], rendered: ["rendered", "ok"],
+                      failed: ["render failed", "bad"], none: ["not rendered", ""] };
+  function renderPill(r) {
+    var x = renderOf(r), p = RENDER_PILL[x.state] || [x.state, ""];
+    var el = pill(p[0], p[1]);
+    el.className += " render-" + x.state;
+    if (x.state === "failed" && x.reason) el.title = x.reason;
+    return el;
+  }
+  function renderLine(x) {
+    if (x.state === "rendered") {
+      var c = x.checks || {};
+      return "Rendered, checks passed" + (c.duration_s != null ? " · " + Number(c.duration_s).toFixed(1) + " s" : "") +
+        (c.loudness_lufs != null ? " · " + Number(c.loudness_lufs).toFixed(1) + " LUFS" : "");
+    }
+    if (x.state === "queued") return "Render queued" + (x.requested_by && x.requested_by.indexOf("auto") === 0 ? " (automatic)" : "") + "…";
+    if (x.state === "running") return "Rendering…";
+    if (x.state === "failed") return "Render failed: " + (x.reason || "unknown") + (x.limit_hit ? " (" + x.limit_hit + ")" : "");
+    return "Not rendered yet.";
+  }
   function matches(s) {
     var t = $("f-text").value.trim().toLowerCase(), en = $("f-engine").value, stt = $("f-status").value;
     if (t && (s.id + " " + (s.title || "")).toLowerCase().indexOf(t) < 0) return false;
     if (en && s.engine !== en) return false;
     if (!stt) return true;
     return s.revisions.some(function (r) {
-      return stt === "cleared" ? r.cleared : stt === "uncleared" ? !r.cleared : stt === "rendered" ? r.rendered : !r.rendered;
+      var rs = renderOf(r).state;
+      return stt === "cleared" ? r.cleared : stt === "uncleared" ? !r.cleared : stt === "rendered" ? r.rendered :
+        stt === "rendering" ? (rs === "queued" || rs === "running") : stt === "failed" ? rs === "failed" : !r.rendered;
     });
   }
   function renderSongs() {
@@ -274,7 +298,7 @@
         li.appendChild(h("div", { class: "rev" + (sel ? " sel" : ""), onclick: function () { select(s.id, r.revision); } },
           h("span", { text: "r" + r.revision }),
           pill(r.cleared ? "cleared" : r.revoked ? "revoked" : "not cleared", r.cleared ? "ok" : r.revoked ? "bad" : ""),
-          pill(r.rendered ? "rendered" : "no render", r.rendered ? "" : "warn")));
+          renderPill(r)));
       });
       ul.appendChild(li);
     });
@@ -318,11 +342,13 @@
     box.appendChild(dl);
 
     box.appendChild(h("h3", { text: "Preview" }));
+    var rs = renderOf(sm);
+    box.appendChild(h("div", { id: "render-state", class: "row" }, renderPill(sm), h("span", { class: "small", text: renderLine(rs) })));
     if (d.preview_available) {
       box.appendChild(h("audio", { controls: "", preload: "none", src: API + "library/songs/" + encodeURIComponent(S.sel.sid) + "/revisions/" + S.sel.rev + "/preview" }));
     } else {
       box.appendChild(h("div", { class: "muted", text: "No cached render for this revision yet, so it cannot be previewed or cleared." }));
-      box.appendChild(renderControl(S.sel.sid, S.sel.rev));
+      box.appendChild(renderControl(S.sel.sid, S.sel.rev, rs));
     }
 
     box.appendChild(h("h3", { text: "Clearance" }));
@@ -375,13 +401,15 @@
 
   /* ---------- render control (a revision without a cached render) ---------- */
   function jobKey(sid, rev) { return sid + "/" + rev; }
-  function renderControl(sid, rev) {
+  function renderControl(sid, rev, rs) {
     var wrap = h("div", { class: "row", "data-job": jobKey(sid, rev) });
-    var j = S.jobs[jobKey(sid, rev)];
-    var btn = h("button", { text: "Render preview" });
+    var j = S.jobs[jobKey(sid, rev)] || (rs && rs.job_id ? { id: rs.job_id, state: rs.state === "rendered" ? "done" : rs.state, reason: rs.reason, limit_hit: rs.limit_hit } : null);
+    var failed = j && j.state === "failed";
+    var btn = h("button", { text: failed ? "Retry render" : j && j.state === "done" ? "Re-render" : "Render preview" });
     var st = h("span", { class: "muted small" });
-    if (j && (j.state === "queued" || j.state === "running")) { btn.disabled = true; st.textContent = "Render " + j.state + "…"; }
-    else if (j && j.state === "failed") st.textContent = "Render failed: " + (j.reason || "unknown") + (j.limit_hit ? " (" + j.limit_hit + ")" : "");
+    // with rs the state line above already says it; the status here is only for places without one
+    if (j && (j.state === "queued" || j.state === "running")) { btn.disabled = true; if (!rs) st.textContent = "Render " + j.state + "…"; }
+    else if (failed && !rs) st.textContent = "Render failed: " + (j.reason || "unknown") + (j.limit_hit ? " (" + j.limit_hit + ")" : "");
     btn.addEventListener("click", function () {
       btn.disabled = true; st.textContent = "Queued…";
       api("library/songs/" + encodeURIComponent(sid) + "/revisions/" + rev + "/render", { method: "POST", body: {} }).then(function (r) {
@@ -398,7 +426,8 @@
       return api("renders/" + S.jobs[k].id).then(function (r) {
         if (!r.ok) return;
         var was = S.jobs[k].state; S.jobs[k] = r.data;
-        if (r.data.state !== was && (r.data.state === "done" || r.data.state === "failed")) { pollLibrary(); if (S.sel) { $("detail").dataset.key = ""; loadDetail(); } }
+        // refresh the list on completion; rebuild the detail pane (and its audio) only for the selected revision
+        if (r.data.state !== was && (r.data.state === "done" || r.data.state === "failed")) { pollLibrary(); if (S.sel && jobKey(S.sel.sid, S.sel.rev) === k) { $("detail").dataset.key = ""; loadDetail(); } }
         else if (S.sel && jobKey(S.sel.sid, S.sel.rev) === k) { $("detail").dataset.key = ""; loadDetail(); }
       }, function () {});
     }));
@@ -576,6 +605,12 @@
   function pollLibrary() {
     return Promise.all([api("library/songs"), api("mirror/status"), api("library/tools"), api("library/notes")]).then(function (rs) {
       if (rs[0].ok) S.songs = rs[0].data.songs;
+      // an automatic render (or one started elsewhere) is tracked like a clicked one, so its state updates every 2 s
+      S.songs.forEach(function (s) { s.revisions.forEach(function (r) {
+        var x = r.render; if (!x || !x.job_id || (x.state !== "queued" && x.state !== "running")) return;
+        var k = jobKey(s.id, r.revision), j = S.jobs[k];
+        if (!j || j.id !== x.job_id || j.state !== x.state) S.jobs[k] = { id: x.job_id, state: x.state };
+      }); });
       S.mirror = rs[1].ok ? rs[1].data : null;
       if (rs[2].ok) S.tools = rs[2].data.tools;
       if (rs[3].ok) S.notes = rs[3].data.notes;
