@@ -23,6 +23,8 @@ main{padding:24px 32px 32px;width:100%;margin:auto}h1,h2,h3,p{margin:0}h1{font-s
 .msg{margin-top:6px}.msg:empty{display:none}.msg.bad{color:var(--bad)}.msg.ok{color:var(--green)}
 .lower details>.listitem:first-of-type{border-top:1px solid var(--edge)}
 .chat{max-height:320px;overflow:auto;margin-bottom:8px}
+#rotation-list{max-height:360px;overflow:auto;margin-bottom:8px}
+#requests .result .row{flex-wrap:wrap}
 .chat .dj p{color:var(--violet)}
 pre{max-height:440px;overflow:auto}
 .result{margin-top:8px;padding:8px 12px;border-left:2px solid var(--violet);background:#201829;border-radius:0 8px 8px 0}

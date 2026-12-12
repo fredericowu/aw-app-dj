@@ -68,7 +68,7 @@
 
   /* ---------- state ---------- */
   var S = { jobs: {}, tools: [], notes: [], requests: [], chat: [], rqBase: 0, chatAfter: 0, dj: null, sent: {}, msg: null, station: null, np: [], songs: [], deleted: [], mirror: null, after: 0, events: [], sel: null, detail: null, tab: "onair",
-            section: "Overview", mobileDetail: false, drafts: {}, dangerOpen: false, loaded: false };
+            section: "Overview", mobileDetail: false, drafts: {}, dangerOpen: false, loaded: false, rotation: null, lineups: [] };
 
   /* decorative waveform bars (the prototype's), progress shown by colouring the bars already played */
   var BARS = 92;
@@ -225,12 +225,19 @@
     var st = S.station;
     $("standby").hidden = !(st && st.state === "standby");
     $("next").textContent = "Next · " + (st && st.next ? fmtTitle(st.next) + (st.next.locked ? " (locked in)" : "") : "nothing queued");
-    var items = (st && st.queue) || [];
+    var items = (st && st.queue) || [], queued = items.filter(function (q) { return q.state === "queued"; });
     $$(".queue-list").forEach(function (box) {
       clear(box);
       items.forEach(function (it) {
         var kind = it.state === "failed" || it.state === "dropped" ? "bad" : it.locked || it.state === "locked" ? "good" : "";
         var right = h("div", { class: "row queue-actions" }, pill(it.state === "locked" ? "locked in" : it.state, kind));
+        var qi = queued.indexOf(it);
+        if (box.dataset.reorder && qi >= 0 && queued.length > 1) {
+          var up = h("button", { class: "quiet", text: "↑", "aria-label": "Move " + fmtTitle(it) + " up", onclick: function () { moveItem(it.id, qi - 1); } });
+          var dn = h("button", { class: "quiet", text: "↓", "aria-label": "Move " + fmtTitle(it) + " down", onclick: function () { moveItem(it.id, qi + 1); } });
+          up.disabled = qi === 0; dn.disabled = qi === queued.length - 1;
+          right.appendChild(up); right.appendChild(dn);
+        }
         if (it.state === "queued") right.appendChild(h("button", { class: "quiet", text: "Remove", "aria-label": "Remove " + fmtTitle(it) + " from the queue",
           onclick: function () { ask("Remove from queue?", fmtTitle(it) + " r" + it.revision + " leaves the queue. The song stays in Library.", "Remove", function () { removeItem(it.id); }); } }));
         box.appendChild(h("div", { class: "row spread listitem" },
@@ -241,7 +248,90 @@
     });
     $("rotation").textContent = st ? (st.rotation_size ? st.rotation_size + " cleared revision" + (st.rotation_size === 1 ? "" : "s") +
       " in rotation. The station plays them in turn whenever the queue is empty." : "Nothing in rotation yet: clear a revision in Library.") : "Loading…";
-    renderLive(); renderDjStation();
+    renderLive(); renderDjStation(); renderLineups();
+  }
+
+  /* reorder: operator only (an API key gets 403); the new order shows on the next station poll */
+  function moveItem(id, to) {
+    api("queue/" + id + "/move", { method: "POST", body: { to: to } }).then(function (r) {
+      toast(r.ok ? "Queue order updated" : "Could not move: " + errText(r));
+      pollStation(); pollActivity();
+    });
+  }
+
+  /* ---------- Rotation: what the station plays when the queue is empty; an operator can take a song out ---------- */
+  function renderRotation() {
+    var v = S.rotation, key = JSON.stringify(v);
+    if (!v || $("rotation-list").dataset.key === key) return;          // unchanged: keep focus on the buttons
+    $("rotation-list").dataset.key = key;
+    var list = clear($("rotation-list")), ex = clear($("excluded"));
+    var bySong = {};
+    v.rotation.forEach(function (x) { (bySong[x.song_id] = bySong[x.song_id] || []).push(x); });
+    Object.keys(bySong).forEach(function (sid) {
+      var revs = bySong[sid], t = revs[0].title || sid;
+      list.appendChild(h("div", { class: "row spread listitem" },
+        h("div", {}, h("strong", { text: t }), h("br"), h("small", { text: (revs[0].engine || "") + " · " + revs.map(function (x) { return "r" + x.revision; }).join(", ") })),
+        h("button", { class: "quiet", text: "Take out", "aria-label": "Take " + t + " out of rotation",
+          onclick: function () { ask("Take " + t + " out of rotation?", "The station stops picking it when the queue is empty. It stays cleared, nothing is deleted, and you can still queue it by hand or put it back.", "Take out", function () { setRotation(sid, false); }, false); } })));
+    });
+    if (!v.rotation.length) list.appendChild(h("p", { class: "muted listitem", text: "Nothing in rotation." }));
+    $("excluded-count").textContent = v.excluded.length;
+    v.excluded.forEach(function (x) {
+      ex.appendChild(h("div", { class: "row spread listitem" },
+        h("div", {}, h("strong", { text: x.title || x.song_id }), h("br"), h("small", { text: (x.by ? "by " + x.by + " · " : "") + (x.at || "").replace("T", " ") })),
+        h("button", { class: "quiet", text: "Put back", "aria-label": "Put " + (x.title || x.song_id) + " back in rotation", onclick: function () { setRotation(x.song_id, true); } })));
+    });
+    if (!v.excluded.length) ex.appendChild(h("p", { class: "muted small", text: "Every cleared song is in rotation." }));
+  }
+  function setRotation(sid, include) {
+    api("station/rotation", { method: "POST", body: { song_id: sid, include: include } }).then(function (r) {
+      toast(r.ok ? (include ? "Back in rotation" : "Taken out of rotation") : "Refused: " + errText(r));
+      setTimeout(function () { pollRotation(); pollLibrary(); }, 1200);   // the station refreshes its rotation on its next step
+    });
+  }
+
+  /* ---------- Lineups: saved sets of revisions; queueing one only adds its cleared entries ---------- */
+  function renderLineups() {
+    var sel = $("lineups"), keep = sel.value, key = JSON.stringify(S.lineups);
+    if (sel.dataset.key !== key) {
+      sel.dataset.key = key; clear(sel);
+      S.lineups.forEach(function (l) { sel.appendChild(h("option", { value: l.slug, text: l.name + " · " + l.entries.length + " track" + (l.entries.length === 1 ? "" : "s") })); });
+      if (!S.lineups.length) sel.appendChild(h("option", { value: "", text: "No saved lineups" }));
+      sel.value = keep; if (sel.selectedIndex < 0) sel.selectedIndex = 0;
+    }
+    var l = lineupOf(sel.value);
+    sel.disabled = $("lineup-queue").disabled = !l;
+    $("lineup-info").textContent = l ? l.entries.map(function (e) { return (e.title || e.song_id) + " r" + e.revision + (e.deleted ? " (deleted)" : e.cleared ? "" : " (not cleared, skipped)"); }).join(" → ") : "";
+    var queued = ((S.station && S.station.queue) || []).filter(function (q) { return q.state === "queued"; });
+    $("lineup-save").disabled = !queued.length;
+    $("lineup-save").title = queued.length ? "" : "The queue is empty";
+  }
+  function lineupOf(slug) { return S.lineups.filter(function (l) { return l.slug === slug; })[0]; }
+  function slugify(t) { return String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "lineup"; }
+  function queueLineup() {
+    var l = lineupOf($("lineups").value); if (!l) return;
+    var ok = l.entries.filter(function (e) { return e.cleared && !e.deleted; }).length;
+    ask("Queue " + l.name + "?", ok + " of " + l.entries.length + " tracks are cleared and go to the end of the live queue. Uncleared entries are skipped.", "Queue lineup", function () {
+      api("queue/lineup", { method: "POST", body: { slug: l.slug } }).then(function (r) {
+        toast(r.ok ? "Queued " + r.data.queued.length + (r.data.skipped.length ? ", skipped " + r.data.skipped.length : "") : "Refused: " + errText(r));
+        pollStation(); pollActivity();
+      });
+    }, false);
+  }
+  function saveLineup() {
+    var name = $("lineup-name").value.trim(), msg = $("lineup-msg");
+    var queued = ((S.station && S.station.queue) || []).filter(function (q) { return q.state === "queued"; });
+    if (!name) { msg.textContent = "Enter a name for the lineup."; $("lineup-name").focus(); return; }
+    if (!queued.length) { msg.textContent = "The queue is empty."; return; }
+    var slug = slugify(name), body = { slug: slug, name: name, entries: queued.map(function (q) { return { song_id: q.song_id, revision: q.revision, crossfade_s: q.crossfade_s }; }) };
+    var save = function () {
+      api("lineups", { method: "POST", body: body }).then(function (r) {
+        msg.textContent = r.ok ? "Saved " + name + " (" + body.entries.length + " tracks)." : "Not saved: " + errText(r);
+        if (r.ok) { $("lineup-name").value = ""; pollLineups().then(function () { $("lineups").value = slug; renderLineups(); }); }
+      });
+    };
+    if (lineupOf(slug)) ask("Replace " + lineupOf(slug).name + "?", "The saved lineup is replaced by the " + body.entries.length + " tracks queued now.", "Replace lineup", save, false);
+    else save();
   }
 
   function removeItem(id) {
@@ -437,7 +527,7 @@
     if (PV.key !== k) {
       PV.key = k; PV.audio.src = API + "library/songs/" + encodeURIComponent(S.sel.sid) + "/revisions/" + S.sel.rev + "/preview";
     }
-    if (PV.audio.paused) { var p = PV.audio.play(); if (p && p.catch) p.catch(function () {}); } else PV.audio.pause();
+    if (PV.audio.paused) { RP.audio.pause(); var p = PV.audio.play(); if (p && p.catch) p.catch(function () {}); } else PV.audio.pause();
   }
 
   function playerHtml(d) {
@@ -450,14 +540,16 @@
       '<button type="button" class="primary" id="pv-btn" data-action="preview">▶ Play sample</button><span class="time" id="pv-time"></span></div>' +
       '<input id="pv-seek" type="range" min="0" max="1" value="0" step="1" aria-label="Seek preview"></div>' +
       '<div class="facts">' + fact("Duration", fmt(c.duration_s)) + fact("Loudness", c.loudness_lufs == null ? null : Number(c.loudness_lufs).toFixed(1) + " LUFS") +
-      fact("Checks", "Passed") + '</div><span class="status good">Duration, loudness and peak checks passed</span>';
+      fact("Peak", c.peak_dbfs == null ? null : Number(c.peak_dbfs).toFixed(1) + " dBFS") + fact("Checks", "Passed") + '</div><span class="status good">Duration, loudness and peak checks passed</span>';
   }
 
   var SECTIONS = ["Overview", "Preview", "Clearance", "Revisions", "Source"];
   function sectionHtml(d) {
     var sm = d.summary, rv = d.revision || {}, pv = rv.provenance || {}, sid = S.sel.sid, evs = d.clearance || [], last = evs[evs.length - 1];
     if (S.section === "Overview") {
-      return '<h3>Track information</h3><div class="facts">' + fact("Engine", d.song.engine) + fact("Author", who(rv.author)) + fact("Created", (rv.created_at || "").slice(0, 10)) + '</div>' +
+      var inRot = (songRow(sid) || {}).rotation !== false;
+      return '<h3>Track information</h3><div class="facts">' + fact("Engine", d.song.engine) + fact("Author", who(rv.author)) + fact("Created", (rv.created_at || "").slice(0, 10)) +
+        fact("Rotation", inRot ? "In rotation (when cleared)" : "Out of rotation") + '</div>' +
         '<p class="muted">' + esc(pv.notes || "No provenance notes recorded.") + '</p>' + (pv.source_url ? '<p class="small"><code>' + esc(pv.source_url) + '</code></p>' : "") +
         (rv.note ? '<p class="small">Revision note: ' + esc(rv.note) + '</p>' : "") + '<div class="zone"><h3>Preview</h3>' + playerHtml(d) + '</div>';
     }
@@ -655,6 +747,22 @@
     var s = songRow(sid);
     return s ? s.revisions.filter(function (r) { return r.revision === rev; })[0] : null;
   }
+  /* inline preview of a request result: its own <audio>, the same /preview endpoint as Library (read-only) */
+  var RP = { audio: new Audio(), key: null };
+  RP.audio.preload = "none";
+  function syncResultButtons() {
+    $$(".rp-btn").forEach(function (b) { var on = b.dataset.key === RP.key && !RP.audio.paused; b.textContent = on ? "❚❚ Pause" : "▶ Play result"; });
+  }
+  ["play", "pause", "ended"].forEach(function (ev) { RP.audio.addEventListener(ev, syncResultButtons); });
+  RP.audio.addEventListener("error", function () { if (RP.key) toast("The preview could not be played."); });
+  function toggleResult(sid, rev) {
+    var k = sid + "/" + rev;
+    if (RP.key !== k) { RP.key = k; RP.audio.src = API + "library/songs/" + encodeURIComponent(sid) + "/revisions/" + rev + "/preview"; }
+    if (RP.audio.paused) {
+      if (Player.wanted) { Player.stop(); $("play").textContent = "▶ Listen"; }   // never play a result over the live stream
+      PV.audio.pause(); var p = RP.audio.play(); if (p && p.catch) p.catch(function () {});
+    } else RP.audio.pause();
+  }
   function openInLibrary(sid, rev, section) { location.hash = "library"; showTab("library"); select(sid, rev, section); }
   function resultNode(res) {
     var box = h("div", { class: "result" });
@@ -662,9 +770,12 @@
       var rv = revOf(it.song_id, it.revision);
       box.appendChild(h("div", { class: "row" }, h("strong", { text: songTitle(it.song_id) + " r" + it.revision }),
         rv ? pill(rv.cleared ? "cleared" : "not cleared: needs your click in Library", rv.cleared ? "good" : "warn") : null));
+      var k = it.song_id + "/" + it.revision, playing = RP.key === k && !RP.audio.paused;
       box.appendChild(h("div", { class: "row" },
+        rv && rv.rendered ? h("button", { class: "primary rp-btn", "data-key": k, text: playing ? "❚❚ Pause" : "▶ Play result", "aria-label": (playing ? "Pause " : "Play ") + songTitle(it.song_id) + " r" + it.revision,
+          onclick: function () { toggleResult(it.song_id, it.revision); } }) : null,
         h("button", { class: "quiet", text: "Open in Library", onclick: function () { openInLibrary(it.song_id, it.revision, "Overview"); } }),
-        rv ? h("button", { class: "quiet", text: rv.rendered ? "Preview result" : "Render result", onclick: function () { openInLibrary(it.song_id, it.revision, "Preview"); } }) : null));
+        rv && !rv.rendered ? h("button", { class: "quiet", text: "Render result", onclick: function () { openInLibrary(it.song_id, it.revision, "Preview"); } }) : null));
     });
     if (res && res.lineup) box.appendChild(h("p", { class: "small", text: "Lineup · " + (typeof res.lineup === "string" ? res.lineup : JSON.stringify(res.lineup)) }));
     if (res && res.note) box.appendChild(h("p", { class: "muted small", text: res.note }));
@@ -812,13 +923,19 @@
       if (S.sel) loadDetail(); else renderDetail();
     }, function () {});
   }
+  function pollRotation() {
+    return api("station/rotation").then(function (r) { if (r.ok) { S.rotation = r.data; renderRotation(); } }, function () {});
+  }
+  function pollLineups() {
+    return api("lineups").then(function (r) { if (r.ok) { S.lineups = r.data.lineups || []; renderLineups(); } }, function () {});
+  }
   function every(fn, ms) {
     (function loop() {
       var p = document.hidden ? Promise.resolve() : fn();
       Promise.resolve(p).then(function () { setTimeout(loop, ms); });
     })();
   }
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) { pollStation(); pollActivity(); pollLibrary(); pollDj(); } });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { pollStation(); pollActivity(); pollLibrary(); pollDj(); pollRotation(); pollLineups(); } });
 
   /* ---------- wiring ---------- */
   function showTab(name) {
@@ -826,6 +943,7 @@
     if (name === "main") return;                                                                 // the skip link, not a tab
     S.tab = name === "library" || name === "dj" ? name : "onair";
     if (S.tab !== "library") PV.audio.pause();                                                  // the preview controls live in Library
+    if (S.tab !== "dj") RP.audio.pause();                                                       // and the result player in DJ
     ["onair", "library", "dj"].forEach(function (t) {
       $("view-" + t).hidden = t !== S.tab;
       if (t === S.tab) $("tab-" + t).setAttribute("aria-current", "page"); else $("tab-" + t).removeAttribute("aria-current");
@@ -833,9 +951,12 @@
   }
   window.addEventListener("hashchange", function () { showTab(location.hash.slice(1)); });
   $("play").addEventListener("click", function () {
-    if (Player.wanted) { Player.stop(); $("play").textContent = "▶ Listen"; } else { PV.audio.pause(); Player.start(); $("play").textContent = "■ Stop stream"; }
+    if (Player.wanted) { Player.stop(); $("play").textContent = "▶ Listen"; } else { RP.audio.pause(); PV.audio.pause(); Player.start(); $("play").textContent = "■ Stop stream"; }
     renderNow();
   });
+  $("lineups").addEventListener("change", renderLineups);
+  $("lineup-queue").addEventListener("click", queueLineup);
+  $("lineup-save").addEventListener("click", saveLineup);
   $("rq-form").addEventListener("submit", function (e) { e.preventDefault(); sendRequest(); });
   $("chat-form").addEventListener("submit", function (e) { e.preventDefault(); sendChat(); });
   ["f-text", "f-engine", "f-clear", "f-render", "f-sort"].forEach(function (id) { $(id).addEventListener("input", renderSongs); });
@@ -906,6 +1027,8 @@
   every(pollLibrary, 10000);
   every(pollDj, 3000);
   every(pollJobs, 2000);
+  every(pollRotation, 10000);
+  every(pollLineups, 15000);
   setInterval(function () { Player.watchdog(); renderNow(); }, 250);
   window.__agentsFm = { state: S, player: Player };   // read by the browser checks; carries nothing secret
 })();

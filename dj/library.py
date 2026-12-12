@@ -197,6 +197,25 @@ class Library:
             self._touch()
             return meta
 
+    # Fallback rotation (operator): meta.json "rotation": false keeps every revision of the song out of the station's
+    # fallback rotation. Clearance is untouched: the song can still be queued by hand. Absent or true means included.
+    def in_rotation(self, song_id: str) -> bool:
+        return (self.meta(song_id) or {}).get("rotation", True) is not False
+
+    def set_rotation(self, song_id: str, include: bool, by: str, note: str = "") -> dict:
+        if not isinstance(include, bool):
+            raise LibraryError("include must be true or false")
+        with self.lock():
+            meta = self.meta(song_id)
+            if meta is None:
+                raise LibraryError(f"no such song {song_id}")
+            at = _iso()
+            meta["rotation"] = include
+            meta.setdefault("rotation_log", []).append({"include": include, "by": by, "at": at, "note": note[:500]})
+            _write_json(self.song_dir(song_id) / "meta.json", meta)
+            self._touch()
+            return meta
+
     def revisions(self, song_id: str) -> list[int]:
         d = self.song_dir(song_id) / "revisions"
         return sorted(int(p.name) for p in d.iterdir() if p.name.isdigit() and (p / "revision.json").is_file()) if d.is_dir() else []

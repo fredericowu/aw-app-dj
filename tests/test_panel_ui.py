@@ -63,3 +63,28 @@ def test_a_preview_never_keeps_playing_without_its_controls():
     assert '$("library-wrap").classList.remove("show-detail"); PV.audio.pause();' in JS
     assert "PV.audio.pause(); Player.start();" in JS                 # Listen never mixes the stream with a preview
 
+
+
+def test_gap_features_call_their_endpoints():
+    # card 4345bf3b-9510-8171: reorder, rotation, lineups, peak and the inline result player
+    for path in ('"queue/" + id + "/move"', 'api("station/rotation")', 'api("station/rotation", { method: "POST"',
+                 'api("lineups")', 'api("lineups", { method: "POST"', 'api("queue/lineup", { method: "POST"',
+                 'fact("Peak"', 'revisions/" + rev + "/preview"'):
+        assert path in JS, path
+    for el in ('id="rotation-list"', 'id="excluded"', 'id="lineups"', 'id="lineup-queue"', 'id="lineup-save"', 'data-reorder="1"'):
+        assert el in HTML, el
+
+
+def test_gap_actions_that_change_the_station_ask_first():
+    # taking a song out of rotation and queueing a lineup change what airs: both confirm in the page dialog
+    assert re.search(r'ask\("Take " \+ t \+ " out of rotation\?"', JS)
+    assert re.search(r'ask\("Queue " \+ l\.name \+ "\?"', JS)
+    assert "clear" not in JS[JS.index("function setRotation"):JS.index("/* ---------- Lineups")].lower().replace("clear(", "")
+
+
+def test_result_player_never_plays_over_the_stream_or_a_preview():
+    assert "RP.audio.pause(); PV.audio.pause(); Player.start();" in JS
+    assert 'if (S.tab !== "dj") RP.audio.pause();' in JS
+    assert "RP.audio.pause(); var p = PV.audio.play();" in JS and "PV.audio.pause(); var p = RP.audio.play();" in JS
+    play = JS[JS.index("function toggleResult"):JS.index("function openInLibrary")]
+    assert "if (Player.wanted) { Player.stop();" in play                # a result never plays over the live stream

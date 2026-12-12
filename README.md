@@ -190,10 +190,24 @@ build step, every action uses the same endpoints as before.
   Source sections. "Clear r1" is the button label and the source hash is shown apart. Revoke, Delete (in a Danger
   zone) and turning auto-clear on ask first in an in-page dialog (never `window.confirm`: the panel is an iframe).
   Deleted songs and Music tools sit below. On a phone the list and the detail are separate screens with a Back button.
-- On Air and DJ: Listen, the queue (Play next, Add to end, Remove), rotation size, activity, Ask the DJ, requests
-  (Open in Library, Preview or Render result), chat and DJ notes.
-- Not in the panel because the API has no endpoint for it: reordering the queue, editing the rotation, saving or
-  loading lineups, the peak level of a render (only duration and loudness are returned).
+- On Air and DJ: Listen, the queue (Play next, Add to end, Remove), activity, Ask the DJ, requests (an inline
+  "Play result" player for a rendered result, Open in Library, Render result), chat and DJ notes.
+- DJ tab, operator actions (a signed-in person; an API key gets 403, the DJ agent has no tool for them):
+  - Queue order: ↑/↓ on each queued item, `POST /queue/<id>/move {to}` (position among the queued items; a locked
+    item cannot move). Play next, Add to end and Remove are unchanged.
+  - Rotation: the revisions the station falls back to when the queue is empty, and "Take out" per song (asks first).
+    `POST /station/rotation {song_id, include, note}` sets `rotation: false|true` in the song's `meta.json` with a
+    `rotation_log` trail; `GET /station/rotation` lists the rotation and the songs taken out. Clearance is not touched:
+    a song out of rotation stays cleared and can still be queued by hand. "Put back" restores it.
+  - Lineups: pick a saved lineup and "Queue lineup" (asks first; only its cleared entries are queued,
+    `POST /queue/lineup`, now operator-only), or name the current queue and "Save queue as lineup"
+    (`POST /lineups {slug, name, entries}`, replacing a lineup of the same name asks first). `GET /lineups` lists them.
+    The DJ tools `queue_lineup` and `save_lineup` are unchanged.
+- Library detail: Preview shows the render's peak level (dBFS) next to duration and loudness, and Overview shows whether
+  the song is in rotation.
+- Not built from the prototype: manual ordering of the rotation and "Load lineup into rotation" (the station picks the
+  fallback order itself to keep variety, see the rotation notes), and "Add selected revision" to the rotation (clearing a
+  revision is what puts it in rotation).
 
 ## #onairview: the broadcast view
 
