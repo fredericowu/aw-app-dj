@@ -1,8 +1,9 @@
 /* #onairview: read-only broadcast view of Radio Agents FM. No framework, no build step, no controls.
    It only ever GETs ../onair/state and the station's own HLS stream (same origin, same workspace guard).
    URL parameters:
-     ?audio=1          play the station audio out loud (OBS captures the browser source audio). Default: muted,
-                       the stream still feeds the analyser so the waves follow the real music.
+     ?audio=0          start muted (for an OBS setup that captures audio separately); the stream still feeds the
+                       analyser so the waves follow the real music. Default: audio on. Playback is tried on load; if
+                       the browser blocks autoplay it starts on the first click, key or tap anywhere on the page.
      ?stream=0         never touch the stream: waves are synthesized from the track's bpm.
      ?calm=1           less motion (also on when the OS asks for reduced motion).
      ?fps=30|60        animation frame cap (default 30).
@@ -15,7 +16,7 @@
   var P = new URLSearchParams(location.search);
   var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var CFG = {
-    audible: P.get("audio") === "1",
+    audible: P.get("audio") !== "0",
     stream: P.get("stream") !== "0",
     calm: P.get("calm") === "1" || reduced,
     fps: Math.max(10, Math.min(60, parseInt(P.get("fps") || "30", 10) || 30)),
@@ -195,17 +196,30 @@
       var tt = $("toast"); tt.classList.remove("go"); void tt.offsetWidth; tt.classList.add("go");
     }
     if (S.seenRq === null || newest > S.seenRq) S.seenRq = newest;
-    var hist = $("history"); hist.textContent = "";
-    (d.history || []).slice(0, 5).forEach(function (t) {
-      var it = el("div", "h-item"); it.appendChild(el("b", null, t.title)); it.appendChild(el("span", null, engineName(t.engine)));
-      hist.appendChild(it);
+    var hist = (d.history || []).slice(0, 5);
+    syncList($("history"), hist, function (t) { return t.title + "|" + Math.round(t.ended || 0); }, function (t) {
+      var li = el("li"); var m = el("div", "li-main");
+      m.appendChild(el("div", "h-title", t.title)); m.appendChild(el("div", "li-sub", engineName(t.engine)));
+      li.appendChild(m); return li;
     });
-    if (!(d.history || []).length) hist.appendChild(el("div", "h-item", "—"));
+    $("hist-empty").style.display = hist.length ? "none" : "";
+    fitRows();
+  }
+  // The side bar is fixed height: a row that does not fit whole is hidden (with every row after it), never cut.
+  function fitRows() {
+    ["requests", "history"].forEach(function (id) {
+      var ul = $(id), panel = ul.closest(".panel"), limit = panel.clientHeight - 16, cut = false;
+      Array.prototype.forEach.call(ul.children, function (li) {
+        li.style.display = "";
+        if (!cut && li.offsetTop + li.offsetHeight > limit) cut = true;
+        if (cut) li.style.display = "none";
+      });
+    });
   }
 
-  /* ---------- the stream: hls.js (or native HLS) into an analyser; muted unless ?audio=1 ---------- */
+  /* ---------- the stream: hls.js (or native HLS) into an analyser; audible unless ?audio=0 or muted ---------- */
   var Player = {
-    el: $("audio"), hls: null, ctx: null, an: null, fbuf: null, tbuf: null, live: false, lastT: -1, lastMove: 0,
+    el: $("audio"), hls: null, ctx: null, an: null, gain: null, muted: !CFG.audible, fbuf: null, tbuf: null, live: false, lastT: -1, lastMove: 0,
     start: function () {
       if (!CFG.stream) return;
       var self = this, a = this.el, src = API + "live.m3u8";
@@ -221,13 +235,20 @@
         this.ctx = new AC();
         var srcNode = this.ctx.createMediaElementSource(a);
         this.an = this.ctx.createAnalyser(); this.an.fftSize = 2048; this.an.smoothingTimeConstant = 0.78;
-        var g = this.ctx.createGain(); g.gain.value = CFG.audible ? 1 : 0;
+        var g = this.gain = this.ctx.createGain(); g.gain.value = this.muted ? 0 : 1;
         srcNode.connect(this.an); this.an.connect(g); g.connect(this.ctx.destination);
         this.fbuf = new Uint8Array(this.an.frequencyBinCount); this.tbuf = new Uint8Array(this.an.fftSize);
       } catch (e) { this.an = null; }
       this.kick();
-      // Autoplay may be blocked in a normal browser (OBS allows it): any key or click resumes. Not a control.
-      ["pointerdown", "keydown"].forEach(function (ev) { window.addEventListener(ev, function () { self.kick(); }); });
+      // Autoplay with sound is usually blocked in a normal browser (OBS allows it): the first click, key or tap
+      // anywhere on the page starts it. No prompt is shown. A tap grants user activation on release (pointerup /
+      // touchend), not on press, so the release events retry too.
+      ["pointerdown", "pointerup", "touchend", "click", "keydown"].forEach(function (ev) { window.addEventListener(ev, function () { self.kick(); }, true); });
+    },
+    setMuted: function (m) {
+      this.muted = !!m;
+      if (this.gain) this.gain.gain.value = this.muted ? 0 : 1;
+      Mute.show(this.muted);
     },
     kick: function () {
       if (this.ctx && this.ctx.state === "suspended") this.ctx.resume().catch(function () {});
@@ -374,12 +395,33 @@
     if (ts - lastNow > 200) { lastNow = ts; renderNow(); }
   }
 
-  window.addEventListener("resize", fit);
+  /* ---------- local mute: a page-only toggle (no request), visible only on hover, focus, or briefly after a tap ---------- */
+  var Mute = {
+    btn: $("mute"),
+    show: function (m) {                                   // the name stays "Mute"; aria-pressed says whether it is on
+      this.btn.classList.toggle("muted", m);
+      this.btn.setAttribute("aria-pressed", m ? "true" : "false");
+      this.btn.title = m ? "Unmute" : "Mute";
+    },
+    init: function () {
+      var self = this, b = this.btn, tapT = null;
+      if (!CFG.stream) { b.parentNode.removeChild(b); return; }
+      b.addEventListener("click", function () { Player.setMuted(!Player.muted); });   // always does what it shows
+      window.addEventListener("touchstart", function () {
+        body.classList.add("tapped"); clearTimeout(tapT);
+        tapT = setTimeout(function () { body.classList.remove("tapped"); }, 3000);
+      }, { passive: true });
+      this.show(Player.muted);
+    }
+  };
+
+  window.addEventListener("resize", function () { fit(); fitRows(); });
   fit();
   FX.init();
   Player.start();
+  Mute.init();
   setInterval(function () { Player.watchdog(); }, 1000);
   poll();
   requestAnimationFrame(loop);
-  window.__onair = { state: S, cfg: CFG, player: Player };   // read by the browser checks; display data only
+  window.__onair = { state: S, cfg: CFG, player: Player, mute: Mute };   // read by the browser checks; display data only
 })();
