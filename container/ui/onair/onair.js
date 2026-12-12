@@ -224,7 +224,7 @@
 
   /* ---------- the stream: hls.js (or native HLS) into an analyser; audible unless ?audio=0 or muted ---------- */
   var Player = {
-    el: $("audio"), hls: null, ctx: null, an: null, gain: null, muted: !CFG.audible, fbuf: null, tbuf: null, live: false, lastT: -1, lastMove: 0,
+    el: $("audio"), hls: null, ctx: null, an: null, gain: null, muted: !CFG.audible, started: false, fbuf: null, tbuf: null, live: false, lastT: -1, lastMove: 0,
     start: function () {
       if (!CFG.stream) return;
       var self = this, a = this.el, src = API + "live.m3u8";
@@ -254,6 +254,9 @@
       }
       // Autoplay with sound is usually blocked in a normal browser (OBS allows it). Then the button shows "audio off"
       // and only a click on it starts the sound; clicks elsewhere on the page do nothing.
+      // started: audio has played once. Until then only the button (or autoplay on load) may start it, so the stall
+      // watchdog and HLS recovery do not retry playback (an unrelated click could otherwise let a retry through).
+      a.addEventListener("playing", function () { self.started = true; });
       ["playing", "play", "pause", "ended", "emptied"].forEach(function (ev) { a.addEventListener(ev, function () { self.sync(); }); });
       if (this.ctx) this.ctx.onstatechange = function () { self.sync(); };
       this.kick();
@@ -280,11 +283,12 @@
       this._rt = setTimeout(function () {
         self._rt = null;
         try { if (self.hls) { self.hls.stopLoad(); self.hls.loadSource(API + "live.m3u8"); self.hls.startLoad(); } else self.el.load(); } catch (e) {}
-        self.kick();
+        if (self.started) self.kick();
       }, 5000);
     },
     watchdog: function () {                              // a stalled live stream is restarted silently
       if (!CFG.stream || !this.el) return;
+      if (!this.started) { this.live = false; return; }  // blocked at startup is not a stall: wait for the button
       var t = this.el.currentTime;
       if (t !== this.lastT) { this.lastT = t; this.lastMove = Date.now(); this.live = !this.el.paused; }
       else if (Date.now() - this.lastMove > 12000) { this.live = false; this.lastMove = Date.now(); this.restart(); }
@@ -438,7 +442,7 @@
       var self = this, b = this.btn, tapT = null;
       if (!CFG.stream) { b.parentNode.removeChild(b); this.btn = null; return; }
       b.addEventListener("click", function () {
-        if (self.off) { Player.setMuted(false); Player.kick(); }   // "audio off": this click is the gesture that starts it
+        if (self.off) Player.kick();       // "audio off": this click is the gesture that starts playback; mute is kept
         else Player.setMuted(!Player.muted);                      // playing: always does what it shows
       });
       window.addEventListener("touchstart", function () {

@@ -236,7 +236,10 @@ def test_blocked_autoplay_shows_an_audio_off_button_and_only_that_button_starts_
     assert 'this.ctx.state === "running"' in js and "Mute.silent(CFG.stream && !this.playing())" in js
     assert '["playing", "play", "pause", "ended", "emptied"]' in js and "this.ctx.onstatechange" in js
     # the button's own click is the gesture: unmute and play
-    assert "if (self.off) { Player.setMuted(false); Player.kick(); }" in js
+    assert "if (self.off) Player.kick();" in js and "setMuted(false)" not in js   # mute (and ?audio=0) is kept
+    # before audio has started once, neither the stall watchdog nor HLS recovery retries playback
+    assert 'a.addEventListener("playing", function () { self.started = true; });' in js
+    assert "if (!this.started) { this.live = false; return; }" in js and "if (self.started) self.kick();" in js
     assert 'setAttribute("aria-label", "Start audio")' in js
     # visible (not hover-only) while silent, unless ?autoplay=1
     assert "body.silent:not(.autoplay) .mute{opacity:1;pointer-events:auto" in css
