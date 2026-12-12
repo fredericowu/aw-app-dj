@@ -1,11 +1,12 @@
-/* Agents FM operator window (card 06, slices A and B). No framework, no build step. Page, stream and JSON share one
-   origin (the API host), so the workspace session cookie authenticates all of it and no token is handled here.
-   The page holds no state the server does not have: it polls. No modal dialogs anywhere (an iframe swallows them):
-   destructive actions use an in-page second click. */
+/* Agents FM operator window (card 06, slices A and B; layout from the approved UX-Proto, card 4345bf3b). No framework, no
+   build step. Page, stream and JSON share one origin (the API host), so the workspace session cookie authenticates all of
+   it and no token is handled here. The page holds no state the server does not have: it polls. No native dialogs (an
+   iframe swallows them): Revoke, Delete, Remove and turning auto-clear on ask in an in-page <dialog> element. */
 (function () {
   "use strict";
   var API = new URL("../", location.href).href;           // .../api/apps/dj/
   var $ = function (id) { return document.getElementById(id); };
+  var $$ = function (sel) { return [].slice.call(document.querySelectorAll(sel)); };
 
   function h(tag, attrs) {
     var el = document.createElement(tag);
@@ -24,6 +25,28 @@
   }
   function pill(text, kind) { return h("span", { class: "pill " + (kind || ""), text: text }); }
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
+  function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function fmt(n) { return n == null || isNaN(n) ? "—" : Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0"); }
+  function errText(r) { return (r.data && (r.data.detail || r.data.error || r.data.reason)) || "error"; }
+
+  var toastTimer = null;
+  function toast(text) {
+    clearTimeout(toastTimer); $("toast").textContent = text;
+    toastTimer = setTimeout(function () { $("toast").textContent = ""; }, 3800);
+  }
+  /* in-page confirmation (a <dialog> element, not window.confirm: the window is an iframe) */
+  function ask(heading, text, label, fn, danger) {
+    var dlg = $("dialog");
+    clear(dlg);
+    dlg.appendChild(h("h2", { id: "modal-title", text: heading }));
+    dlg.appendChild(h("p", { class: "muted", text: text }));
+    dlg.appendChild(h("form", { method: "dialog", class: "row" },
+      h("button", { value: "cancel", autofocus: "", text: "Cancel" }),
+      h("button", { value: "confirm", class: danger === false ? "primary" : "dangerbtn", text: label })));
+    dlg.returnValue = "cancel";
+    dlg.onclose = function () { if (dlg.returnValue === "confirm") fn(); };
+    if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+  }
 
   var connLost = 0;
   function api(path, opts) {
@@ -44,7 +67,22 @@
   }
 
   /* ---------- state ---------- */
-  var S = { jobs: {}, tools: [], notes: [], requests: [], chat: [], rqBase: 0, chatAfter: 0, dj: null, sent: {}, msg: null, station: null, np: [], songs: [], deleted: [], mirror: null, after: 0, events: [], sel: null, detail: null, tab: "onair" };
+  var S = { jobs: {}, tools: [], notes: [], requests: [], chat: [], rqBase: 0, chatAfter: 0, dj: null, sent: {}, msg: null, station: null, np: [], songs: [], deleted: [], mirror: null, after: 0, events: [], sel: null, detail: null, tab: "onair",
+            section: "Overview", mobileDetail: false, drafts: {}, dangerOpen: false, loaded: false };
+
+  /* decorative waveform bars (the prototype's), progress shown by colouring the bars already played */
+  var BARS = 92;
+  function waveHtml() {
+    var s = "";
+    for (var i = 0; i < BARS; i++) s += '<i style="height:' + Math.round(13 + 74 * Math.abs(Math.sin(i * 1.71) * Math.cos(i * 0.19))) + '%"></i>';
+    return s;
+  }
+  function setWave(el, progress) {
+    if (!el) return;
+    if (!el.firstChild) el.innerHTML = waveHtml();
+    var bars = el.children;
+    for (var i = 0; i < bars.length; i++) bars[i].classList.toggle("past", i / BARS < progress);
+  }
 
   /* ---------- player: one abstraction, two adapters (hls.js, native HLS in Safari) ---------- */
   var Player = {
@@ -95,7 +133,7 @@
       }
       var p = this.el.play();
       if (p && p.catch) p.catch(function (e) {
-        if (e && e.name === "NotAllowedError") self.setState("Press Play to start audio");
+        if (e && e.name === "NotAllowedError") self.setState("Press Listen to start audio");
       });
     },
     reattachSoon: function () {
@@ -134,129 +172,142 @@
 
   /* ---------- On Air ---------- */
   function fmtTitle(e) { return e.title || e.song_id; }
-
-  function renderNow() {
-    var box = clear($("now")), st = S.station, pd = Player.programDate();
-    var entries = S.np || [];
-    if (pd != null) {
-      var live = entries.filter(function (e) { return e.start <= pd && pd < e.end; });
-      if (live.length >= 2) {
-        box.appendChild(h("div", { class: "t" }, fmtTitle(live[0]), " → ", fmtTitle(live[live.length - 1])));
-        box.appendChild(h("div", { class: "sub", text: "crossfading" }));
-      } else if (live.length === 1) {
-        box.appendChild(h("div", { class: "t", text: fmtTitle(live[0]) }));
-        box.appendChild(h("div", { class: "sub", text: live[0].engine || "" }));
-      } else {
-        box.appendChild(h("div", { class: "sub", text: "Waiting for the first title to reach your speakers…" }));
-      }
-      return;
-    }
-    var c = st && st.current;
-    if (c) {
-      box.appendChild(h("div", { class: "t", text: fmtTitle(c) }));
-      box.appendChild(h("div", { class: "sub", text: "On air at the station now (press Play to hear it, about 15 seconds later)" }));
-    } else {
-      box.appendChild(h("div", { class: "sub", text: st ? "Station is " + st.state + "." : "Loading…" }));
-    }
+  function stationLabel(st) {
+    if (!st) return ["Loading", "warn"];
+    return st.state === "on_air" ? ["On air", "good"] : st.state === "standby" ? ["Standby", "warn"] : [st.state.charAt(0).toUpperCase() + st.state.slice(1), "warn"];
   }
 
-  function twoClick(btn, label, armedLabel, fn) {
-    var timer = null;
-    btn.textContent = label;
-    btn.addEventListener("click", function () {
-      if (!btn.classList.contains("armed")) {
-        btn.classList.add("armed"); btn.textContent = armedLabel;
-        timer = setTimeout(function () { btn.classList.remove("armed"); btn.textContent = label; }, 4000);
-        return;
+  /* header: station state + what is on air, on every tab */
+  function renderLive() {
+    var st = S.station, lab = stationLabel(st), p = $("live-pill");
+    p.textContent = lab[0]; p.className = "pill " + lab[1];
+    $("live-title").textContent = st && st.current ? fmtTitle(st.current) : st ? "Nothing on air" : "";
+  }
+
+  function renderNow() {
+    var st = S.station, pd = Player.programDate(), entries = S.np || [];
+    var title = $("now-title"), sub = $("now-sub"), eb = $("hero-eyebrow"), entry = null, at = null;
+    if (pd != null) {
+      var live = entries.filter(function (e) { return e.start <= pd && pd < e.end; });
+      eb.textContent = "Now in your speakers";
+      if (live.length >= 2) {
+        title.textContent = fmtTitle(live[0]) + " → " + fmtTitle(live[live.length - 1]); sub.textContent = "crossfading";
+        entry = live[live.length - 1];
+      } else if (live.length === 1) {
+        entry = live[0]; title.textContent = fmtTitle(entry); sub.textContent = (entry.engine || "") + " · r" + entry.revision;
+      } else {
+        title.textContent = "Waiting for the first title…"; sub.textContent = "The stream reaches your speakers about 15 seconds after the station clock.";
       }
-      clearTimeout(timer); btn.classList.remove("armed"); btn.textContent = label; fn();
+      at = pd;
+    } else if (st && st.current) {
+      entry = st.current; at = Date.now() / 1000;
+      eb.textContent = "On air now";
+      title.textContent = fmtTitle(entry);
+      sub.textContent = (entry.engine || "") + " · r" + entry.revision + " · press Listen to hear it, about 15 seconds later";
+    } else {
+      eb.textContent = "Station standby";
+      title.textContent = st ? (st.state === "standby" ? "Nothing cleared to air" : "Station is " + st.state) : "Loading…";
+      sub.textContent = st && st.state === "standby" ? "Open Library, render a preview and clear a revision to start the station." : "";
+    }
+    var dur = entry ? entry.end - entry.start : 0, pos = entry ? Math.max(0, Math.min(dur, at - entry.start)) : 0;
+    setWave($("hero-wave"), dur > 0 ? pos / dur : 0);
+    $("live-time").textContent = entry && dur > 0 ? fmt(pos) + " / " + fmt(dur) : "";
+  }
+
+  function onStation(it) {
+    var st = S.station; if (!st) return false;
+    return [st.current, st.next].concat(st.queue || []).some(function (q) {
+      return q && q.song_id === it && (!q.state || q.state === "queued" || q.state === "locked");
     });
-    return btn;
   }
 
   function renderStation() {
     var st = S.station;
     $("standby").hidden = !(st && st.state === "standby");
-    var nx = $("next"); clear(nx);
-    if (st && st.next) {
-      nx.className = "";
-      nx.appendChild(h("div", {}, h("strong", { text: fmtTitle(st.next) }),
-        pill(st.next.locked ? "locked in" : "queued", st.next.locked ? "ok" : "")));
-    } else { nx.className = "muted"; nx.textContent = "Nothing queued."; }
-    var q = clear($("queue"));
-    ((st && st.queue) || []).forEach(function (it) {
-      var kind = it.state === "failed" || it.state === "dropped" ? "bad" : it.locked ? "ok" : "";
-      var li = h("li", { class: "row" },
-        h("span", { text: fmtTitle(it) + " r" + it.revision }), pill(it.locked ? "locked in" : it.state, kind));
-      if (it.reason) li.appendChild(h("span", { class: "muted small", text: it.reason }));
-      if (it.state === "queued") {
-        var b = h("button", { class: "danger" });
-        twoClick(b, "Remove", "Click again to remove", function () { removeItem(it.id); });
-        li.appendChild(h("span", { style: "margin-left:auto" }, b));
-      }
-      q.appendChild(li);
+    $("next").textContent = "Next · " + (st && st.next ? fmtTitle(st.next) + (st.next.locked ? " (locked in)" : "") : "nothing queued");
+    var items = (st && st.queue) || [];
+    $$(".queue-list").forEach(function (box) {
+      clear(box);
+      items.forEach(function (it) {
+        var kind = it.state === "failed" || it.state === "dropped" ? "bad" : it.locked || it.state === "locked" ? "good" : "";
+        var right = h("div", { class: "row queue-actions" }, pill(it.state === "locked" ? "locked in" : it.state, kind));
+        if (it.state === "queued") right.appendChild(h("button", { class: "quiet", text: "Remove", "aria-label": "Remove " + fmtTitle(it) + " from the queue",
+          onclick: function () { ask("Remove from queue?", fmtTitle(it) + " r" + it.revision + " leaves the queue. The song stays in Library.", "Remove", function () { removeItem(it.id); }); } }));
+        box.appendChild(h("div", { class: "row spread listitem" },
+          h("div", { class: "inline" }, h("div", {}, h("strong", { text: fmtTitle(it) }), h("br"),
+            h("small", { text: "r" + it.revision + (it.reason ? " · " + it.reason : "") }))), right));
+      });
+      if (!items.length) box.appendChild(h("p", { class: "muted listitem", text: "The queue is empty. The station rotates through cleared songs." }));
     });
-    if (!q.firstChild) q.appendChild(h("li", { class: "muted", text: "The queue is empty. The station rotates through cleared songs." }));
+    $("rotation").textContent = st ? (st.rotation_size ? st.rotation_size + " cleared revision" + (st.rotation_size === 1 ? "" : "s") +
+      " in rotation. The station plays them in turn whenever the queue is empty." : "Nothing in rotation yet: clear a revision in Library.") : "Loading…";
+    renderLive(); renderDjStation();
   }
 
   function removeItem(id) {
     api("queue/" + id, { method: "DELETE" }).then(function (r) {
-      if (!r.ok) $("pick-msg").textContent = "Could not remove: " + ((r.data && (r.data.error || r.data.reason)) || r.status);
-      pollStation();
+      toast(r.ok ? "Removed from queue" : "Could not remove: " + errText(r));
+      pollStation(); pollActivity();
     });
   }
 
+  /* the "play next / add to end" form, one per Queue box */
+  function clearedOptions() {
+    var out = [];
+    S.songs.forEach(function (s) { s.revisions.forEach(function (r) { if (r.cleared) out.push([s.id + "|" + r.revision, (s.title || s.id) + " · r" + r.revision]); }); });
+    return out;
+  }
   function renderPick() {
-    var sel = $("pick"), keep = sel.value; clear(sel);
-    var n = 0;
-    S.songs.forEach(function (s) {
-      s.revisions.forEach(function (r) {
-        if (!r.cleared) return;
-        n++;
-        sel.appendChild(h("option", { value: s.id + "|" + r.revision, text: (s.title || s.id) + " (r" + r.revision + ")" }));
-      });
+    var opts = clearedOptions(), key = JSON.stringify(opts);
+    $$(".pick-form").forEach(function (box, i) {
+      if (box.dataset.key === key) return;
+      var old = box.querySelector("select"), keep = old ? old.value : "";
+      box.dataset.key = key; clear(box);
+      var id = "pick-" + i, sel = h("select", { id: id });
+      opts.forEach(function (o) { sel.appendChild(h("option", { value: o[0], text: o[1] })); });
+      if (!opts.length) sel.appendChild(h("option", { value: "", text: "No cleared revisions" }));
+      sel.value = keep; if (sel.selectedIndex < 0) sel.selectedIndex = 0;
+      sel.disabled = !opts.length;
+      var nx = h("button", { class: "primary", text: "Play next", onclick: function () { enqueue(sel.value, "next"); } });
+      var end = h("button", { class: "quiet", text: "Add to end", onclick: function () { enqueue(sel.value, "end"); } });
+      nx.disabled = end.disabled = !opts.length;
+      box.appendChild(h("div", { class: "form" }, h("label", { for: id, text: "Cleared revision" }), sel, h("div", { class: "row" }, nx, end)));
     });
-    if (!n) sel.appendChild(h("option", { value: "", text: "No cleared revisions" }));
-    sel.value = keep;
-    if (sel.selectedIndex < 0) sel.selectedIndex = 0;
-    $("pick-next").disabled = $("pick-end").disabled = !n;
   }
 
-  function enqueue(position) {
-    var v = $("pick").value.split("|");
+  function enqueue(value, position) {
+    var v = String(value || "").split("|");
     if (v.length !== 2) return;
     api("queue", { method: "POST", body: { song_id: v[0], revision: parseInt(v[1], 10), position: position } }).then(function (r) {
-      var m = $("pick-msg");
-      m.textContent = r.ok ? "Queued." : "Refused: " + ((r.data && r.data.error) || r.status);
+      toast(r.ok ? (position === "next" ? "Scheduled to play next" : "Added to queue") : "Refused: " + errText(r));
       pollStation(); pollActivity();
     });
   }
 
   function renderActivity() {
-    var ul = clear($("activity"));
-    S.events.slice(-40).reverse().forEach(function (e) {
-      var d = e.detail && typeof e.detail === "object" ? Object.keys(e.detail).map(function (k) { return k + "=" + e.detail[k]; }).join(" ") : (e.detail || "");
-      var when = e.at ? new Date(e.at * 1000).toLocaleTimeString() : "";
-      ul.appendChild(h("li", { text: when + "  " + e.kind + (e.song_id ? "  " + e.song_id : "") + (d ? "  " + d : "") }));
+    var evs = S.events.slice(-40).reverse();
+    $$(".activity-list").forEach(function (box) {
+      clear(box);
+      evs.forEach(function (e) {
+        var d = e.detail && typeof e.detail === "object" ? Object.keys(e.detail).map(function (k) { return k + "=" + e.detail[k]; }).join(" ") : (e.detail || "");
+        var when = e.at ? new Date(e.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+        box.appendChild(h("div", { class: "listitem" }, h("small", { text: when }), "  ",
+          h("strong", { text: String(e.kind || "").replace(/_/g, " ") }), e.song_id ? " · " + songTitle(e.song_id) : "", d ? h("span", { class: "muted", text: " · " + d }) : null));
+      });
+      if (!evs.length) box.appendChild(h("p", { class: "muted", text: "No activity yet." }));
     });
-    if (!ul.firstChild) ul.appendChild(h("li", { class: "muted", text: "No activity yet." }));
   }
 
   /* ---------- Library ---------- */
-  function revState(r) {
-    return { cleared: r.cleared, rendered: r.rendered };
-  }
   /* render state of a revision: queued, running, rendered (checks passed), failed (reason) or none */
   function renderOf(r) { return r.render || { state: r.rendered ? "rendered" : "none" }; }
-  var RENDER_PILL = { queued: ["render queued", "warn"], running: ["rendering…", "warn"], rendered: ["rendered", "ok"],
-                      failed: ["render failed", "bad"], none: ["not rendered", ""] };
-  function renderPill(r) {
-    var x = renderOf(r), p = RENDER_PILL[x.state] || [x.state, ""];
-    var el = pill(p[0], p[1]);
-    el.className += " render-" + x.state;
-    if (x.state === "failed" && x.reason) el.title = x.reason;
-    return el;
+  var RENDER_LABEL = { queued: "Render queued", running: "Rendering", rendered: "Rendered", failed: "Render failed", none: "Not rendered" };
+  function clearLabel(r) { return r.cleared ? (r.auto_cleared ? "Auto-cleared" : "Cleared") : r.revoked ? "Revoked" : "Not cleared"; }
+  function statusOf(r) {
+    var rs = renderOf(r).state;
+    return [clearLabel(r) + " · " + (RENDER_LABEL[rs] || rs), rs === "failed" ? "bad" : r.cleared ? "good" : "warn"];
   }
+  function statusHtml(r) { var s = statusOf(r); return '<span class="status ' + s[1] + '">' + esc(s[0]) + "</span>"; }
   function renderLine(x) {
     if (x.state === "rendered") {
       var c = x.checks || {};
@@ -266,18 +317,26 @@
     if (x.state === "queued") return "Render queued" + (x.requested_by && x.requested_by.indexOf("auto") === 0 ? " (automatic)" : "") + "…";
     if (x.state === "running") return "Rendering…";
     if (x.state === "failed") return "Render failed: " + (x.reason || "unknown") + (x.limit_hit ? " (" + x.limit_hit + ")" : "");
-    return "Not rendered yet.";
+    return "Not rendered yet. A successful render is needed to preview and clear this revision.";
   }
-  function matches(s) {
-    var t = $("f-text").value.trim().toLowerCase(), en = $("f-engine").value, stt = $("f-status").value;
-    if (t && (s.id + " " + (s.title || "")).toLowerCase().indexOf(t) < 0) return false;
-    if (en && s.engine !== en) return false;
-    if (!stt) return true;
-    return s.revisions.some(function (r) {
-      var rs = renderOf(r).state;
-      return stt === "cleared" ? r.cleared : stt === "uncleared" ? !r.cleared : stt === "rendered" ? r.rendered :
-        stt === "rendering" ? (rs === "queued" || rs === "running") : stt === "failed" ? rs === "failed" : !r.rendered;
+  function newest(s) { return s.revisions.reduce(function (m, r) { return r.created_at && r.created_at > m ? r.created_at : m; }, ""); }
+  function rows() {
+    var t = $("f-text").value.trim().toLowerCase(), en = $("f-engine").value, fc = $("f-clear").value, fr = $("f-render").value, so = $("f-sort").value;
+    var list = S.songs.filter(function (s) {
+      return (!t || (s.id + " " + (s.title || "")).toLowerCase().indexOf(t) >= 0) && (!en || s.engine === en);
     });
+    if (so === "title") list = list.slice().sort(function (a, b) { return (a.title || a.id).localeCompare(b.title || b.id); });
+    if (so === "recent") list = list.slice().sort(function (a, b) { return newest(b).localeCompare(newest(a)); });
+    var out = [];
+    list.forEach(function (s) {
+      s.revisions.forEach(function (r) {
+        var rs = renderOf(r).state;
+        if (fc && (fc === "yes") !== !!r.cleared) return;
+        if (fr && (fr === "rendering" ? !(rs === "queued" || rs === "running") : rs !== fr)) return;
+        out.push([s, r]);
+      });
+    });
+    return out;
   }
   function renderSongs() {
     var engines = {};
@@ -288,35 +347,36 @@
       Object.keys(engines).sort().forEach(function (e) { fe.appendChild(h("option", { value: e, text: e })); });
       fe.value = cur;
     }
-    var ul = clear($("songs")), shown = 0;
-    S.songs.filter(matches).forEach(function (s) {
-      shown++;
-      var li = h("li", {}, h("div", {}, h("strong", { text: s.title || s.id }), pill(s.engine || "?"), s.archived ? pill("archived", "warn") : null),
-        h("div", { class: "muted small", text: s.id }));
-      s.revisions.forEach(function (r) {
-        var sel = S.sel && S.sel.sid === s.id && S.sel.rev === r.revision;
-        li.appendChild(h("div", { class: "rev" + (sel ? " sel" : ""), onclick: function () { select(s.id, r.revision); } },
-          h("span", { text: "r" + r.revision }),
-          pill(r.cleared ? "cleared" : r.revoked ? "revoked" : "not cleared", r.cleared ? "ok" : r.revoked ? "bad" : ""),
-          r.auto_cleared ? pill("auto-cleared", "warn") : null,
-          r.pending_manual && S.autoClear && S.autoClear.enabled ? pill("needs manual clear", "") : null,
-          renderPill(r)));
-      });
-      ul.appendChild(li);
-    });
-    $("songs-empty").hidden = shown > 0;
+    var box = $("songs"), list = rows(), scroll = box.scrollTop, focused = document.activeElement && document.activeElement.classList.contains("track") ? document.activeElement.dataset.key : null;
+    var seen = {};
+    list.forEach(function (x) { seen[x[0].id] = 1; });
+    $("count").textContent = Object.keys(seen).length + " songs";
+    if (!list.length) {
+      box.innerHTML = '<div class="pad"><h3>No matching songs</h3><p class="muted">Try another title or reset your filters.</p><button type="button" id="f-reset">Reset filters</button></div>';
+      return;
+    }
+    box.innerHTML = list.map(function (x) {
+      var s = x[0], r = x[1], c = renderOf(r).checks || {}, on = S.sel && S.sel.sid === s.id && S.sel.rev === r.revision;
+      var fail = renderOf(r).state === "failed" ? ' title="' + esc(renderLine(renderOf(r))) + '"' : ' title="' + esc(s.title || s.id) + '"';
+      return '<button type="button" class="track" data-song="' + esc(s.id) + '" data-rev="' + r.revision + '" data-key="' + esc(s.id + "/" + r.revision) + '" aria-current="' + on + '"' + fail + '>' +
+        '<span><strong>' + esc(s.title || s.id) + '</strong><small><span class="engine">' + esc(s.engine || "?") + '</span> · r' + r.revision +
+        (s.archived ? " · archived" : "") + (r.pending_manual && S.autoClear && S.autoClear.enabled ? " · needs manual clear" : "") + '</small></span>' +
+        '<span>' + statusHtml(r) + '</span><span class="time">' + fmt(r.duration_s != null ? r.duration_s : c.duration_s) + '</span></button>';
+    }).join("");
+    box.scrollTop = scroll;
+    if (focused) { var f = box.querySelector('[data-key="' + focused.replace(/"/g, "") + '"]'); if (f) f.focus({ preventScroll: true }); }
   }
-  /* auto-clear: an operator switch, off by default; turning it on takes two clicks */
+  /* auto-clear: an operator switch, off by default; turning it on asks first */
   function renderAutoClear() {
     var a = S.autoClear, btn = $("ac-btn");
     $("autoclear").hidden = !a;          // the server sends it only to a signed-in person
     if (!a) return;
-    var st = $("ac-state");
-    st.textContent = a.enabled ? "ON" : "off"; st.className = "pill " + (a.enabled ? "warn" : "");
-    if (!btn.classList.contains("armed")) btn.textContent = a.enabled ? "Turn auto-clear off" : "Turn auto-clear on";
-    btn.classList.toggle("danger", !a.enabled);
+    btn.textContent = a.enabled ? "● ON" : "○ OFF";
+    btn.setAttribute("aria-checked", a.enabled ? "true" : "false");
+    btn.style.color = a.enabled ? "var(--green)" : "var(--sub)";
     if (document.activeElement !== $("ac-scope")) $("ac-scope").value = a.scope;
-    $("ac-pending").textContent = a.pending_manual + " pending manual clear";
+    var n = a.pending_manual, p = $("ac-pending");
+    p.textContent = n + " pending manual clear" + (n === 1 ? "" : "s"); p.className = "pill " + (n ? "warn" : "");
   }
   function setAutoClear(body) {
     api("library/auto-clear", { method: "POST", body: body }).then(function (r) {
@@ -329,13 +389,17 @@
   }
   function renderMirror() {
     var m = S.mirror;
-    $("mirror").textContent = !m ? "Mirror status unavailable." :
-      "Mirror: " + (m.remote_configured ? m.state + (m.unpushed_commits ? ", " + m.unpushed_commits + " unpushed" : "") +
-        (m.last_ok_at ? ", last push ok" : "") : "local only (no remote configured)") + (m.remote_configured && m.detail ? " (" + m.detail + ")" : "");
+    $("mirror").textContent = !m ? "Mirror status unavailable" :
+      "Mirror · " + (m.remote_configured ? m.state + (m.unpushed_commits ? ", " + m.unpushed_commits + " unpushed" : "") +
+        (m.last_ok_at ? ", last push ok" : "") : "Local only") + (m.remote_configured && m.detail ? " (" + m.detail + ")" : "");
   }
 
-  function select(sid, rev) {
-    S.msg = null; S.sel = { sid: sid, rev: rev }; S.detail = null; renderSongs(); loadDetail();
+  function select(sid, rev, section) {
+    if (!S.sel || S.sel.sid !== sid || S.sel.rev !== rev) stopPreview();
+    S.msg = null; S.sel = { sid: sid, rev: rev }; S.detail = null; S.section = section || "Overview"; S.mobileDetail = true;
+    $("detail").dataset.key = "";
+    $("library-wrap").classList.add("show-detail");
+    renderSongs(); renderDetail(); loadDetail();
   }
   function loadDetail() {
     if (!S.sel) return;
@@ -345,125 +409,178 @@
       S.detail = r.ok ? r.data : null; renderDetail(r.ok ? null : "Could not load this revision (" + r.status + ")");
     }, function () {});
   }
-  function kv(dl, k, v) { dl.appendChild(h("dt", { text: k })); dl.appendChild(h("dd", { text: v == null || v === "" ? "-" : String(v) })); }
+  function fact(name, value) { return '<div class="fact"><small>' + esc(name) + '</small><strong>' + esc(value == null || value === "" ? "—" : value) + "</strong></div>"; }
+  function who(a) { return !a ? "Unknown" : a.slug ? a.slug + " (" + a.kind + ")" : a.kind || "Unknown"; }
+  function songRow(sid) { return S.songs.filter(function (x) { return x.id === sid; })[0]; }
+
+  /* preview: one shared <audio> outside the detail pane, so re-drawing the pane never stops a preview */
+  var PV = { audio: new Audio(), key: null };
+  PV.audio.preload = "none";
+  function pvKey() { return S.sel ? S.sel.sid + "/" + S.sel.rev : null; }
+  function stopPreview() { PV.audio.pause(); PV.key = null; PV.audio.removeAttribute("src"); try { PV.audio.load(); } catch (e) {} }
+  function pvDuration() {
+    var d = PV.audio.duration, c = S.detail && renderOf(S.detail.summary).checks;
+    return isFinite(d) && d > 0 ? d : (c && c.duration_s) || (S.detail && S.detail.summary.duration_s) || 0;
+  }
+  function updatePreview() {
+    var btn = $("pv-btn"); if (!btn) return;
+    var mine = PV.key === pvKey(), pos = mine ? PV.audio.currentTime : 0, dur = pvDuration();
+    btn.textContent = mine && !PV.audio.paused ? "❚❚ Pause sample" : "▶ Play sample";
+    $("pv-time").textContent = fmt(pos) + " / " + fmt(dur);
+    var seek = $("pv-seek"); seek.max = String(Math.max(1, Math.round(dur))); if (document.activeElement !== seek) seek.value = String(Math.floor(pos));
+    setWave($("pv-wave"), dur ? pos / dur : 0);
+  }
+  ["timeupdate", "play", "pause", "ended", "loadedmetadata"].forEach(function (ev) { PV.audio.addEventListener(ev, updatePreview); });
+  PV.audio.addEventListener("error", function () { if (PV.key) toast("The preview could not be played."); });
+  function togglePreview() {
+    var k = pvKey(); if (!k) return;
+    if (PV.key !== k) {
+      PV.key = k; PV.audio.src = API + "library/songs/" + encodeURIComponent(S.sel.sid) + "/revisions/" + S.sel.rev + "/preview";
+    }
+    if (PV.audio.paused) { var p = PV.audio.play(); if (p && p.catch) p.catch(function () {}); } else PV.audio.pause();
+  }
+
+  function playerHtml(d) {
+    var rs = renderOf(d.summary), c = rs.checks || {};
+    if (!d.preview_available) {
+      return '<div class="fact"><strong class="' + (rs.state === "failed" ? "bad" : "warn") + '">' + esc(RENDER_LABEL[rs.state] || rs.state) + '</strong>' +
+        '<p class="muted" id="render-state">' + esc(renderLine(rs)) + '</p></div><div class="zone" id="render-slot"></div>';
+    }
+    return '<div class="player"><div class="wave" id="pv-wave" aria-hidden="true"></div><div class="row spread">' +
+      '<button type="button" class="primary" id="pv-btn" data-action="preview">▶ Play sample</button><span class="time" id="pv-time"></span></div>' +
+      '<input id="pv-seek" type="range" min="0" max="1" value="0" step="1" aria-label="Seek preview"></div>' +
+      '<div class="facts">' + fact("Duration", fmt(c.duration_s)) + fact("Loudness", c.loudness_lufs == null ? null : Number(c.loudness_lufs).toFixed(1) + " LUFS") +
+      fact("Checks", "Passed") + '</div><span class="status good">Duration, loudness and peak checks passed</span>';
+  }
+
+  var SECTIONS = ["Overview", "Preview", "Clearance", "Revisions", "Source"];
+  function sectionHtml(d) {
+    var sm = d.summary, rv = d.revision || {}, pv = rv.provenance || {}, sid = S.sel.sid, evs = d.clearance || [], last = evs[evs.length - 1];
+    if (S.section === "Overview") {
+      return '<h3>Track information</h3><div class="facts">' + fact("Engine", d.song.engine) + fact("Author", who(rv.author)) + fact("Created", (rv.created_at || "").slice(0, 10)) + '</div>' +
+        '<p class="muted">' + esc(pv.notes || "No provenance notes recorded.") + '</p>' + (pv.source_url ? '<p class="small"><code>' + esc(pv.source_url) + '</code></p>' : "") +
+        (rv.note ? '<p class="small">Revision note: ' + esc(rv.note) + '</p>' : "") + '<div class="zone"><h3>Preview</h3>' + playerHtml(d) + '</div>';
+    }
+    if (S.section === "Preview") return '<h3>Preview checks</h3>' + playerHtml(d);
+    if (S.section === "Clearance") {
+      var sha = String(sm.source_sha256 || ""), canClear = d.preview_available && !sm.cleared;
+      var help = sm.cleared ? "This revision is already cleared." : !d.preview_available ? "Render this revision before clearing." : "Allows this revision to go on air.";
+      var s = '<h3>Revision clearance</h3>';
+      if (rv.author && rv.author.kind === "agent" && !sm.cleared) s += '<p class="muted small">Written by the agent ' + esc(rv.author.slug || "?") + '. It cannot air until you clear it.</p>';
+      s += '<div class="facts">' + fact("State", clearLabel(sm)) + fact("Recorded by", last ? last.by : null) + fact("Recorded at", last ? String(last.at).replace("T", " ") : null) + '</div>';
+      s += '<p class="muted small">Source hash <code title="' + esc(sha) + '">' + esc(sha.slice(0, 12)) + '</code> · Clearing records the signed-in session\'s user id, the time and this exact revision.</p>';
+      if (sm.auto_cleared) s += '<p class="small"><span class="pill good">Auto-cleared</span> ' + esc(sm.auto_clear_rule || "") + '</p>';
+      else if (sm.auto_clear && !sm.auto_clear.eligible && sm.auto_clear.reason !== "auto-clear is off") s += '<p class="muted small">Waits for a manual clear: ' + esc(sm.auto_clear.reason) + '</p>';
+      s += '<div class="form"><label for="clr-note">Operator note <span class="muted">(optional)</span></label><input id="clr-note" maxlength="200" placeholder="Add context for the clearance log"></div>';
+      s += '<div class="row zone"><button type="button" id="clr-btn" class="primary" data-action="clear-rev"' + (canClear ? "" : " disabled") + '>Clear r' + sm.revision + '</button><small>' + esc(help) + '</small></div>';
+      s += '<div id="clr-msg" class="msg' + (S.msg ? " " + S.msg.kind : "") + '">' + esc(S.msg ? S.msg.text : "") + '</div>';
+      s += '<div class="zone"><h3>Audit history</h3>' + (evs.slice().reverse().map(function (e) {
+        return '<div class="listitem small"><strong>' + esc(e.action === "clear" ? "Cleared" : e.action === "revoke" ? "Revoked" : e.action) + '</strong> · ' + esc(e.by) + ' · ' + esc(e.at) +
+          '<br><code>' + esc(String(e.source_sha256 || "").slice(0, 12)) + '</code>' + (e.note ? " · “" + esc(e.note) + "”" : "") + '</div>';
+      }).join("") || '<p class="muted">No clearance events yet.</p>') + '</div>';
+      if (sm.cleared) s += '<div class="zone"><h3>Withdraw clearance</h3><p class="muted small">Stops this revision from being selected for future airplay.</p><button type="button" id="rev-btn" class="quiet" data-action="revoke">Revoke clearance</button></div>';
+      return s;
+    }
+    if (S.section === "Revisions") {
+      var row = songRow(sid);
+      return '<h3>Revision timeline</h3>' + ((row ? row.revisions : []).slice().reverse().map(function (v) {
+        return '<div class="listitem"><div class="row spread"><strong>r' + v.revision + (v.revision === (row.current_revision) ? " · current" : "") + '</strong>' + statusHtml(v) + '</div>' +
+          '<p class="muted small">' + esc(v.created_at || "") + ' · ' + esc(who(v.author)) + '</p>' +
+          (v.revision === S.sel.rev ? (rv.note ? '<p>' + esc(rv.note) + '</p>' : "") : '<button type="button" data-action="revision" data-value="' + v.revision + '">Open r' + v.revision + '</button>') + '</div>';
+      }).join("") || '<p class="muted">No revisions.</p>');
+    }
+    return '<h3>Read-only source</h3><p class="muted small">Seed ' + esc(rv.seed == null ? "—" : rv.seed) + ' · Parameters <code>' + esc(JSON.stringify(rv.params || {})) + '</code></p>' +
+      (d.files || []).map(function (f, i) {
+        return '<div class="zone"><div class="row spread"><strong>' + esc(f.name) + ' <small>(' + f.size + ' bytes)</small></strong>' +
+          (f.text != null ? '<button type="button" data-action="copy" data-index="' + i + '" aria-label="Copy ' + esc(f.name) + '">Copy</button>' : "") + '</div>' +
+          (f.text != null ? '<pre>' + esc(f.text) + '</pre>' : '<p class="muted small">binary or large file, not shown</p>') + '</div>';
+      }).join("");
+  }
 
   function renderDetail(err) {
     var box = $("detail"), d = S.detail;
-    if (box.querySelector("audio") && d && box.dataset.key === S.sel.sid + "/" + S.sel.rev) { updateActions(); return; }  // keep the preview playing across polls
-    clear(box);
-    if (!d) { box.appendChild(h("div", { class: "muted", text: err || "Pick a revision to see its source, provenance and preview." })); return; }
-    box.dataset.key = S.sel.sid + "/" + S.sel.rev;
-    var sm = d.summary, rv = d.revision || {}, pv = rv.provenance || {};
-    box.appendChild(h("h2", { text: (d.song.title || S.sel.sid) + "  r" + sm.revision }));
-    var dl = h("dl");
-    kv(dl, "Engine", d.song.engine); kv(dl, "Created", rv.created_at);
-    kv(dl, "Author", rv.author ? JSON.stringify(rv.author) : "");
-    kv(dl, "Provenance", pv.kind + (pv.licence ? " · " + pv.licence : "") + (pv.source_url ? " · " + pv.source_url : ""));
-    if (pv.notes) kv(dl, "Notes", pv.notes);
-    kv(dl, "Source hash", rv.source_sha256); kv(dl, "Seed", rv.seed); kv(dl, "Params", JSON.stringify(rv.params || {}));
-    if (rv.note) kv(dl, "Revision note", rv.note);
-    box.appendChild(dl);
-
-    box.appendChild(h("h3", { text: "Preview" }));
-    var rs = renderOf(sm);
-    box.appendChild(h("div", { id: "render-state", class: "row" }, renderPill(sm), h("span", { class: "small", text: renderLine(rs) })));
-    if (d.preview_available) {
-      box.appendChild(h("audio", { controls: "", preload: "none", src: API + "library/songs/" + encodeURIComponent(S.sel.sid) + "/revisions/" + S.sel.rev + "/preview" }));
-    } else {
-      box.appendChild(h("div", { class: "muted", text: "No cached render for this revision yet, so it cannot be previewed or cleared." }));
-      box.appendChild(renderControl(S.sel.sid, S.sel.rev, rs));
+    if (!S.sel || !d) {
+      box.dataset.key = "";
+      box.innerHTML = '<div class="pad"><button type="button" class="mobile-back" data-action="back">← Back to songs</button><h2>' +
+        (S.sel && !err ? "Loading…" : "Select a revision") + '</h2><p class="muted">' + esc(err || "Pick a revision to see its source, provenance, preview and clearance.") + '</p></div>';
+      return;
     }
-
-    box.appendChild(h("h3", { text: "Clearance" }));
-    if (rv.author && rv.author.kind === "agent" && !sm.cleared)
-      box.appendChild(h("div", { class: "muted small", text: "Written by the agent " + (rv.author.slug || "?") + ". It cannot air until you clear it." }));
-    box.appendChild(h("div", { id: "clr-status" }));
-    if (sm.auto_cleared)
-      box.appendChild(h("div", { class: "small" }, pill("auto-cleared", "warn"), h("span", { text: " by the auto-clear rule: " + (sm.auto_clear_rule || "") })));
-    else if (sm.auto_clear && !sm.auto_clear.eligible && sm.auto_clear.reason !== "auto-clear is off")
-      box.appendChild(h("div", { class: "muted small", text: "Waits for a manual clear: " + sm.auto_clear.reason }));
-    var note = h("input", { id: "clr-note", type: "text", placeholder: "Optional note", maxlength: "200" });
-    var cb = h("button", { id: "clr-btn", class: "good" });
-    var rb = h("button", { id: "rev-btn", class: "danger" });
-    twoClick(rb, "Revoke", "Click again to revoke", function () { act("revoke"); });
-    cb.addEventListener("click", function () { act("clear"); });
-    box.appendChild(h("div", { class: "row wrap" }, note, cb, rb));
-    box.appendChild(h("div", { id: "clr-msg", class: "msg" + (S.msg ? " " + S.msg.kind : ""), text: S.msg ? S.msg.text : "" }));
-    box.appendChild(h("div", { class: "muted small", text: "Clearing is recorded with the signed-in session's user id, the time and the source hash." }));
-    var ev = d.clearance || [];
-    if (ev.length) {
-      var ul = h("ul", { class: "list small" });
-      ev.slice().reverse().forEach(function (e) { ul.appendChild(h("li", { text: e.at + "  " + e.action + "  by " + e.by + "  hash " + String(e.source_sha256).slice(0, 12) + (e.note ? "  “" + e.note + "”" : "") })); });
-      box.appendChild(ul);
-    }
-
-    box.appendChild(h("h3", { text: "Delete" }));
-    var db = h("button", { id: "del-btn", class: "danger" });
-    twoClick(db, "Delete song " + S.sel.sid, "Click again to delete " + S.sel.sid, function () { delSong(S.sel.sid); });
-    box.appendChild(h("div", { class: "row wrap" }, db));
-    box.appendChild(h("div", { id: "del-msg", class: "msg" }));
-    box.appendChild(h("div", { class: "muted small", text: "Hides the whole song (every revision) from Library, the DJ, the queue and rotation. " +
-      "Nothing is removed: it can be restored from Deleted songs below. Refused while the song is queued or on air." }));
-
-    box.appendChild(h("h3", { text: "Source (read only)" }));
-    (d.files || []).forEach(function (f) {
-      box.appendChild(h("div", { class: "muted small", text: f.name + "  (" + f.size + " bytes)" }));
-      box.appendChild(f.text != null ? h("pre", { text: f.text }) : h("div", { class: "muted small", text: "binary or large file, not shown" }));
-    });
-    updateActions();
-  }
-  function updateActions() {
-    var d = S.detail; if (!d || !$("clr-btn")) return;
-    var sm = d.summary, sha12 = String(sm.source_sha256 || "").slice(0, 12);
-    var cb = $("clr-btn"), rb = $("rev-btn");
-    cb.textContent = "Clear " + S.sel.sid + " r" + sm.revision + " (hash " + sha12 + ") for air";
-    cb.disabled = !d.preview_available || sm.cleared;
-    rb.disabled = !sm.cleared;
-    var st = clear($("clr-status"));
-    st.appendChild(sm.cleared ? pill("cleared by " + sm.cleared_by + " at " + sm.cleared_at, "ok") : pill(sm.revoked ? "revoked" : "not cleared", sm.revoked ? "bad" : ""));
+    var sm = d.summary, kk = S.sel.sid + "/" + S.sel.rev;
+    var blocked = onStation(S.sel.sid);
+    // rebuild only when something shown changed (polls run every 10 s); typing in the note survives a rebuild
+    var key = JSON.stringify([kk, S.section, sm, d.clearance, d.preview_available, S.msg, blocked, (songRow(S.sel.sid) || {}).revisions]);
+    if (box.dataset.key === key) { updatePreview(); return; }
+    var active = document.activeElement, focusId = active && box.contains(active) ? active.id : null, caret = focusId === "clr-note" ? active.selectionStart : null;
+    var scroll = box.querySelector(".content") ? box.querySelector(".content").scrollTop : 0;
+    box.dataset.key = key;
+    var rv = d.revision || {}, pv = rv.provenance || {};
+    box.innerHTML = '<div class="record"><button type="button" class="mobile-back" data-action="back">← Back to songs</button>' +
+      '<div class="inline"><div class="art" aria-hidden="true"></div><div><div class="eyebrow">Revision ' + sm.revision + '</div><div class="muted small mono">' + esc(S.sel.sid) + '</div></div></div>' +
+      '<h2 tabindex="-1" id="detail-title">' + esc(d.song.title || S.sel.sid) + '</h2><div class="row">' +
+      '<span class="pill">' + esc(d.song.engine || "?") + '</span><span class="pill">' + esc([pv.kind, pv.licence].filter(Boolean).join(" · ") || "Provenance unavailable") + '</span>' +
+      statusHtml(sm) + '</div></div>' +
+      '<div class="segments" role="group" aria-label="Revision sections">' + SECTIONS.map(function (v) {
+        return '<button type="button" data-action="section" data-value="' + v + '" aria-pressed="' + (S.section === v) + '">' + v + '</button>';
+      }).join("") + '</div>' +
+      '<div class="content" aria-label="' + S.section + '" data-section="' + S.section + '">' + sectionHtml(d) + '</div>' +
+      '<div class="detailfooter"><details class="zone" id="danger"' + (S.dangerOpen ? " open" : "") + '><summary>Danger zone</summary>' +
+      '<p class="small muted">Delete hides the whole song (every revision) from Library, the DJ, the queue and rotation. Nothing is removed: restore it from Deleted songs. Refused while the song is queued or on air.</p>' +
+      '<button type="button" id="del-btn" class="dangerbtn" data-action="delete"' + (blocked ? ' disabled title="Queued or on air"' : "") + '>Delete song</button><div id="del-msg" class="msg"></div></details></div>';
+    var slot = $("render-slot");
+    if (slot) slot.appendChild(renderControl(S.sel.sid, S.sel.rev, renderOf(sm)));
+    var note = $("clr-note");
+    if (note) { note.value = S.drafts[kk] || ""; note.addEventListener("input", function () { S.drafts[kk] = note.value; }); }
+    $("danger").addEventListener("toggle", function () { S.dangerOpen = $("danger").open; });
+    if (focusId && $(focusId)) { $(focusId).focus({ preventScroll: true }); if (caret != null) try { $(focusId).setSelectionRange(caret, caret); } catch (e) {} }
+    if (box.querySelector(".content")) box.querySelector(".content").scrollTop = scroll;
+    updatePreview();
   }
   function act(action) {
-    var sel = S.sel, msg = $("clr-msg");
+    var sel = S.sel, kk = sel.sid + "/" + sel.rev;
     api("library/songs/" + encodeURIComponent(sel.sid) + "/revisions/" + sel.rev + "/" + action,
-        { method: "POST", body: { note: $("clr-note").value } }).then(function (r) {
-      S.msg = { kind: r.ok ? "ok" : "bad", text: r.ok ? (action === "clear" ? "Cleared." : "Revoked.") :
-        "Refused (" + r.status + "): " + ((r.data && (r.data.detail || r.data.error)) || "error") };
-      msg.className = "msg " + S.msg.kind; msg.textContent = S.msg.text;
+        { method: "POST", body: { note: S.drafts[kk] || "" } }).then(function (r) {
+      S.msg = { kind: r.ok ? "ok" : "bad", text: r.ok ? (action === "clear" ? "Cleared r" + sel.rev + " for air." : "Revoked r" + sel.rev + ".") :
+        "Refused (" + r.status + "): " + errText(r) };
+      if (r.ok) { S.drafts[kk] = ""; toast(S.msg.text); }
       pollLibrary(); S.detail = null; $("detail").dataset.key = ""; loadDetail();
     });
   }
 
   function delSong(sid) {
-    var msg = $("del-msg");
     api("library/songs/" + encodeURIComponent(sid) + "/delete", { method: "POST", body: {} }).then(function (r) {
       if (!r.ok) {
-        msg.className = "msg bad";
-        msg.textContent = "Refused (" + r.status + "): " + ((r.data && (r.data.detail || r.data.error)) || "error");
+        var msg = $("del-msg");
+        if (msg) { msg.className = "msg bad"; msg.textContent = "Refused (" + r.status + "): " + errText(r); }
+        toast("Delete refused: " + errText(r));
         return;
       }
-      S.sel = null; S.detail = null; S.msg = null; $("detail").dataset.key = "";
+      stopPreview();
+      S.sel = null; S.detail = null; S.msg = null; S.mobileDetail = false; $("detail").dataset.key = "";
+      $("library-wrap").classList.remove("show-detail");
       renderDetail("Deleted " + sid + ". Restore it from Deleted songs below.");
+      $("deleted-box").open = true;
+      toast("Song moved to Deleted songs");
       pollLibrary();
     });
   }
   function restoreSong(sid, btn, st) {
     btn.disabled = true;
     api("library/songs/" + encodeURIComponent(sid) + "/restore", { method: "POST", body: {} }).then(function (r) {
-      if (!r.ok) { btn.disabled = false; st.textContent = "Refused (" + r.status + "): " + ((r.data && (r.data.detail || r.data.error)) || "error"); return; }
+      if (!r.ok) { btn.disabled = false; st.textContent = "Refused (" + r.status + "): " + errText(r); return; }
+      toast("Restored " + sid);
       pollLibrary();
     }, function () { btn.disabled = false; st.textContent = "Connection lost"; });
   }
   function renderDeleted() {
-    var ul = clear($("deleted")), n = S.deleted.length;
-    $("deleted-count").textContent = n ? "(" + n + ")" : "(none)";
+    var box = clear($("deleted")), n = S.deleted.length;
+    $("deleted-count").textContent = String(n);
     S.deleted.forEach(function (s) {
-      var b = h("button", { text: "Restore" }), st = h("span", { class: "muted small" });
+      var b = h("button", { text: "Restore", "aria-label": "Restore " + (s.title || s.id) }), st = h("span", { class: "muted small" });
       b.addEventListener("click", function () { restoreSong(s.id, b, st); });
-      ul.appendChild(h("li", {}, h("div", {}, h("strong", { text: s.title || s.id }), pill(s.engine || "?"), pill("deleted", "bad")),
-        h("div", { class: "muted small", text: s.id + "  deleted " + s.deleted_at + " by " + s.deleted_by }),
-        h("div", { class: "row" }, b, st)));
+      box.appendChild(h("div", { class: "listitem" }, h("div", { class: "row spread" }, h("div", {}, h("strong", { text: s.title || s.id }), " ", pill(s.engine || "?")), b),
+        h("div", { class: "muted small", text: s.id + " · deleted " + s.deleted_at + " by " + s.deleted_by }), st));
     });
-    if (!n) ul.appendChild(h("li", { class: "muted", text: "No deleted songs." }));
+    if (!n) box.appendChild(h("p", { class: "muted listitem", text: "No deleted songs." }));
   }
 
   /* ---------- render control (a revision without a cached render) ---------- */
@@ -472,16 +589,16 @@
     var wrap = h("div", { class: "row", "data-job": jobKey(sid, rev) });
     var j = S.jobs[jobKey(sid, rev)] || (rs && rs.job_id ? { id: rs.job_id, state: rs.state === "rendered" ? "done" : rs.state, reason: rs.reason, limit_hit: rs.limit_hit } : null);
     var failed = j && j.state === "failed";
-    var btn = h("button", { text: failed ? "Retry render" : j && j.state === "done" ? "Re-render" : "Render preview" });
+    var btn = h("button", { class: "primary", text: failed ? "Retry render" : j && j.state === "done" ? "Re-render" : "Render preview" });
     var st = h("span", { class: "muted small" });
     // with rs the state line above already says it; the status here is only for places without one
-    if (j && (j.state === "queued" || j.state === "running")) { btn.disabled = true; if (!rs) st.textContent = "Render " + j.state + "…"; }
+    if (j && (j.state === "queued" || j.state === "running")) { btn.disabled = true; btn.textContent = "Rendering…"; if (!rs) st.textContent = "Render " + j.state + "…"; }
     else if (failed && !rs) st.textContent = "Render failed: " + (j.reason || "unknown") + (j.limit_hit ? " (" + j.limit_hit + ")" : "");
     btn.addEventListener("click", function () {
       btn.disabled = true; st.textContent = "Queued…";
       api("library/songs/" + encodeURIComponent(sid) + "/revisions/" + rev + "/render", { method: "POST", body: {} }).then(function (r) {
         if (!r.ok) { btn.disabled = false; st.textContent = "Could not start a render (" + r.status + ")"; return; }
-        S.jobs[jobKey(sid, rev)] = r.data; pollJobs();
+        S.jobs[jobKey(sid, rev)] = r.data; toast("Preview render started"); pollJobs();
       }, function () { btn.disabled = false; st.textContent = "Connection lost"; });
     });
     wrap.appendChild(btn); wrap.appendChild(st);
@@ -493,7 +610,7 @@
       return api("renders/" + S.jobs[k].id).then(function (r) {
         if (!r.ok) return;
         var was = S.jobs[k].state; S.jobs[k] = r.data;
-        // refresh the list on completion; rebuild the detail pane (and its audio) only for the selected revision
+        // refresh the list on completion; rebuild the detail pane only for the selected revision
         if (r.data.state !== was && (r.data.state === "done" || r.data.state === "failed")) { pollLibrary(); if (S.sel && jobKey(S.sel.sid, S.sel.rev) === k) { $("detail").dataset.key = ""; loadDetail(); } }
         else if (S.sel && jobKey(S.sel.sid, S.sel.rev) === k) { $("detail").dataset.key = ""; loadDetail(); }
       }, function () {});
@@ -502,9 +619,14 @@
 
   /* ---------- Library: music tools ---------- */
   function renderTools() {
-    var ul = clear($("tools"));
+    var box = $("tools");
+    $("tools-count").textContent = String(S.tools.length);
+    var key = JSON.stringify(S.tools.map(function (t) { return [t.id, t.title, t.current_revision, t.revisions.length]; }));
+    if (box.dataset.key === key) return;            // keep opened tools open across polls
+    box.dataset.key = key; clear(box);
     S.tools.forEach(function (t) {
-      var d = h("details", {}, h("summary", {}, h("strong", { text: t.title || t.id }), pill(t.id), pill(t.revisions.length + (t.revisions.length === 1 ? " revision" : " revisions"))));
+      var d = h("details", { class: "listitem" }, h("summary", {}, (t.title || t.id) + " · r" + (t.current_revision || t.revisions.length) + " ",
+        h("small", { text: "(" + t.revisions.length + (t.revisions.length === 1 ? " revision)" : " revisions)") })));
       var body = h("div", { class: "muted small", text: "Loading…" });
       d.appendChild(body);
       d.addEventListener("toggle", function () {
@@ -514,48 +636,46 @@
         api("library/tools/" + encodeURIComponent(t.id) + "/revisions/" + rev).then(function (r) {
           clear(body); body.className = "";
           if (!r.ok) { body.className = "muted small"; body.textContent = "Could not load (" + r.status + ")"; return; }
-          var rv = r.data.revision || {}, dl = h("dl");
-          kv(dl, "Revision", rev); kv(dl, "Created", rv.created_at); kv(dl, "Author", rv.author ? JSON.stringify(rv.author) : "");
-          kv(dl, "Description", (r.data.tool || {}).description); kv(dl, "Note", rv.note);
-          body.appendChild(dl);
-          (r.data.files || []).forEach(function (f) { body.appendChild(h("div", { class: "muted small", text: f.name })); if (f.text != null) body.appendChild(h("pre", { text: f.text })); });
+          var rv = r.data.revision || {};
+          body.innerHTML = '<div class="facts">' + fact("Revision", rev) + fact("Created", (rv.created_at || "").slice(0, 10)) + fact("Author", who(rv.author)) + '</div>' +
+            ((r.data.tool || {}).description ? '<p class="muted small">' + esc(r.data.tool.description) + '</p>' : "") + (rv.note ? '<p class="small">' + esc(rv.note) + '</p>' : "");
+          (r.data.files || []).forEach(function (f) { body.appendChild(h("small", { text: f.name })); if (f.text != null) body.appendChild(h("pre", { text: f.text })); });
         }, function () {});
       });
-      ul.appendChild(h("li", {}, d));
+      box.appendChild(d);
     });
-    $("tools-empty").hidden = S.tools.length > 0;
+    if (!S.tools.length) box.appendChild(h("p", { class: "muted listitem", text: "The DJ has not made a tool yet." }));
   }
 
   /* ---------- DJ tab ---------- */
   function when(ts) { return ts ? new Date(ts * 1000).toLocaleTimeString() : ""; }
-  function songTitle(sid) { var s = S.songs.filter(function (x) { return x.id === sid; })[0]; return s ? (s.title || sid) : sid; }
+  function songTitle(sid) { var s = songRow(sid); return s ? (s.title || sid) : sid; }
   function revOf(sid, rev) {
-    var s = S.songs.filter(function (x) { return x.id === sid; })[0];
+    var s = songRow(sid);
     return s ? s.revisions.filter(function (r) { return r.revision === rev; })[0] : null;
   }
-  function openInLibrary(sid, rev) { location.hash = "library"; showTab("library"); select(sid, rev); }
+  function openInLibrary(sid, rev, section) { location.hash = "library"; showTab("library"); select(sid, rev, section); }
   function resultNode(res) {
     var box = h("div", { class: "result" });
     ((res && res.songs) || []).forEach(function (it) {
-      var rv = revOf(it.song_id, it.revision), row = h("div", { class: "row wrap" },
-        h("strong", { text: songTitle(it.song_id) + " r" + it.revision }),
-        rv ? pill(rv.cleared ? "cleared" : "not cleared: needs your click in Library", rv.cleared ? "ok" : "warn") : null,
-        h("button", { text: "Open in Library", onclick: function () { openInLibrary(it.song_id, it.revision); } }));
-      box.appendChild(row);
-      if (rv && rv.rendered) box.appendChild(h("audio", { controls: "", preload: "none", src: API + "library/songs/" + encodeURIComponent(it.song_id) + "/revisions/" + it.revision + "/preview" }));
-      else if (rv) box.appendChild(renderControl(it.song_id, it.revision));
+      var rv = revOf(it.song_id, it.revision);
+      box.appendChild(h("div", { class: "row" }, h("strong", { text: songTitle(it.song_id) + " r" + it.revision }),
+        rv ? pill(rv.cleared ? "cleared" : "not cleared: needs your click in Library", rv.cleared ? "good" : "warn") : null));
+      box.appendChild(h("div", { class: "row" },
+        h("button", { class: "quiet", text: "Open in Library", onclick: function () { openInLibrary(it.song_id, it.revision, "Overview"); } }),
+        rv ? h("button", { class: "quiet", text: rv.rendered ? "Preview result" : "Render result", onclick: function () { openInLibrary(it.song_id, it.revision, "Preview"); } }) : null));
     });
-    if (res && res.lineup) box.appendChild(h("div", { text: "Lineup: " + (typeof res.lineup === "string" ? res.lineup : JSON.stringify(res.lineup)) }));
-    if (res && res.note) box.appendChild(h("div", { class: "muted", text: "Note: " + res.note }));
+    if (res && res.lineup) box.appendChild(h("p", { class: "small", text: "Lineup · " + (typeof res.lineup === "string" ? res.lineup : JSON.stringify(res.lineup)) }));
+    if (res && res.note) box.appendChild(h("p", { class: "muted small", text: res.note }));
     return box;
   }
   function requestNode(r) {
-    var kind = r.state === "done" ? "ok" : r.state === "failed" || r.state === "unavailable" ? "bad" : r.state === "working" ? "warn" : "";
-    var el = h("div", { class: "rq", "data-id": r.id },
-      h("div", {}, h("strong", { text: "#" + r.id + " " + r.kind }), pill(r.state, kind), h("span", { class: "muted small", text: "  " + when(r.created_at) })),
-      h("div", { text: r.text }));
-    if (r.song_ids && r.song_ids.length) el.appendChild(h("div", { class: "muted small", text: "Songs: " + r.song_ids.map(songTitle).join(", ") }));
-    (r.messages || []).forEach(function (m) { el.appendChild(h("div", { class: "muted small", text: when(m.at) + "  " + m.text })); });
+    var kind = r.state === "done" ? "good" : r.state === "failed" || r.state === "unavailable" ? "bad" : r.state === "working" ? "warn" : "";
+    var el = h("article", { class: "listitem", "data-id": r.id },
+      h("div", { class: "row" }, pill(String(r.kind || "").toUpperCase()), pill(r.state, kind), h("small", { text: "#" + r.id + " · " + when(r.created_at) })),
+      h("p", { text: r.text }));
+    if (r.song_ids && r.song_ids.length) el.appendChild(h("small", { text: "Songs: " + r.song_ids.map(songTitle).join(", ") }));
+    (r.messages || []).forEach(function (m) { el.appendChild(h("p", { class: "muted small", text: when(m.at) + "  " + m.text })); });
     if (r.error) el.appendChild(h("div", { class: "msg bad", text: r.error }));
     if (r.result && (r.result.songs || r.result.lineup || r.result.note)) el.appendChild(resultNode(r.result));
     return el;
@@ -566,10 +686,9 @@
     return JSON.stringify([r.state, r.messages, r.result, r.error, rend, jobs]);
   }
   function renderRequests() {
-    var box = $("requests"), have = {};
+    var box = $("requests");
     S.requests.slice().sort(function (a, b) { return b.id - a.id; }).forEach(function (r, i) {
       var el = box.querySelector('[data-id="' + r.id + '"]'), sig = sigOf(r);
-      have[r.id] = 1;
       if (!el || el.dataset.sig !== sig) {
         var n = requestNode(r); n.dataset.sig = sig;
         if (el) box.replaceChild(n, el); else box.insertBefore(n, box.children[i] || null);
@@ -579,30 +698,33 @@
   }
   function renderChat() {
     var c = $("chat"), near = c.scrollHeight - c.scrollTop - c.clientHeight < 40;
-    if (c.childElementCount === S.chat.length) return;
+    if (c.childElementCount === S.chat.length && S.chat.length) return;
     clear(c);
-    S.chat.forEach(function (m) { c.appendChild(h("div", { class: "msgline " + m.role }, h("span", { class: "who", text: (m.role === "dj" ? "DJ" : "You") + "  " + when(m.at) }), h("div", { text: m.text }))); });
-    if (!S.chat.length) c.appendChild(h("div", { class: "muted", text: "No messages yet." }));
+    S.chat.forEach(function (m) { c.appendChild(h("div", { class: "listitem " + m.role }, h("small", { text: (m.role === "dj" ? "DJ" : "You") + " · " + when(m.at) }), h("p", { text: m.text }))); });
+    if (!S.chat.length) c.appendChild(h("p", { class: "muted", text: "No messages yet." }));
     if (near) c.scrollTop = c.scrollHeight;
+  }
+  function renderDjStation() {
+    var st = S.station, d = S.dj, box = clear($("dj-station")), lab = stationLabel(st);
+    box.appendChild(h("div", {}, h("div", { class: "eyebrow", text: "Station" }), h("h2", { text: st && st.current ? fmtTitle(st.current) : "Nothing on air" }),
+      h("p", { class: "muted", text: "Next · " + (st && st.next ? fmtTitle(st.next) : "nothing queued") })));
+    var djp = !d ? pill("Checking the DJ", "warn") : !d.configured ? pill("DJ unavailable", "bad") : d.busy ? pill("DJ working on #" + d.current_request, "warn") : pill("DJ ready", "good");
+    box.appendChild(h("div", { class: "row" }, pill(lab[0], lab[1]), djp, h("a", { class: "linkbtn", href: "#onair", text: "View On Air ↗" })));
   }
   function renderDjStatus() {
     var d = S.dj, box = clear($("dj-status"));
-    if (!d) { box.appendChild(h("div", { class: "muted", text: "Checking the DJ…" })); return; }
-    if (!d.configured) {
-      box.appendChild(h("div", {}, h("strong", { text: "The DJ is not configured" }), pill("unavailable", "bad")));
-      box.appendChild(h("div", { class: "muted", text: "Set agents_platform_base and dj_agent_api_key (a key scoped to the dj agent) in the DJ app settings, then ask again. The station keeps playing and the library works without it." }));
-    } else {
-      box.appendChild(h("div", {}, h("strong", { text: "The DJ is ready" }), pill(d.busy ? "working on #" + d.current_request : "idle", d.busy ? "warn" : "ok")));
-      if (d.last_error) box.appendChild(h("div", { class: "msg bad", text: "Last error: " + d.last_error }));
-    }
+    if (d && !d.configured) {
+      box.appendChild(h("p", { class: "msg bad", text: "The DJ is not configured. Set agents_platform_base and dj_agent_api_key (a key scoped to the dj agent) in the DJ app settings, then ask again. The station keeps playing and the library works without it." }));
+    } else if (d && d.last_error) box.appendChild(h("p", { class: "msg bad", text: "Last error: " + d.last_error }));
     var ok = !!(d && d.configured);
     $("rq-send").disabled = !ok; $("chat-send").disabled = !ok;
+    renderDjStation();
   }
   function renderNotes() {
     var box = clear($("notes"));
     if (!S.notes.length) { box.className = "muted"; box.textContent = "No notes yet."; return; }
     box.className = "";
-    S.notes.forEach(function (n) { box.appendChild(h("div", {}, h("div", { class: "muted small", text: n.session + "  saved " + n.saved_at }), h("pre", { text: n.text }))); });
+    S.notes.forEach(function (n) { box.appendChild(h("div", { class: "listitem" }, h("small", { text: n.session + " · saved " + n.saved_at }), h("pre", { text: n.text }))); });
   }
   function renderRqPick() {
     var sel = $("rq-songs"), keep = [].slice.call(sel.selectedOptions).map(function (o) { return o.value; });
@@ -617,12 +739,12 @@
   }
   function sendRequest() {
     var text = $("rq-text").value.trim(), ids = [].slice.call($("rq-songs").selectedOptions).map(function (o) { return o.value; });
-    if (!text) { $("rq-msg").textContent = "Write what you want first."; return; }
+    if (!text) { $("rq-msg").textContent = "Write what you want first."; $("rq-text").focus(); return; }
     $("rq-send").disabled = true;
     api("requests", { method: "POST", body: { kind: $("rq-kind").value, text: text, song_ids: ids } }).then(function (r) {
       $("rq-send").disabled = !(S.dj && S.dj.configured);
       if (!r.ok) { $("rq-msg").textContent = "Refused (" + r.status + "): " + ((r.data && r.data.error) || "error"); return; }
-      $("rq-msg").textContent = "Sent as #" + r.data.id + "."; $("rq-text").value = ""; pollDj();
+      $("rq-msg").textContent = "Sent as #" + r.data.id + "."; $("rq-text").value = ""; toast("Request sent"); pollDj();
     }, function () { $("rq-send").disabled = false; $("rq-msg").textContent = "Connection lost, not sent."; });
   }
   function sendChat() {
@@ -682,9 +804,11 @@
       if (rs[2].ok) S.tools = rs[2].data.tools;
       if (rs[3].ok) S.notes = rs[3].data.notes;
       if (rs[4].ok) S.deleted = rs[4].data.songs;
-      if (S.sel && !S.songs.some(function (x) { return x.id === S.sel.sid; })) { S.sel = null; S.detail = null; $("detail").dataset.key = ""; renderDetail(); }
-      renderSongs(); renderPick(); renderMirror(); renderAutoClear(); renderTools(); renderNotes(); renderRqPick(); renderRequests(); renderDeleted();
-      if (S.sel) loadDetail();
+      if (S.sel && !S.songs.some(function (x) { return x.id === S.sel.sid; })) { stopPreview(); S.sel = null; S.detail = null; $("detail").dataset.key = ""; renderDetail(); }
+      // first load on a wide screen: open the first revision, as the design shows (a read-only GET)
+      if (!S.loaded && rs[0].ok) { S.loaded = true; if (!S.sel && innerWidth > 700 && S.songs.length && S.songs[0].revisions.length) { S.sel = { sid: S.songs[0].id, rev: S.songs[0].revisions[S.songs[0].revisions.length - 1].revision }; } }
+      renderSongs(); renderPick(); renderMirror(); renderAutoClear(); renderTools(); renderNotes(); renderRqPick(); renderRequests(); renderDeleted(); renderActivity();
+      if (S.sel) loadDetail(); else renderDetail();
     }, function () {});
   }
   function every(fn, ms) {
@@ -698,39 +822,82 @@
   /* ---------- wiring ---------- */
   function showTab(name) {
     if (name === "onairview") { location.href = API + "onair/" + location.search; return; }   // #onairview alias of the broadcast view
+    if (name === "main") return;                                                                 // the skip link, not a tab
     S.tab = name === "library" || name === "dj" ? name : "onair";
     ["onair", "library", "dj"].forEach(function (t) {
-      $(t).hidden = t !== S.tab; $("tab-" + t).setAttribute("aria-selected", t === S.tab ? "true" : "false");
+      $("view-" + t).hidden = t !== S.tab;
+      if (t === S.tab) $("tab-" + t).setAttribute("aria-current", "page"); else $("tab-" + t).removeAttribute("aria-current");
     });
   }
-  document.querySelectorAll("[data-tab]").forEach(function (b) { b.addEventListener("click", function () { location.hash = b.dataset.tab; }); });
-  document.querySelectorAll("[data-go]").forEach(function (a) { a.addEventListener("click", function () { showTab(a.dataset.go); }); });
   window.addEventListener("hashchange", function () { showTab(location.hash.slice(1)); });
   $("play").addEventListener("click", function () {
-    if (Player.wanted) { Player.stop(); $("play").textContent = "Play"; } else { Player.start(); $("play").textContent = "Stop"; }
+    if (Player.wanted) { Player.stop(); $("play").textContent = "▶ Listen"; } else { Player.start(); $("play").textContent = "■ Stop stream"; }
     renderNow();
   });
-  $("rq-send").addEventListener("click", sendRequest);
-  $("chat-send").addEventListener("click", sendChat);
-  $("chat-text").addEventListener("keydown", function (e) { if (e.key === "Enter") sendChat(); });
-  $("pick-next").addEventListener("click", function () { enqueue("next"); });
-  $("pick-end").addEventListener("click", function () { enqueue("end"); });
-  ["f-text", "f-engine", "f-status"].forEach(function (id) { $(id).addEventListener("input", renderSongs); });
-  (function () {
-    var btn = $("ac-btn"), timer = null;
-    btn.addEventListener("click", function () {          // off: one click; on: click, then click again within 4 s
-      var a = S.autoClear; if (!a) return;
-      if (a.enabled) return setAutoClear({ enabled: false });
-      if (!btn.classList.contains("armed")) {
-        btn.classList.add("armed"); btn.textContent = "Click again: songs may air unheard";
-        timer = setTimeout(function () { btn.classList.remove("armed"); renderAutoClear(); }, 4000);
-        return;
-      }
-      clearTimeout(timer); btn.classList.remove("armed"); setAutoClear({ enabled: true });
-    });
-    $("ac-scope").addEventListener("change", function () { setAutoClear({ scope: $("ac-scope").value }); });
-  })();
+  $("rq-form").addEventListener("submit", function (e) { e.preventDefault(); sendRequest(); });
+  $("chat-form").addEventListener("submit", function (e) { e.preventDefault(); sendChat(); });
+  ["f-text", "f-engine", "f-clear", "f-render", "f-sort"].forEach(function (id) { $(id).addEventListener("input", renderSongs); });
 
+  /* song list: click a row, arrows move between rows, reset filters */
+  $("songs").addEventListener("click", function (e) {
+    if (e.target.closest("#f-reset")) {
+      $("f-text").value = ""; ["f-engine", "f-clear", "f-render"].forEach(function (id) { $(id).value = ""; }); $("f-sort").value = "catalog";
+      renderSongs(); $("f-text").focus(); return;
+    }
+    var t = e.target.closest(".track"); if (!t) return;
+    select(t.dataset.song, parseInt(t.dataset.rev, 10));
+    if (innerWidth <= 700 && $("detail-title")) $("detail-title").focus();
+  });
+  document.addEventListener("keydown", function (e) {
+    if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || !e.target.matches || !e.target.matches(".track,#f-text")) return;
+    var list = $$(".track"), i = list.indexOf(e.target);
+    if (list.length) { e.preventDefault(); list[Math.max(0, Math.min(list.length - 1, i + (e.key === "ArrowUp" ? -1 : 1)))].focus(); }
+  });
+
+  /* detail pane actions */
+  $("detail").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-action]"); if (!b || b.disabled) return;
+    var a = b.dataset.action;
+    if (a === "section") { S.section = b.dataset.value; renderDetail(); var p = document.querySelector('[data-action="section"][aria-pressed="true"]'); if (p) p.focus(); return; }
+    if (a === "back") {
+      S.mobileDetail = false; $("library-wrap").classList.remove("show-detail");
+      var cur = document.querySelector('.track[aria-current="true"]'); if (cur) cur.focus(); return;
+    }
+    if (a === "revision") { select(S.sel.sid, parseInt(b.dataset.value, 10), "Revisions"); return; }
+    if (a === "preview") { togglePreview(); return; }
+    if (a === "clear-rev") { act("clear"); return; }
+    if (a === "revoke") {
+      ask("Revoke clearance for r" + S.sel.rev + "?", "This revision stops being selected for future airplay. You can clear it again later.",
+        "Revoke clearance", function () { act("revoke"); });
+      return;
+    }
+    if (a === "delete") {
+      var sid = S.sel.sid;
+      ask("Delete " + songTitle(sid) + "?", "Every revision is hidden from Library, the DJ, the queue and rotation. You can restore the song from Deleted songs.",
+        "Delete song", function () { delSong(sid); });
+      return;
+    }
+    if (a === "copy") {
+      var f = (S.detail.files || [])[parseInt(b.dataset.index, 10)];
+      if (!f) return;
+      var done = function () { toast("Copied " + f.name); }, fail = function () { toast("Clipboard unavailable. Select and copy the source text."); };
+      try { navigator.clipboard.writeText(f.text).then(done, fail); } catch (err) { fail(); }
+    }
+  });
+  $("detail").addEventListener("input", function (e) {
+    if (e.target.id === "pv-seek" && PV.key === pvKey()) PV.audio.currentTime = Number(e.target.value);
+  });
+
+  /* auto-clear: off is one click; on asks first (songs may air unheard) */
+  $("ac-btn").addEventListener("click", function () {
+    var a = S.autoClear; if (!a) return;
+    if (a.enabled) return setAutoClear({ enabled: false });
+    ask("Turn on auto-clear?", "Eligible songs the DJ writes can go on air without anyone listening first. Every auto-clear is logged and can be revoked.",
+      "Turn on", function () { setAutoClear({ enabled: true }); }, false);
+  });
+  $("ac-scope").addEventListener("change", function () { setAutoClear({ scope: $("ac-scope").value }); });
+
+  setWave($("hero-wave"), 0);
   showTab(location.hash.slice(1));
   every(pollStation, 2000);
   every(pollActivity, 3000);

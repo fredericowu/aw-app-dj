@@ -3,140 +3,154 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agents FM</title>
+<title>Agents FM · Operator Panel</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header>
-  <h1>Agents FM</h1>
-  <nav id="tabs" role="tablist">
-    <button role="tab" data-tab="onair" id="tab-onair">On Air</button>
-    <button role="tab" data-tab="library" id="tab-library">Library</button>
-    <button role="tab" data-tab="dj" id="tab-dj">DJ</button>
+<a class="skip" href="#main" id="skip">Skip to content</a>
+<header class="top">
+  <div class="brand"><span class="mark" aria-hidden="true">▂▅▇▅▂</span> Agents FM</div>
+  <nav id="tabs" aria-label="Operator panel">
+    <a href="#onair" data-tab="onair" id="tab-onair">On Air</a>
+    <a href="#library" data-tab="library" id="tab-library">Library</a>
+    <a href="#dj" data-tab="dj" id="tab-dj">DJ</a>
   </nav>
-  <span id="conn" class="conn" hidden>connection lost, retrying</span>
-  <a id="to-onair" class="viewbtn" href="../onair/" aria-label="Open the broadcast view" title="Open the broadcast view (#onairview)">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"></rect><path d="M8 21h8M12 17v4"></path><circle class="dot" cx="12" cy="11" r="2"></circle></svg></a>
+  <div class="live">
+    <span id="conn" class="conn" hidden>connection lost, retrying</span>
+    <span id="live-pill" class="pill warn">Loading</span>
+    <span id="live-title" class="mini small"></span>
+    <a id="to-onair" class="linkbtn" href="../onair/" aria-label="Open the broadcast view" title="Open the broadcast view (#onairview)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"></rect><path d="M8 21h8M12 17v4"></path><circle class="dot" cx="12" cy="11" r="2"></circle></svg>Full view ↗</a>
+  </div>
 </header>
-<main>
-  <section id="onair" hidden>
-    <div class="card" id="player-card">
-      <div class="row">
-        <button id="play" class="big">Play</button>
-        <div>
-          <div id="player-state" class="muted">Stopped</div>
-          <div class="muted small">The stream is about 15 seconds behind the station clock.</div>
-        </div>
+<main id="main" tabindex="-1">
+  <!-- ================= On Air ================= -->
+  <section id="view-onair" hidden>
+    <section class="box hero" aria-label="On air">
+      <div class="row spread">
+        <div class="inline"><div class="art" aria-hidden="true"></div>
+          <div><div class="eyebrow" id="hero-eyebrow">Station</div><p class="muted">Agents FM · Private station</p></div></div>
       </div>
-      <div id="now" class="now"></div>
+      <h1 id="now-title">Loading…</h1>
+      <p class="muted" id="now-sub"></p>
+      <div class="wave" id="hero-wave" aria-hidden="true"></div>
+      <div class="row spread">
+        <div class="inline"><button id="play" class="primary">▶ Listen</button>
+          <span class="time" id="live-time"></span><span id="player-state" class="muted small">Stopped</span></div>
+        <strong id="next">Next · nothing queued</strong>
+      </div>
+      <p class="small muted">The stream is about 15 seconds behind the station clock.</p>
       <audio id="audio" preload="none"></audio>
-    </div>
-    <div class="card" id="standby" hidden>
+    </section>
+    <section class="box standby" id="standby" hidden>
       <h2>Nothing is cleared to air</h2>
-      <p>The station has no cleared song to play, so it is silent. Open the <a href="#library" data-go="library">Library</a>,
+      <p class="muted">The station has no cleared song to play, so it is silent. Open the <a href="#library">Library</a>,
       listen to a preview and clear a revision. The stream starts by itself, no reload needed.</p>
-    </div>
-    <div class="card">
-      <h2>Up next</h2>
-      <div id="next" class="muted">Nothing queued.</div>
-      <h3>Queue</h3>
-      <ul id="queue" class="list"></ul>
-      <h3>Play next</h3>
-      <div class="row">
-        <select id="pick" aria-label="Cleared revision"></select>
-        <button id="pick-next">Play next</button>
-        <button id="pick-end">Add to end</button>
-      </div>
-      <div id="pick-msg" class="muted small"></div>
-    </div>
-    <div class="card">
-      <h2>Activity</h2>
-      <ul id="activity" class="list small"></ul>
+    </section>
+    <div class="djgrid">
+      <section class="box pad"><h2>Queue</h2><div class="queue-list"></div><div class="pick-form"></div></section>
+      <section class="box pad"><h2>Activity</h2><div class="activity-list small"></div></section>
     </div>
   </section>
 
-  <section id="library" hidden>
-    <div class="card">
-      <div class="row wrap">
-        <input id="f-text" type="search" placeholder="Filter by title or id" aria-label="Filter">
-        <select id="f-engine" aria-label="Engine"><option value="">All engines</option></select>
-        <select id="f-status" aria-label="Status">
-          <option value="">Any status</option><option value="cleared">Cleared</option>
-          <option value="uncleared">Not cleared</option><option value="rendered">Rendered</option>
-          <option value="unrendered">Not rendered</option><option value="rendering">Rendering</option>
-          <option value="failed">Render failed</option>
-        </select>
+  <!-- ================= Library ================= -->
+  <section id="view-library" hidden>
+    <div class="library" id="library-wrap">
+      <div class="heading"><div><h1>Library</h1><p class="muted">Review tracks and clear revisions for air.</p></div>
+        <span class="muted small" id="mirror"></span></div>
+      <section class="box auto" id="autoclear" aria-label="Operator auto-clear" hidden>
+        <div class="row spread">
+          <div class="row"><strong>Auto-clear</strong>
+            <button id="ac-btn" class="switch" role="switch" aria-checked="false" aria-label="Auto-clear"></button>
+            <select id="ac-scope" aria-label="Auto-clear scope">
+              <option value="all">All songs</option><option value="dj">Only songs written by DJ</option>
+            </select>
+            <span id="ac-pending" class="pill"></span></div>
+          <details id="auto-help"><summary>What does this do?</summary>
+            <p class="help small">⚠ When auto-clear is on, a song the DJ agent writes can go on air without anyone listening to it
+              first, if its render passes every check (duration, loudness, peak), it declares itself original or CC0 and names no
+              known song or artist. A mix or mashup qualifies only when all of its inputs are cleared. Off by default. Only operators
+              can change this setting. Every auto-clear is logged as "auto-clear" and can be revoked like any other clear.</p></details>
+        </div>
+        <div id="ac-msg" class="msg small"></div>
+      </section>
+      <div class="split">
+        <section class="box catalog" aria-label="Song list">
+          <div class="listhead">
+            <div class="row spread"><h2>Songs</h2><span class="muted small" id="count"></span></div>
+            <div class="filters">
+              <input id="f-text" type="search" placeholder="Search title or ID" aria-label="Search song title or ID">
+              <select id="f-engine" aria-label="Filter by engine"><option value="">All engines</option></select>
+              <select id="f-clear" aria-label="Filter by clearance"><option value="">Any clearance</option>
+                <option value="yes">Cleared</option><option value="no">Not cleared</option></select>
+              <select id="f-render" aria-label="Filter by render status"><option value="">Any render status</option>
+                <option value="rendered">Rendered</option><option value="failed">Render failed</option>
+                <option value="none">Not rendered</option><option value="rendering">Rendering</option></select>
+              <select id="f-sort" aria-label="Sort songs"><option value="catalog">Catalog order</option>
+                <option value="title">Title A–Z</option><option value="recent">Newest first</option></select>
+            </div>
+          </div>
+          <div class="column" aria-hidden="true"><span>TRACK / ENGINE</span><span>REVISION STATUS</span><span class="time">TIME</span></div>
+          <div id="songs" class="tracks" role="group" aria-label="Song revisions. Use arrow keys to move and Enter to open."></div>
+        </section>
+        <section id="detail" class="box detail" aria-label="Song detail"></section>
       </div>
-      <div id="mirror" class="muted small"></div>
-    </div>
-    <div class="card" id="autoclear" hidden>
-      <div class="row wrap">
-        <strong>Auto-clear</strong><span id="ac-state" class="pill">off</span>
-        <button id="ac-btn"></button>
-        <select id="ac-scope" aria-label="Auto-clear scope">
-          <option value="dj">Only songs the DJ agent wrote</option><option value="all">All songs</option>
-        </select>
-        <span id="ac-pending" class="pill warn"></span>
+      <div class="lower">
+        <details id="deleted-box" class="box"><summary>Deleted songs · <span id="deleted-count">0</span></summary>
+          <p class="muted small">Hidden from Library, the DJ and the station. Restore brings a song back as it was, clearance included.
+            Songs deleted over a year ago can be purged by hand (see the README); nothing is purged automatically.</p>
+          <div id="deleted"></div></details>
+        <details id="tools-box" class="box"><summary>Music tools · <span id="tools-count">0</span></summary>
+          <p class="muted small">Reusable sandboxed programs the DJ wrote. Songs can be built from them.</p>
+          <div id="tools"></div></details>
       </div>
-      <div class="msg bad small">Warning: when auto-clear is on, a song the DJ agent writes can go on air without anyone listening
-        to it first, if its render passes every check (duration, loudness, peak), it declares itself original or CC0 and names no
-        known song or artist. A mix or mashup qualifies only when all of its inputs are cleared. Off by default; every auto-clear is
-        logged as "auto-clear" and can be revoked like any other clear.</div>
-      <div id="ac-msg" class="msg small"></div>
-    </div>
-    <div class="split">
-      <div class="card"><ul id="songs" class="list"></ul><div id="songs-empty" class="muted" hidden>No songs match.</div></div>
-      <div class="card" id="detail"><div class="muted">Pick a revision to see its source, provenance and preview.</div></div>
-    </div>
-    <div class="card">
-      <details id="deleted-box">
-        <summary><strong>Deleted songs</strong> <span id="deleted-count" class="muted small"></span></summary>
-        <div class="muted small">Hidden from Library, the DJ and the station. Restore brings a song back as it was, clearance included.
-          Songs deleted over a year ago can be purged by hand (see the README); nothing is purged automatically.</div>
-        <ul id="deleted" class="list"></ul>
-      </details>
-    </div>
-    <div class="card">
-      <h2>Music tools</h2>
-      <div class="muted small">Reusable sandboxed programs the DJ wrote. Songs can be built from them.</div>
-      <ul id="tools" class="list"></ul>
-      <div id="tools-empty" class="muted" hidden>The DJ has not made a tool yet.</div>
     </div>
   </section>
 
-  <section id="dj" hidden>
-    <div class="card" id="dj-status"></div>
-    <div class="card">
-      <h2>Ask the DJ</h2>
-      <div class="row wrap">
-        <select id="rq-kind" aria-label="Kind">
-          <option value="song">Song</option><option value="mix">Mix</option>
-          <option value="mashup">Mashup</option><option value="other">Other</option>
-        </select>
-        <select id="rq-songs" multiple size="4" aria-label="Songs to use (optional)"></select>
+  <!-- ================= DJ ================= -->
+  <section id="view-dj" hidden>
+    <div class="heading"><div><h1>DJ</h1><p class="muted">Manage the station and work with the DJ.</p></div></div>
+    <section class="box station row spread" id="dj-station"></section>
+    <div class="djgrid">
+      <div class="stack">
+        <section class="box pad"><h2>Queue</h2><div class="queue-list"></div><div class="pick-form"></div></section>
+        <section class="box pad"><h2>Rotation</h2><p class="muted" id="rotation"></p></section>
+        <section class="box pad"><h2>Activity</h2><div class="activity-list small"></div></section>
       </div>
-      <textarea id="rq-text" rows="3" style="width:100%;margin-top:8px" maxlength="4000"
-        placeholder="What should the DJ make or play? For a mix or mashup, pick songs above (hold Ctrl or Cmd for several)."></textarea>
-      <div class="row"><button id="rq-send" class="good">Send request</button><span id="rq-msg" class="muted small"></span></div>
-      <div class="muted small">New songs and tools from the DJ are never aired until they are cleared in Library: by you, or by auto-clear if you turned it on.</div>
+      <div class="stack">
+        <section class="box pad"><h2>Ask the DJ</h2>
+          <div id="dj-status"></div>
+          <form id="rq-form" class="form">
+            <label for="rq-kind">Request type</label>
+            <select id="rq-kind"><option value="song">Song</option><option value="mix">Mix</option>
+              <option value="mashup">Mashup</option><option value="other">Other</option></select>
+            <details><summary>Choose cleared source songs (optional)</summary>
+              <select id="rq-songs" multiple size="5" aria-label="Songs to use (optional)"></select></details>
+            <label for="rq-text">Request</label>
+            <textarea id="rq-text" rows="3" maxlength="4000" placeholder="What should the DJ make or play?"></textarea>
+            <div class="row"><button id="rq-send" class="primary">Send request</button><span id="rq-msg" class="muted small"></span></div>
+            <small>New songs and tools from the DJ are never aired until they are cleared in Library: by you, or by auto-clear if you turned it on.</small>
+          </form></section>
+        <section class="box pad"><h2>Requests</h2><div id="requests"></div>
+          <p id="requests-empty" class="muted">No requests yet. Use Ask the DJ to start one.</p></section>
+        <section class="box pad"><h2>Chat</h2><div id="chat" class="chat"></div>
+          <form id="chat-form" class="form"><label for="chat-text">Message</label>
+            <input id="chat-text" type="text" maxlength="4000" placeholder="Say something to the DJ">
+            <div><button id="chat-send">Send message</button></div></form></section>
+        <section class="box pad"><h2>DJ notes</h2><div id="notes" class="muted">No notes yet.</div></section>
+      </div>
     </div>
-    <div class="card"><h2>Requests</h2><div id="requests"></div><div id="requests-empty" class="muted">No requests yet.</div></div>
-    <div class="card">
-      <h2>Chat</h2>
-      <div id="chat" class="chat"></div>
-      <div class="row"><input id="chat-text" type="text" maxlength="4000" placeholder="Say something to the DJ" style="flex:1" aria-label="Chat message">
-        <button id="chat-send">Send</button></div>
-    </div>
-    <div class="card"><h2>DJ notes</h2><div id="notes" class="muted">No notes yet.</div></div>
   </section>
 </main>
-<footer class="muted small">
+<footer>
   Agents FM by Frederico Wu.
   <a href="https://github.com/fredericowu/aw-app-dj" target="_blank" rel="noopener">Source</a>
   (GPL-3.0-or-later; the Strudel render harness is AGPL-3.0).
   Player: hls.js, Apache-2.0. “Recorded by” shows the id of the signed-in session that clicked, not a proof of identity.
 </footer>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="dialog" aria-labelledby="modal-title"></dialog>
 <script src="vendor/hls-1.7.5.min.js"></script>
 <script src="app.js"></script>
 </body>
