@@ -219,10 +219,34 @@ def test_audio_is_on_by_default_and_audio_0_mutes():
     assert 'audible: P.get("audio") !== "0"' in js
     assert 'P.get("audio") === "1"' not in js
     assert "g.gain.value = this.muted ? 0 : 1" in js and "muted: !CFG.audible" in js
-    # play is tried on load, and the first click, key or tap anywhere starts it when autoplay is blocked; a tap
-    # grants user activation on release, so pointerup/touchend must retry too (pointerdown alone is too early)
+    # play is tried on load
     assert "this.kick();" in js
-    assert '["pointerdown", "pointerup", "touchend", "click", "keydown"]' in js
+
+
+def test_blocked_autoplay_shows_an_audio_off_button_and_only_that_button_starts_audio():
+    """Owner decision: no "click anywhere" fallback. Blocked autoplay shows a visible audio-off button; its click starts
+    the sound. Once playing it is the hover-only mute again. ?autoplay=1 (OBS) plays on load with no forced icon."""
+    d = ROOT / "container" / "ui" / "onair"
+    css, js = (d / "onair.css").read_text(), (d / "onair.js").read_text()
+    # no page-wide gesture listener starts audio any more
+    for ev in ("pointerdown", "pointerup", "touchend", "keydown"):
+        assert 'window.addEventListener("%s"' % ev not in js and '"%s", "' % ev not in js
+    assert 'window.addEventListener("click"' not in js
+    # "actually playing" = element running and the Web Audio context not suspended; the button follows it
+    assert 'this.ctx.state === "running"' in js and "Mute.silent(CFG.stream && !this.playing())" in js
+    assert '["playing", "play", "pause", "ended", "emptied"]' in js and "this.ctx.onstatechange" in js
+    # the button's own click is the gesture: unmute and play
+    assert "if (self.off) Player.kick();" in js and "setMuted(false)" not in js   # mute (and ?audio=0) is kept
+    # before audio has started once, neither the stall watchdog nor HLS recovery retries playback
+    assert 'a.addEventListener("playing", function () { self.started = true; });' in js
+    assert "if (!this.started) { this.live = false; return; }" in js and "if (self.started) self.kick();" in js
+    assert 'setAttribute("aria-label", "Start audio")' in js
+    # visible (not hover-only) while silent, unless ?autoplay=1
+    assert "body.silent:not(.autoplay) .mute{opacity:1;pointer-events:auto" in css
+    assert ".mute.silent .on{display:none}.mute.silent .off{display:inline}" in css
+    assert 'autoplay: P.get("autoplay") === "1"' in js and 'body.classList.add("autoplay")' in js
+    readme = (ROOT / "README.md").read_text()
+    assert "?autoplay=1" in readme and "audio off" in readme.lower()
 
 
 def test_mute_still_applies_when_web_audio_is_unavailable():
@@ -244,9 +268,11 @@ def test_mute_button_is_invisible_unless_hovered_focused_or_tapped():
     assert "body.tapped .mute,.mute:focus-visible{opacity:1" in css
     assert 'body.classList.add("tapped")' in js and 'body.classList.remove("tapped")' in js
     # the button always does what it shows, also while the stream is paused or recovering
-    assert 'b.addEventListener("click", function () { Player.setMuted(!Player.muted); })' in js
+    assert "else Player.setMuted(!Player.muted);" in js
     assert "wasSilent" not in js
-    assert 'aria-label="Mute"' in (d / "index.html").read_text() and 'setAttribute("aria-label"' not in js
+    # while playing the name stays "Mute" and aria-pressed carries the state
+    assert 'aria-label="Mute"' in (d / "index.html").read_text()
+    assert 'this.btn.setAttribute("aria-label", "Mute"); this.show(Player.muted);' in js
 
 
 def test_no_onairview_text_on_screen():

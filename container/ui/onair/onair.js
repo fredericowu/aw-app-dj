@@ -3,7 +3,10 @@
    URL parameters:
      ?audio=0          start muted (for an OBS setup that captures audio separately); the stream still feeds the
                        analyser so the waves follow the real music. Default: audio on. Playback is tried on load; if
-                       the browser blocks autoplay it starts on the first click, key or tap anywhere on the page.
+                       the browser blocks autoplay, a visible "audio off" button appears and only clicking it starts
+                       the sound (a click anywhere else does nothing). Once playing it is the hover-only mute.
+     ?autoplay=1       for players that allow autoplay (OBS browser source): play on load, never show the button
+                       unless hovered.
      ?stream=0         never touch the stream: waves are synthesized from the track's bpm.
      ?calm=1           less motion (also on when the OS asks for reduced motion).
      ?fps=30|60        animation frame cap (default 30).
@@ -17,6 +20,7 @@
   var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var CFG = {
     audible: P.get("audio") !== "0",
+    autoplay: P.get("autoplay") === "1",
     stream: P.get("stream") !== "0",
     calm: P.get("calm") === "1" || reduced,
     fps: Math.max(10, Math.min(60, parseInt(P.get("fps") || "30", 10) || 30)),
@@ -26,6 +30,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var body = document.body;
   if (CFG.calm) body.classList.add("calm");
+  if (CFG.autoplay) body.classList.add("autoplay");
   if (!CFG.chrome) body.classList.add("nochrome");
   if (CFG.transparent) { body.classList.add("transparent"); document.documentElement.classList.add("transparent"); }
 
@@ -219,7 +224,7 @@
 
   /* ---------- the stream: hls.js (or native HLS) into an analyser; audible unless ?audio=0 or muted ---------- */
   var Player = {
-    el: $("audio"), hls: null, ctx: null, an: null, gain: null, muted: !CFG.audible, fbuf: null, tbuf: null, live: false, lastT: -1, lastMove: 0,
+    el: $("audio"), hls: null, ctx: null, an: null, gain: null, muted: !CFG.audible, started: false, fbuf: null, tbuf: null, live: false, lastT: -1, lastMove: 0,
     start: function () {
       if (!CFG.stream) return;
       var self = this, a = this.el, src = API + "live.m3u8";
@@ -247,12 +252,20 @@
         this.an = null; this.gain = null; a.muted = this.muted;
         if (srcNode) { try { srcNode.disconnect(); srcNode.connect(this.ctx.destination); } catch (e2) {} }
       }
+      // Autoplay with sound is usually blocked in a normal browser (OBS allows it). Then the button shows "audio off"
+      // and only a click on it starts the sound; clicks elsewhere on the page do nothing.
+      // started: audio has played once. Until then only the button (or autoplay on load) may start it, so the stall
+      // watchdog and HLS recovery do not retry playback (an unrelated click could otherwise let a retry through).
+      a.addEventListener("playing", function () { self.started = true; });
+      ["playing", "play", "pause", "ended", "emptied"].forEach(function (ev) { a.addEventListener(ev, function () { self.sync(); }); });
+      if (this.ctx) this.ctx.onstatechange = function () { self.sync(); };
       this.kick();
-      // Autoplay with sound is usually blocked in a normal browser (OBS allows it): the first click, key or tap
-      // anywhere on the page starts it. No prompt is shown. A tap grants user activation on release (pointerup /
-      // touchend), not on press, so the release events retry too.
-      ["pointerdown", "pointerup", "touchend", "click", "keydown"].forEach(function (ev) { window.addEventListener(ev, function () { self.kick(); }, true); });
     },
+    // audio is actually playing: the element runs and, with Web Audio, the context is not suspended
+    playing: function () {
+      return !!this.el && !this.el.paused && !this.el.ended && (!this.ctx || this.ctx.state === "running");
+    },
+    sync: function () { Mute.silent(CFG.stream && !this.playing()); },
     setMuted: function (m) {
       this.muted = !!m;
       if (this.gain) this.gain.gain.value = this.muted ? 0 : 1;
@@ -260,8 +273,9 @@
       Mute.show(this.muted);
     },
     kick: function () {
-      if (this.ctx && this.ctx.state === "suspended") this.ctx.resume().catch(function () {});
-      var pr = this.el.play(); if (pr && pr.catch) pr.catch(function () {});
+      var self = this, pr = this.el.play(), done = function () { self.sync(); };
+      if (pr && pr.then) pr.then(done, done); else done();
+      if (this.ctx && this.ctx.resume && this.ctx.state === "suspended") this.ctx.resume().then(done, done);
     },
     restart: function () {
       var self = this;
@@ -269,11 +283,12 @@
       this._rt = setTimeout(function () {
         self._rt = null;
         try { if (self.hls) { self.hls.stopLoad(); self.hls.loadSource(API + "live.m3u8"); self.hls.startLoad(); } else self.el.load(); } catch (e) {}
-        self.kick();
+        if (self.started) self.kick();
       }, 5000);
     },
     watchdog: function () {                              // a stalled live stream is restarted silently
       if (!CFG.stream || !this.el) return;
+      if (!this.started) { this.live = false; return; }  // blocked at startup is not a stall: wait for the button
       var t = this.el.currentTime;
       if (t !== this.lastT) { this.lastT = t; this.lastMove = Date.now(); this.live = !this.el.paused; }
       else if (Date.now() - this.lastMove > 12000) { this.live = false; this.lastMove = Date.now(); this.restart(); }
@@ -404,18 +419,32 @@
     if (ts - lastNow > 200) { lastNow = ts; renderNow(); }
   }
 
-  /* ---------- local mute: a page-only toggle (no request), visible only on hover, focus, or briefly after a tap ---------- */
+  /* ---------- audio button (no request). While audio is not playing it is a visible "audio off" button whose click
+     starts the sound. While playing it is the local mute, visible only on hover, focus, or briefly after a tap. ---------- */
   var Mute = {
-    btn: $("mute"),
+    btn: $("mute"), off: false,
     show: function (m) {                                   // the name stays "Mute"; aria-pressed says whether it is on
+      if (!this.btn || this.off) return;
       this.btn.classList.toggle("muted", m);
       this.btn.setAttribute("aria-pressed", m ? "true" : "false");
       this.btn.title = m ? "Unmute" : "Mute";
     },
+    silent: function (s) {                                 // s: audio is not playing; the button starts it
+      if (!this.btn || s === this.off) return;
+      this.off = s;
+      body.classList.toggle("silent", s); this.btn.classList.toggle("silent", s);
+      if (s) {
+        this.btn.setAttribute("aria-label", "Start audio"); this.btn.removeAttribute("aria-pressed");
+        this.btn.title = "Audio is off. Click to start";
+      } else { this.btn.setAttribute("aria-label", "Mute"); this.show(Player.muted); }
+    },
     init: function () {
       var self = this, b = this.btn, tapT = null;
-      if (!CFG.stream) { b.parentNode.removeChild(b); return; }
-      b.addEventListener("click", function () { Player.setMuted(!Player.muted); });   // always does what it shows
+      if (!CFG.stream) { b.parentNode.removeChild(b); this.btn = null; return; }
+      b.addEventListener("click", function () {
+        if (self.off) Player.kick();       // "audio off": this click is the gesture that starts playback; mute is kept
+        else Player.setMuted(!Player.muted);                      // playing: always does what it shows
+      });
       window.addEventListener("touchstart", function () {
         body.classList.add("tapped"); clearTimeout(tapT);
         tapT = setTimeout(function () { body.classList.remove("tapped"); }, 3000);
@@ -427,8 +456,8 @@
   window.addEventListener("resize", function () { fit(); fitRows(); });
   fit();
   FX.init();
-  Player.start();
   Mute.init();
+  Player.start();
   setInterval(function () { Player.watchdog(); }, 1000);
   poll();
   requestAnimationFrame(loop);

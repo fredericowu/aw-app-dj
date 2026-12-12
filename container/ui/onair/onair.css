@@ -157,4 +157,8 @@ body.calm .list li.out{animation:fadeOut .4s ease both}
 .mute.muted .on{display:none}.mute.muted .off{display:inline}
 @media (hover:hover){body:hover .mute{opacity:1;pointer-events:auto}}
 body.tapped .mute,.mute:focus-visible{opacity:1;pointer-events:auto}
+/* audio is not playing (autoplay blocked): the button is visible as "audio off" until it is clicked.
+   ?autoplay=1 (OBS) never forces it visible. */
+.mute.silent .on{display:none}.mute.silent .off{display:inline}
+body.silent:not(.autoplay) .mute{opacity:1;pointer-events:auto;border-color:var(--acc);box-shadow:0 0 0 6px rgba(0,0,0,.25)}
 .mute:focus-visible{outline:3px solid var(--acc);outline-offset:3px}
