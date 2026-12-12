@@ -238,7 +238,7 @@
         var g = this.gain = this.ctx.createGain(); g.gain.value = this.muted ? 0 : 1;
         srcNode.connect(this.an); this.an.connect(g); g.connect(this.ctx.destination);
         this.fbuf = new Uint8Array(this.an.frequencyBinCount); this.tbuf = new Uint8Array(this.an.fftSize);
-      } catch (e) { this.an = null; }
+      } catch (e) { this.an = null; this.gain = null; a.muted = this.muted; }   // no Web Audio: mute the element itself
       this.kick();
       // Autoplay with sound is usually blocked in a normal browser (OBS allows it): the first click, key or tap
       // anywhere on the page starts it. No prompt is shown. A tap grants user activation on release (pointerup /
@@ -248,6 +248,7 @@
     setMuted: function (m) {
       this.muted = !!m;
       if (this.gain) this.gain.gain.value = this.muted ? 0 : 1;
+      else this.el.muted = this.muted;                     // direct-playback fallback
       Mute.show(this.muted);
     },
     kick: function () {

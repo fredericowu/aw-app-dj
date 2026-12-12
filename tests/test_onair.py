@@ -225,6 +225,13 @@ def test_audio_is_on_by_default_and_audio_0_mutes():
     assert '["pointerdown", "pointerup", "touchend", "click", "keydown"]' in js
 
 
+def test_mute_still_applies_when_web_audio_is_unavailable():
+    """If the Web Audio graph cannot be built, the element plays directly: ?audio=0 and the mute button must mute it."""
+    js = (ROOT / "container" / "ui" / "onair" / "onair.js").read_text()
+    assert "catch (e) { this.an = null; this.gain = null; a.muted = this.muted; }" in js
+    assert "else this.el.muted = this.muted;" in js
+
+
 def test_mute_button_is_invisible_unless_hovered_focused_or_tapped():
     d = ROOT / "container" / "ui" / "onair"
     css, js = (d / "onair.css").read_text(), (d / "onair.js").read_text()
