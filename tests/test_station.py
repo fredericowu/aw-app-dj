@@ -158,17 +158,31 @@ LIVE = {                                                   # the installed stati
 
 def picks(env, titles, n, seed=1):
     """Drive the fallback choice alone: n picks, each recorded as aired the way _commit records it."""
-    lib, conn, rc = env
-    st = station.Station(lib, conn, Sink(), rc=rc, rng=random.Random(seed))
-    st.rotation = [(sid, 1) for sid in titles]
-    st._titles = dict(titles)
+    st = titled(env, titles, seed)
     out = []
     for _ in range(n):
         k = st._fallback_order()[0]
-        st._n_air += 1
-        st._air_seq[k] = st._n_air
+        air(st, k[0])
         out.append(k[0])
     return out
+
+
+def titled(env, titles, seed=1):
+    """A station whose rotation is these songs, created in the library with these titles (not rendered)."""
+    lib, conn, rc = env
+    for sid, t in titles.items():
+        if lib.meta(sid) is None:
+            lib.create_song(song_json(sid, title=t), {"song.py": sid.encode()}, AUTHOR, PROV)
+    st = station.Station(lib, conn, Sink(), rc=rc, rng=random.Random(seed))
+    st.rotation = [(sid, 1) for sid in titles]
+    return st
+
+
+def air(st, sid):
+    """Record a play the way _commit does."""
+    st._n_air += 1
+    st._air_seq[(sid, 1)] = st._n_air
+    st._recent.append(sid)
 
 
 def test_title_families_fold_variants_and_split_mashups():
@@ -207,3 +221,35 @@ def test_the_order_is_not_a_fixed_loop(env):
 def test_a_two_track_rotation_alternates_and_one_track_repeats(env):
     assert picks(env, {"a": "A", "b": "A"}, 6) in (["a", "b"] * 3, ["b", "a"] * 3)   # same family: relaxed, still alternates
     assert picks(env, {"a": "A"}, 3) == ["a"] * 3
+
+
+def test_a_cache_miss_on_the_draw_falls_to_another_fresh_family_first(env):
+    lib, conn, rc = env
+    titles = {"a-glass": "Glass Tide (tape)", "c": "Copper Wire", "n": "Neon Rain", "x": "X", "y": "Y", "g1": "Glass Tide"}
+    st = titled(env, titles)
+    for sid in ("x", "y", "g1"):                                          # Glass Tide aired last
+        air(st, sid)
+    st.lib.is_cleared = lambda s, r: True
+    st.rng = type("R", (), {"choice": staticmethod(lambda seq: ("n", 1))})()   # the draw lands on n ...
+    st.rc.lookup = lambda s, r: None if s == "n" else {"path": f"/{s}.wav"}    # ... whose render is gone
+    item = st._next_item()
+    assert item[0] == "fallback" and item[2] == "c"                       # not the same-family a-glass
+
+
+def test_the_avoided_families_are_the_last_three_plays_counting_repeats(env):
+    lib, conn, rc = env
+    titles = {"o1": "Older", "o2": "Older (v2)", "r1": "Recent", "r2": "Recent (v2)"}
+    titled(env, titles)
+    for i, sid in enumerate(("o1", "r1", "r1", "r1")):                    # seeded from playback history
+        lib.append_play(sid, 1, 1_800_000_000.0 + 60 * i, 1_800_000_060.0 + 60 * i, "fallback")
+    for seed in range(20):
+        st = titled(env, titles, seed)
+        assert st._fallback_order()[0] == ("o2", 1), seed                 # Older is outside the last three plays
+
+
+def test_a_retitled_revision_changes_the_family(env):
+    lib, conn, rc = env
+    st = titled(env, {"t": "Old Title"})
+    assert st._families("t") == {"old title"}
+    lib.add_revision("t", song_json("t", title="Glass Tide"), {"song.py": b"r2"}, AUTHOR, PROV)
+    assert st._families("t") == {"glass tide"}

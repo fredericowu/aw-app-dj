@@ -12,6 +12,7 @@ rendered means silence and state "standby".
 """
 from __future__ import annotations
 
+import collections
 import json
 import queue as queuemod
 import random
@@ -87,9 +88,11 @@ class Station:
         self._rendering: set[tuple[str, int]] = set()
         self._titles: dict[str, str] = {}
         self._cursor_at = 0.0
+        self._recent: collections.deque[str] = collections.deque(maxlen=RECENT_FAMILIES)   # last plays, repeats kept
         for h in lib.history():
             self._n_air += 1
             self._air_seq[(h["song_id"], h["revision"])] = self._n_air
+            self._recent.append(h["song_id"])
 
     # -- timeline clock ------------------------------------------------------
     def epoch_of(self, sample: int) -> float | None:
@@ -193,22 +196,26 @@ class Station:
         return None
 
     def _families(self, sid: str) -> frozenset[str]:
-        return title_families(self._title(sid), sid)
+        try:                                        # read fresh: a revision can retitle a song
+            title = (self.lib.meta(sid) or {}).get("title")
+        except libmod.LibraryError:
+            title = None
+        return title_families(title, sid)
 
     def _fallback_order(self) -> list[tuple[str, int]]:
         """Rotation in the order to try. The first is drawn at random from the least recently aired half, so a
         track never returns before at least half the rotation has aired and the order is not a fixed loop;
         within that half, a track sharing a family with the last RECENT_FAMILIES airs is only drawn when no
-        other is eligible. The rest follow least recently aired first, as the fallback if the draw cannot air."""
+        other is eligible. If the draw cannot air, the other family-fresh tracks of that half come next, then
+        the rest least recently aired first."""
         order = sorted(self.rotation, key=lambda k: (self._air_seq.get(k, 0), k))
         if len(order) < 2:
             return order
         pool = order[:(len(order) + 1) // 2]
-        recent = sorted(self._air_seq.items(), key=lambda kv: kv[1], reverse=True)[:RECENT_FAMILIES]
-        avoid = frozenset().union(*(self._families(k[0]) for k, _ in recent)) if recent else frozenset()
+        avoid = frozenset().union(*(self._families(sid) for sid in self._recent)) if self._recent else frozenset()
         fresh = [k for k in pool if not (self._families(k[0]) & avoid)]
         pick = self.rng.choice(fresh or pool)
-        return [pick] + [k for k in order if k != pick]
+        return [pick] + [k for k in fresh if k != pick] + [k for k in order if k != pick and k not in fresh]
 
     def _next_xf(self) -> float:
         rows = self._queued()
@@ -513,6 +520,7 @@ class Station:
         self._eid += 1
         self._n_air += 1
         self._air_seq[(sid, rev)] = self._n_air
+        self._recent.append(sid)
         e = {"id": self._eid, "song_id": sid, "revision": rev, "title": meta.get("title"), "engine": meta.get("engine"),
              "source": source, "queue_id": qrow["id"] if qrow else None, "placed": placed, "logged": False}
         cur = self.conn.execute(
