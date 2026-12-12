@@ -148,7 +148,8 @@
             "post_activity",
             "update_request",
             "save_dj_note",
-            "get_dj_notes"
+            "get_dj_notes",
+            "get_music_reference"
           ]
         }
       }

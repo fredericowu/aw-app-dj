@@ -8,3 +8,4 @@ tests
 tools
 *.md
 !strudel-harness/README.md
+!knowledge/**

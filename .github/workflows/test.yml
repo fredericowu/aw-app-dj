@@ -119,6 +119,10 @@ jobs:
         run: |
           docker run --rm -i --network none dj-image:ci python - < tools/ledger_emit.py > reports/packages-image.json
           python3 tools/ledger_check.py reports/packages-image.json assets/packages.json | tee reports/ledger-check.txt
+      - name: Music reference snippets render (every knowledge/snippets program through its real engine)
+        run: |
+          set -o pipefail
+          docker run --rm -i --network none -e DJ_SANDBOX=off dj-image:ci python - < tools/render_snippets.py | tee reports/snippets-render.txt
       - name: Image id and fingerprint
         run: docker run --rm dj-image:ci cat /opt/dj/assets/image-id.json | tee reports/image-id.json
       - uses: actions/upload-artifact@v4

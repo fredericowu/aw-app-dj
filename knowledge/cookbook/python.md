@@ -1,0 +1,69 @@
+# Python cookbook
+
+Engine: `song.py --out raw.wav --soundfont <sf2> --seed N`, run with `python -I` inside the sandbox. Available:
+numpy, scipy, soundfile, pretty_midi, pyfluidsynth (GeneralUser GS soundfont), pedalboard. Write a float WAV; the
+render contract normalises loudness and checks it. Every recipe below comes from a program rendered through the
+real engine. Load one with `get_music_reference("snippets/python/<topic>.py")`.
+
+## Engine contract
+- Parse `--out`, `--soundfont`, `--seed` with argparse; seed numpy (`np.random.default_rng(seed)`) so renders repeat.
+- Build stereo as a `(samples, 2)` float array at 44100 Hz and `sf.write(out, x, 44100, subtype="FLOAT")`.
+- Normalise to about 0.8 peak before writing: `x /= np.max(np.abs(x)) / 0.8`.
+- GM programs (0-based) in GeneralUser GS: 0 piano, 4 EP1 (Rhodes-like), 5 EP2, 11 vibraphone, 33 finger bass,
+  38 synth bass, 46 harp, 81 saw lead, 89 warm pad, 108 kalimba. Drums: `pretty_midi.Instrument(0, is_drum=True)`.
+
+## drums
+- Kick: `f = f1 + (f0 - f1) * np.exp(-t / 0.035)`, `sin(2*pi*cumsum(f)/SR) * exp(-t/0.16)` plus a 3 ms noise click,
+  then `np.tanh(1.5 * x)`.
+- 808: same sweep from 1.6x the root with a 0.5 s decay through `tanh(2 * x)`.
+- Clap: band-passed noise (FFT mask 900-2500 Hz) with three 8 ms bursts 11 ms apart then a 70 ms tail.
+- Snare: 180 Hz pitched body + band-passed noise 1.8-9 kHz. Hats: noise 7-16 kHz, decay 12 ms closed / 120 ms open.
+- Shaker: noise 4-9 kHz under a `sin^2` window. Rim: 1700 + 820 Hz sines, 6 ms decay. Conga: tuned sine with a
+  15 percent upward start.
+- Grid: a dict of 16-character rows (`X x g o .`) mapped to velocities, odd steps delayed by `SWING * STEP`, plus
+  +/- 2 ms random timing.
+- Tested program: snippets/python/drums.py
+
+## bass
+- Build per-sample frequency arrays: each note sets a target, an exponential glide from the previous note gives
+  portamento (`f = tgt + (start - tgt) * exp(-t / glide)`).
+- Sub: sine. Rolling: naive saw on off-beat 16ths through `LadderFilter(mode=LPF24, cutoff_hz=420, resonance=.45)`.
+- 808: sine with a 60 ms glide into `Distortion(drive_db=10)`.
+- Tested program: snippets/python/bass.py
+
+## keys
+- EP: FluidSynth program 4 rendered with `pretty_midi ... .fluidsynth(fs=44100, sf2_path=soundfont)`, then
+  `Chorus(rate_hz=.6, depth=.25, mix=.4)`, `Compressor(-20 dB, 3:1)`, a short `Reverb`.
+- Detuned saw pad: three saws per note at -7/0/+7 cents, 1 s fade-in, `LowpassFilter(1500)`, `Chorus`, big `Reverb`.
+- Bell: additive partials at ratios 1, 2.76, 5.4, 8.9, higher ones decaying faster. Kalimba: FluidSynth program 108.
+- Tested program: snippets/python/keys.py
+
+## leads
+- Talk-box: saw through three `scipy.signal.butter` band-passes at the vowel's formants (a: 730/1090/2440 Hz,
+  e: 530/1840/2480, i: 270/2290/3010, o: 570/840/2410, u: 300/870/2240, approximate), one vowel per note.
+- Portamento whistle: sine + 15 percent square, 120 ms glide, 5.5 Hz vibrato fading in, dotted-8th `Delay`.
+- Tested program: snippets/python/leads.py
+
+## textures
+- Tape wow/flutter: read through a delay modulated by 0.5 Hz (2.5 ms) and 7 Hz (0.25 ms) sines.
+- Crackle: about 8 random 200-sample noise clicks per second, high-passed at 1 kHz, over a -48 dB hiss.
+- Bit-crush: `Bitcrush(bit_depth=6)` after a sample-hold (`np.repeat(x[::4], 4)`).
+- Rain: integrated white noise (brown) high-passed by subtracting a moving average, plus random droplets, reverb.
+- Tested program: snippets/python/textures.py
+
+## fx
+- Sidechain: a gain curve that drops by `depth` at each kick time and recovers over `release` seconds.
+- Riser: white noise through a band-pass sweeping 300 Hz to 8 kHz in 2048-sample blocks, squared volume ramp.
+- Impact: sine 120 to 35 Hz with a noise crack, sent to a long plate-like `Reverb(room_size=.9, damping=.2)`.
+- Room vs plate: `Reverb(room_size=.3, damping=.6)` vs `Reverb(room_size=.9, damping=.2, width=1)` as wet-only sends.
+- Delay: `Delay(delay_seconds=0.75 * 60 / BPM, feedback=.4, mix=1)` as a send.
+- Tested program: snippets/python/fx.py
+
+## mix
+- Sum stems in float, keep the sub mono (same signal both channels below about 120 Hz), high-pass non-bass stems.
+- `Limiter(threshold_db=-3)` at most on the master; the contract normalises to -16 LUFS, peak <= -1 dBFS.
+- A three-minute Python render costs about 1.7x real time: keep per-sample Python loops out of long songs; use numpy.
+
+## Gotchas
+- Humanised timing can go negative on step 0: clamp indices with `max(0, ...)`.
+- Buffers: size the output for the last event plus its tail, or the silence check fails on trailing seconds.

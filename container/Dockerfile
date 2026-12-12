@@ -55,6 +55,7 @@ RUN mkdir -p /opt/dj/assets \
 COPY strudel-harness/render.mjs /app/strudel-harness/render.mjs
 COPY dj /app/dj
 COPY songs /app/songs
+COPY knowledge /app/knowledge
 COPY container/ui /app/ui
 COPY container/server.py /app/server.py
 ENV PYTHONPATH=/app
