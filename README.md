@@ -177,6 +177,24 @@ its container.
   A song still pinned as an input by a tool song that is not being purged in the same run is reported as
   `blocked` with `blocked_by` and is never removed.
 
+## Operator panel (`/api/apps/dj/panel/`)
+
+Layout from the approved UX-Proto `agents-fm-operator-panel` (card 4345bf3b); plain HTML/CSS/JS in `container/ui/`, no
+build step, every action uses the same endpoints as before.
+
+- Header: brand, On Air / Library / DJ tabs (the active one highlighted), station state and the title on air, and
+  "Full view" to `#onairview`. Tabs are the URL hash (`#onair`, `#library`, `#dj`); `#onairview` still redirects.
+- Library: auto-clear bar (operator-only, hidden for API keys) with an expandable "What does this do?" explainer;
+  a song list with one aligned row per revision (title, engine, clearance and render status, length) and search,
+  engine, clearance, render-status and sort filters; a detail pane with Overview, Preview, Clearance, Revisions and
+  Source sections. "Clear r1" is the button label and the source hash is shown apart. Revoke, Delete (in a Danger
+  zone) and turning auto-clear on ask first in an in-page dialog (never `window.confirm`: the panel is an iframe).
+  Deleted songs and Music tools sit below. On a phone the list and the detail are separate screens with a Back button.
+- On Air and DJ: Listen, the queue (Play next, Add to end, Remove), rotation size, activity, Ask the DJ, requests
+  (Open in Library, Preview or Render result), chat and DJ notes.
+- Not in the panel because the API has no endpoint for it: reordering the queue, editing the rotation, saving or
+  loading lineups, the peak level of a render (only duration and loudness are returned).
+
 ## #onairview: the broadcast view
 
 A read-only, full-screen page of the station made to be captured and streamed: station name and ON AIR, now playing
@@ -201,7 +219,7 @@ touch screen), so it never appears in a capture. While audio is not playing it i
   audio. Once audio plays the button goes back to hover/focus/tap-only and works as mute/unmute. In a player that
   allows autoplay (the OBS browser source) use `?autoplay=1`: it plays on load and never shows the button unless
   hovered. `?audio=0` starts muted.
-- Navigation: the operator panel has a round "broadcast view" button at the right of its header that opens this
+- Navigation: the operator panel has a "Full view" button at the right of its header that opens this
   page in the same tab (`#onairview` still redirects here too). On this page a matching button, left of the audio
   button, opens the operator panel. Like the audio button it shows only on hover, keyboard focus or for 3 s after a
   tap, and `?chrome=0` removes it.
