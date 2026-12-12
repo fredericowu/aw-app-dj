@@ -12,10 +12,10 @@ body.nochrome::-webkit-scrollbar{display:none}
 body.transparent #bg{opacity:.55}
 
 .stage{position:fixed;left:50%;top:50%;width:1920px;height:1080px;transform-origin:0 0;
-  display:grid;grid-template-columns:minmax(0,1fr) 600px;grid-template-rows:132px 1fr 280px 96px;
-  grid-template-areas:"top top" "now side" "wave side" "hist side";gap:24px 32px;padding:36px 56px 32px}
-.stage.portrait{width:1080px;height:1920px;grid-template-columns:minmax(0,1fr);grid-template-rows:150px auto 220px minmax(0,1fr) 110px;
-  grid-template-areas:"top" "now" "wave" "side" "hist";padding:48px 48px 40px}
+  display:grid;grid-template-columns:minmax(0,1fr) 600px;grid-template-rows:132px 1fr 300px;
+  grid-template-areas:"top top" "now side" "wave side";gap:24px 32px;padding:36px 56px 32px}
+.stage.portrait{width:1080px;height:1920px;grid-template-columns:minmax(0,1fr);grid-template-rows:150px auto 220px minmax(0,1fr);
+  grid-template-areas:"top" "now" "wave" "side";padding:48px 48px 40px}
 
 /* header */
 .top{grid-area:top;display:flex;align-items:center;justify-content:space-between;gap:24px;min-width:0}
@@ -85,7 +85,6 @@ body.transparent #bg{opacity:.55}
 .stage.portrait .station{font-size:54px}.stage.portrait .tag{font-size:18px}.stage.portrait .clock{display:none}
 .stage.portrait .onair{font-size:22px;padding:10px 16px;white-space:nowrap}.stage.portrait .brand{gap:16px}.stage.portrait .logo{height:64px}
 .stage.portrait .now{padding-right:230px}.stage.portrait .ring{width:170px;height:170px;right:30px}
-.stage.portrait .h-item{max-width:280px}
 .panel{position:relative;flex:1;min-height:0;padding:20px 26px;border-radius:24px;background:var(--panel);border:1px solid var(--line);overflow:hidden}
 .panel h2{margin:0 0 12px;font-size:20px;font-weight:800;letter-spacing:.28em;text-transform:uppercase;color:var(--acc)}
 .list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
@@ -105,13 +104,10 @@ body.transparent #bg{opacity:.55}
 .rq .li-title{font-size:22px;font-weight:600}
 .empty{font-size:22px;color:var(--mut);padding:10px 4px}
 
-/* history ticker */
-.history{grid-area:hist;display:flex;align-items:center;gap:24px;padding:0 28px;border-radius:22px;background:var(--panel);border:1px solid var(--line);overflow:hidden;min-width:0}
-.h-label{flex:none;font-size:20px;font-weight:800;letter-spacing:.24em;text-transform:uppercase;color:var(--acc)}
-.h-items{display:flex;gap:16px;min-width:0;overflow:hidden;flex:1}
-.h-item{flex:0 1 auto;min-width:0;max-width:340px;display:flex;gap:10px;align-items:baseline;padding:8px 16px;border-radius:12px;background:rgba(255,255,255,.04);font-size:22px;white-space:nowrap}
-.h-item b{overflow:hidden;text-overflow:ellipsis;font-weight:700}
-.h-item span{color:var(--mut);font-size:18px;flex:none}
+/* recently played: full titles, wrapping allowed, engine below */
+.history li{align-items:flex-start;padding:6px 14px}
+.h-title{font-size:21px;font-weight:700;line-height:1.2;white-space:normal;overflow-wrap:anywhere}
+.history .li-sub{font-size:15px}
 
 /* overlays */
 .banner{position:absolute;left:0;right:0;top:44%;height:150px;display:flex;align-items:center;justify-content:center;pointer-events:none;opacity:0;
@@ -145,6 +141,18 @@ body.calm .list li.out{animation:fadeOut .4s ease both}
 @keyframes fadeOut{to{opacity:0}}
 @keyframes fadeInOut{0%,100%{opacity:0}20%,80%{opacity:1}}
 @media (prefers-reduced-motion: reduce){.logo span,.station,.onair i{animation:none}}
-.stage.portrait .h-item span{display:none}
-.side .panel:first-child{flex:none}   /* up next sizes to its rows; requests take the rest */
+.side .panel:first-child,.side .panel.hist{flex:none}   /* up next and recently played size to their rows; requests take the rest */
 .kind{flex:none;width:86px;text-align:center;padding:4px 0;border-radius:8px;font-size:14px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;background:hsl(var(--hue) 90% 60% / .18);color:#ddd}
+
+/* local mute: invisible unless the pointer is over the page, the button has keyboard focus, or just after a tap.
+   With nobody hovering (an OBS capture) it is fully transparent. */
+.mute{position:fixed;right:24px;bottom:24px;z-index:50;width:56px;height:56px;padding:12px;border-radius:50%;
+  border:1px solid rgba(255,255,255,.25);background:rgba(10,8,24,.72);color:#fff;cursor:pointer;
+  opacity:0;pointer-events:none;transition:opacity .25s ease}
+.mute svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.mute .spk{fill:currentColor}
+.mute .off{display:none}
+.mute.muted .on{display:none}.mute.muted .off{display:inline}
+@media (hover:hover){body:hover .mute{opacity:1;pointer-events:auto}}
+body.tapped .mute,.mute:focus-visible{opacity:1;pointer-events:auto}
+.mute:focus-visible{outline:3px solid var(--acc);outline-offset:3px}

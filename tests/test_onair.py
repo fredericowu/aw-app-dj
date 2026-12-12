@@ -201,13 +201,56 @@ def test_every_onair_route_is_get_or_head():
 def test_page_has_no_controls_and_no_write_requests():
     d = ROOT / "container" / "ui" / "onair"
     html, js = (d / "index.html").read_text(), (d / "onair.js").read_text()
-    assert not re.search(r"<(button|form|input|select|textarea)\b", html, re.I)
+    assert not re.search(r"<(form|input|select|textarea)\b", html, re.I)
+    # the only button is the local mute: no station control
+    assert re.findall(r"<button\b[^>]*>", html, re.I) == [
+        '<button id="mute" class="mute" type="button" aria-label="Mute" aria-pressed="false" title="Mute">']
     assert not re.search(r"\b(POST|PUT|DELETE|PATCH)\b", js)
     assert not re.search(r"method\s*:", js)
     fetches = re.findall(r"fetch\(([^,)]+)", js)
     assert fetches == ['API + "onair/state"']
     assert "innerHTML" not in js and "insertAdjacentHTML" not in js        # text only, never markup from data
     assert not re.search(r"token|secret|key=", js, re.I)
+
+
+def test_audio_is_on_by_default_and_audio_0_mutes():
+    """The owner heard nothing: the gain node was 0 unless ?audio=1. Audio is now on by default; ?audio=0 mutes."""
+    js = (ROOT / "container" / "ui" / "onair" / "onair.js").read_text()
+    assert 'audible: P.get("audio") !== "0"' in js
+    assert 'P.get("audio") === "1"' not in js
+    assert "g.gain.value = this.muted ? 0 : 1" in js and "muted: !CFG.audible" in js
+    # play is tried on load, and the first click, key or tap anywhere starts it when autoplay is blocked
+    assert "this.kick();" in js
+    assert '["pointerdown", "keydown", "touchstart"]' in js
+
+
+def test_mute_button_is_invisible_unless_hovered_focused_or_tapped():
+    d = ROOT / "container" / "ui" / "onair"
+    css, js = (d / "onair.css").read_text(), (d / "onair.js").read_text()
+    base = re.search(r"\.mute\{[^}]*\}", css).group(0)
+    assert "opacity:0" in base and "pointer-events:none" in base
+    assert "@media (hover:hover){body:hover .mute{opacity:1" in css
+    assert "body.tapped .mute,.mute:focus-visible{opacity:1" in css
+    assert 'body.classList.add("tapped")' in js and 'body.classList.remove("tapped")' in js
+    assert "Player.setMuted(!Player.muted)" in js
+
+
+def test_no_onairview_text_on_screen():
+    html = (ROOT / "container" / "ui" / "onair" / "index.html").read_text()
+    visible = re.sub(r"<!--.*?-->|<title>.*?</title>", "", html, flags=re.S)
+    assert "#onairview" not in visible and "onairview" not in visible.lower()
+
+
+def test_recently_played_is_in_the_side_bar_with_full_titles():
+    """The bottom strip cut titles to 'L...', 'Mi...'. Recently played now sits in the side bar; titles wrap."""
+    d = ROOT / "container" / "ui" / "onair"
+    html, css = (d / "index.html").read_text(), (d / "onair.css").read_text()
+    assert "<footer" not in html and "h-items" not in html
+    side = html[html.index('<aside class="side">'):html.index("</aside>")]
+    assert 'id="history"' in side and "Recently played" in side
+    assert '"hist' not in css                              # no grid row left for the old strip
+    title = re.search(r"\.h-title\{[^}]*\}", css).group(0)
+    assert "white-space:normal" in title and "ellipsis" not in title and "nowrap" not in title
 
 
 def test_ui_serves_only_onair_files(tmp_path):
