@@ -54,3 +54,12 @@ def test_auto_clear_and_its_explainer_are_operator_only():
 def test_mobile_shows_list_or_detail_with_a_back_button():
     assert ".show-detail .catalog" in CSS and ".library:not(.show-detail) .detail{display:none}" in CSS
     assert 'data-action="back"' in JS and '$("library-wrap").classList.add("show-detail")' in JS
+
+
+def test_a_preview_never_keeps_playing_without_its_controls():
+    # review of PR 34: leaving Library, a section without the player, or the mobile detail pauses the shared preview
+    assert 'if (!$("pv-btn")) PV.audio.pause();' in JS
+    assert 'if (S.tab !== "library") PV.audio.pause();' in JS
+    assert '$("library-wrap").classList.remove("show-detail"); PV.audio.pause();' in JS
+    assert "PV.audio.pause(); Player.start();" in JS                 # Listen never mixes the stream with a preview
+

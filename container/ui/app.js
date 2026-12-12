@@ -533,6 +533,7 @@
     $("danger").addEventListener("toggle", function () { S.dangerOpen = $("danger").open; });
     if (focusId && $(focusId)) { $(focusId).focus({ preventScroll: true }); if (caret != null) try { $(focusId).setSelectionRange(caret, caret); } catch (e) {} }
     if (box.querySelector(".content")) box.querySelector(".content").scrollTop = scroll;
+    if (!$("pv-btn")) PV.audio.pause();   // the section shown has no player: never leave a preview playing out of reach
     updatePreview();
   }
   function act(action) {
@@ -824,6 +825,7 @@
     if (name === "onairview") { location.href = API + "onair/" + location.search; return; }   // #onairview alias of the broadcast view
     if (name === "main") return;                                                                 // the skip link, not a tab
     S.tab = name === "library" || name === "dj" ? name : "onair";
+    if (S.tab !== "library") PV.audio.pause();                                                  // the preview controls live in Library
     ["onair", "library", "dj"].forEach(function (t) {
       $("view-" + t).hidden = t !== S.tab;
       if (t === S.tab) $("tab-" + t).setAttribute("aria-current", "page"); else $("tab-" + t).removeAttribute("aria-current");
@@ -831,7 +833,7 @@
   }
   window.addEventListener("hashchange", function () { showTab(location.hash.slice(1)); });
   $("play").addEventListener("click", function () {
-    if (Player.wanted) { Player.stop(); $("play").textContent = "▶ Listen"; } else { Player.start(); $("play").textContent = "■ Stop stream"; }
+    if (Player.wanted) { Player.stop(); $("play").textContent = "▶ Listen"; } else { PV.audio.pause(); Player.start(); $("play").textContent = "■ Stop stream"; }
     renderNow();
   });
   $("rq-form").addEventListener("submit", function (e) { e.preventDefault(); sendRequest(); });
@@ -860,7 +862,7 @@
     var a = b.dataset.action;
     if (a === "section") { S.section = b.dataset.value; renderDetail(); var p = document.querySelector('[data-action="section"][aria-pressed="true"]'); if (p) p.focus(); return; }
     if (a === "back") {
-      S.mobileDetail = false; $("library-wrap").classList.remove("show-detail");
+      S.mobileDetail = false; $("library-wrap").classList.remove("show-detail"); PV.audio.pause();
       var cur = document.querySelector('.track[aria-current="true"]'); if (cur) cur.focus(); return;
     }
     if (a === "revision") { select(S.sel.sid, parseInt(b.dataset.value, 10), "Revisions"); return; }
