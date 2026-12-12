@@ -9,10 +9,11 @@ sr = 44100
 ksmps = 32
 nchnls = 2
 0dbfs = 1
+giMix = 0.5     ; one mix gain on every output: integer PCM output clips at full scale, keep peaks below it
 
 instr 1 ; sub: pure sine, soft attack/release to avoid clicks
   a1 oscili linsegr(0, .01, 1, .1, 0) * p5, mtof:i(p4)
-  outs a1, a1
+  outs (a1) * giMix, (a1) * giMix
 endin
 
 instr 2 ; rolling bass: saw, 24 dB ladder low-pass, envelope opens 300 -> 1500 Hz and closes in 120 ms
@@ -20,18 +21,18 @@ instr 2 ; rolling bass: saw, 24 dB ladder low-pass, envelope opens 300 -> 1500 H
   kc  expseg 1500, .12, 300, p3, 280
   a1  moogladder a1, kc, .35
   a1  = a1 * linsegr(0, .003, 1, p3, .6, .03, 0) * p5
-  outs a1, a1
+  outs (a1) * giMix, (a1) * giMix
 endin
 
 gkGlide init 0
-instr 3 ; 808 with slide: one long instance per phrase; pitch follows gkGlide through portk
-  kn  portk gkGlide, .06               ; 60 ms glide between notes
+instr 3 ; 808 with slide: one long instance per phrase; pitch follows gkGlide through portk; p4 = first note
+  kn  portk gkGlide, .06, p4           ; 60 ms glide between notes, starting on p4 (not a sweep up from 0)
   a1  oscili 1, mtof(kn)
   a1  = tanh(a1 * 2.5) * .6 * p5 * linsegr(0, .005, 1, .1, 0)
-  outs a1, a1
+  outs (a1) * giMix, (a1) * giMix
 endin
-instr 4 ; sets the 808 pitch: p4 = MIDI
-  gkGlide = p4
+instr 4 ; sets the 808 pitch: p4 = MIDI (a p3 = 0 event runs only the init pass, so set it at init time)
+  gkGlide init p4
 endin
 
 instr 5 ; reese: two saws 0.3 Hz apart (slow phasing) + sub, low-passed
@@ -40,7 +41,7 @@ instr 5 ; reese: two saws 0.3 Hz apart (slow phasing) + sub, low-passed
   as  oscili .6, mtof:i(p4)
   a1  moogladder a1 + a2, 600, .2
   a1  = (a1 + as) * linsegr(0, .05, 1, .3, 0) * p5
-  outs a1, a1
+  outs (a1) * giMix, (a1) * giMix
 endin
 </CsInstruments>
 <CsScore>
@@ -62,7 +63,7 @@ i 2 5.75  .1 29 .6
 i 2 5.875 .1 31 .6
 ; 808 phrase with slides (bar 4)
 i 4 6 0 33
-i 3 6 2 0 .8
+i 3 6 2 33 .8
 i 4 6.75 0 36
 i 4 7.25 0 28
 ; reese (bar 5)

@@ -6,7 +6,7 @@ Run inside the DJ image (the engines live there), with the knowledge tree at /ap
     docker run --rm -i --network none -e DJ_SANDBOX=off -v "$PWD/knowledge:/k:ro" <image> python - /k < tools/render_snippets.py
 
 A snippet passes when its engine exits 0 and writes audio that is finite, longer than 1 s and not silent (peak above
--50 dBFS) with no silent second (RMS below -60 dBFS), so every section of the demo sounds. Snippets are short sketches, so the 55-200 s / -16 LUFS station checks do not apply here. A snippet may set
+-50 dBFS) with no silent second (RMS below -60 dBFS) and, for integer-PCM output, no sample at full scale, so every section of the demo sounds. Snippets are short sketches, so the 55-200 s / -16 LUFS station checks do not apply here. A snippet may set
 its render length with a `@render seconds=N cps=X` comment (Strudel only). Prints one line per snippet, exits 1 on any
 failure. Writes nothing outside a temporary directory.
 """
@@ -46,11 +46,14 @@ def render(engine: str, path: Path) -> dict:
         t0 = time.time()
         raw = getattr(engines, engine)(song, src, out, ASSETS)
         x, sr = sf.read(str(raw), always_2d=True)
+        info = sf.info(str(raw))
+        # An engine that writes integer PCM (Csound: 24-bit) saturates at full scale; later normalising cannot undo it.
+        clipped = int(np.count_nonzero(np.abs(x) >= 1.0 - 2.0 ** -15)) if info.subtype.startswith("PCM") else 0
         peak = float(np.max(np.abs(x))) if x.size else 0.0
         dur = len(x) / sr if sr else 0.0
         quiet = [i for i in range(int(dur)) if np.sqrt(np.mean(x[i * sr:(i + 1) * sr] ** 2)) < 10 ** (-60 / 20)]
-        ok = bool(np.all(np.isfinite(x))) and dur > 1.0 and peak > 10 ** (-50 / 20) and not quiet
-        return {"ok": ok, "quiet_seconds": quiet, "seconds": round(dur, 2), "peak_dbfs": round(20 * math.log10(peak), 1) if peak > 0 else None,
+        ok = bool(np.all(np.isfinite(x))) and dur > 1.0 and peak > 10 ** (-50 / 20) and not quiet and not clipped
+        return {"ok": ok, "quiet_seconds": quiet, "clipped_samples": clipped, "seconds": round(dur, 2), "peak_dbfs": round(20 * math.log10(peak), 1) if peak > 0 else None,
                 "render_s": round(time.time() - t0, 1)}
     except Exception as e:  # engine error: report, keep going
         return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:400]}"}

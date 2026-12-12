@@ -9,6 +9,7 @@ sr = 44100
 ksmps = 32
 nchnls = 2
 0dbfs = 1
+giMix = 0.5     ; one mix gain on every output: integer PCM output clips at full scale, keep peaks below it
 seed 7
 gaRL init 0
 gaRR init 0
@@ -18,14 +19,14 @@ instr 1 ; kick: pitch sweep 160 -> 48 Hz, exponential amp decay, short noise cli
   a1  oscili expseg(1, p3, 0.001), kf
   ac  butterhp noise(1, 0), 3000
   a1  = tanh((a1 + ac * expseg(0.4, 0.004, 0.001, p3, 0.001)) * 1.5) * p4
-  outs a1, a1
+  outs (a1) * giMix, (a1) * giMix
 endin
 
 instr 2 ; 808: tuned sine (p6 Hz) with a fast pitch drop and long decay, saturated
   kf  expseg p6 * 1.6, 0.03, p6, p3, p6 * 0.98
   a1  oscili expseg(1, p3, 0.001), kf
   a1  = tanh(a1 * 2.2) * 0.7 * p4
-  outs a1, a1
+  outs (a1) * giMix, (a1) * giMix
 endin
 
 instr 3 ; clap: three noise bursts 11 ms apart then a tail, band-passed around 1.2 kHz
@@ -33,7 +34,7 @@ instr 3 ; clap: three noise bursts 11 ms apart then a tail, band-passed around 1
   ae  linseg 0, .001, 1, .01, .1, .001, 1, .01, .1, .001, 1, .01, .3, p3-.034, 0
   a1  butterbp an * ae, 1200, 900
   aL, aR pan2 a1 * p4 * 1.6, p5
-  outs aL, aR
+  outs (aL) * giMix, (aR) * giMix
   gaRL += aL * .3
   gaRR += aR * .3
 endin
@@ -43,7 +44,7 @@ instr 4 ; snare: pitched body + high-passed noise
   an  butterhp noise(1, 0), 1800
   a1  = (ab + an * expseg(.7, p3, .001)) * p4
   aL, aR pan2 a1, p5
-  outs aL, aR
+  outs (aL) * giMix, (aR) * giMix
   gaRL += aL * .25
   gaRR += aR * .25
 endin
@@ -53,31 +54,31 @@ instr 5 ; hat: p3 sets closed (~0.05) or open (~0.35); high band of noise
   a1  butterbp a1, 10000, 6000
   a1  = a1 * expseg(1, p3, .001) * p4 * 1.3
   aL, aR pan2 a1, p5
-  outs aL, aR
+  outs (aL) * giMix, (aR) * giMix
 endin
 
 instr 6 ; shaker: soft-attack noise grain
   a1  butterbp noise(1, 0), 6000, 3000
   a1  = a1 * linseg(0, p3 * .4, 1, p3 * .6, 0) * p4
   aL, aR pan2 a1, p5
-  outs aL, aR
+  outs (aL) * giMix, (aR) * giMix
 endin
 
 instr 7 ; rim: two short sine partials
   a1  = (oscili(1, 1700) + oscili(.5, 820)) * expseg(1, p3, .001) * p4 * .5
   aL, aR pan2 a1, p5
-  outs aL, aR
+  outs (aL) * giMix, (aR) * giMix
 endin
 
 instr 8 ; conga: pitched membrane (p6 Hz), slight upward start
   a1  oscili expseg(1, p3, .001), expseg(p6 * 1.15, .01, p6, p3, p6)
   aL, aR pan2 a1 * p4 * .6, p5
-  outs aL, aR
+  outs (aL) * giMix, (aR) * giMix
 endin
 
 instr 99 ; shared reverb send
   aL, aR reverbsc gaRL, gaRR, .7, 9000
-  outs aL * .3, aR * .3
+  outs aL * .3 * giMix, aR * .3 * giMix
   clear gaRL, gaRR
 endin
 

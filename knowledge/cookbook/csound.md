@@ -23,7 +23,8 @@ real engine. Load one with `get_music_reference("snippets/csound/<topic>.csd")`.
 ## bass
 - Sub: `oscili linsegr(0, .01, 1, .1, 0), mtof:i(p4)`.
 - Rolling: `vco2` saw into `moogladder a1, expseg(1500, .12, 300, ...), .35`.
-- 808 with slides: one long instance reads a global pitch through `portk gkGlide, .06`; short instruments set it.
+- 808 with slides: one long instance reads a global pitch through `portk gkGlide, .06, p4`; zero-length events set it
+  with `gkGlide init p4`.
 - Reese: two `vco2` saws 0.35 Hz apart through `moogladder` at 600 Hz, plus a sine sub.
 - Tested program: snippets/csound/bass.csd
 
@@ -57,9 +58,14 @@ real engine. Load one with `get_music_reference("snippets/csound/<topic>.csd")`.
 
 ## mix
 - Sum into globals, keep the kick and bass mono, send pads and snares to the reverb only.
-- Raw peaks may exceed 0 dBFS inside Csound float output; the contract normalises loudness, but heavy `tanh` on the
-  master changes the tone, so balance instruments with p-field amplitudes instead.
+- The engine writes 24-bit integer PCM: anything above 0dbfs (1.0) is clipped for good and later normalising cannot
+  undo it. Keep the summed peak below about -2 dBFS with one mix gain (`giMix = 0.5` on every `outs`, as the drums
+  and bass programs do) and balance instruments with p-field amplitudes, not `tanh` on the master.
 
 ## Gotchas
+- A zero-duration event (`i 4 6 0 33`) runs only the init pass: set globals there with `gkX init p4`, not `gkX = p4`
+  (a k-rate assignment never runs and the value stays at its default).
+- `portk sig, htim` starts from 0 when the instrument starts: pass the first value (`portk gkNote, .12, p5`) or the
+  note sweeps up from sub-audio.
 - An `instr` used as a reverb or delay must run to the end of the piece or the tail is cut.
 - Seconds of silence at the end fail the silence check: end the score with the reverb tail, not a long pause.
