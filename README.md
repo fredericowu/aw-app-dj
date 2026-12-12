@@ -176,6 +176,10 @@ touch screen), so it never appears in a capture. While audio is not playing it i
   audio. Once audio plays the button goes back to hover/focus/tap-only and works as mute/unmute. In a player that
   allows autoplay (the OBS browser source) use `?autoplay=1`: it plays on load and never shows the button unless
   hovered. `?audio=0` starts muted.
+- Navigation: the operator panel has a round "broadcast view" button at the right of its header that opens this
+  page in the same tab (`#onairview` still redirects here too). On this page a matching button, left of the audio
+  button, opens the operator panel. Like the audio button it shows only on hover, keyboard focus or for 3 s after a
+  tap, and `?chrome=0` removes it.
 - Waves: the page plays the station's own HLS stream into a Web Audio analyser. If autoplay is blocked or the stream
   is unreachable, the waves are synthesized from the track's bpm, so the screen never looks dead. The title follows
   the stream's program date while the stream plays (so it matches what is heard, about 15 s behind the station

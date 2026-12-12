@@ -440,15 +440,15 @@
     },
     init: function () {
       var self = this, b = this.btn, tapT = null;
+      window.addEventListener("touchstart", function () {          // a tap shows the hover-only buttons for 3 s
+        body.classList.add("tapped"); clearTimeout(tapT);
+        tapT = setTimeout(function () { body.classList.remove("tapped"); }, 3000);
+      }, { passive: true });
       if (!CFG.stream) { b.parentNode.removeChild(b); this.btn = null; return; }
       b.addEventListener("click", function () {
         if (self.off) Player.kick();       // "audio off": this click is the gesture that starts playback; mute is kept
         else Player.setMuted(!Player.muted);                      // playing: always does what it shows
       });
-      window.addEventListener("touchstart", function () {
-        body.classList.add("tapped"); clearTimeout(tapT);
-        tapT = setTimeout(function () { body.classList.remove("tapped"); }, 3000);
-      }, { passive: true });
       this.show(Player.muted);
     }
   };
@@ -457,6 +457,7 @@
   fit();
   FX.init();
   Mute.init();
+  if (!CFG.chrome) { var nb = $("topanel"); if (nb) nb.parentNode.removeChild(nb); }   // ?chrome=0 (OBS): no panel button
   Player.start();
   setInterval(function () { Player.watchdog(); }, 1000);
   poll();
