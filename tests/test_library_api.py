@@ -185,7 +185,7 @@ def test_no_route_lies_under_core_reserved_prefixes():
     from dj import dj_api, station_api
     router = httpapi.Router()
     none = lambda: None   # noqa: E731 - getters are only called when a request is served
-    station_api.register(router, none)
+    station_api.register(router, none, none)
     dj_api.register(router, none)
     library_api.register(router, none, none, none)
     ui.register(router)
@@ -298,3 +298,19 @@ def test_nothing_the_dj_or_the_config_can_do_clears_a_revision():
     writers = sorted(p.name for p in (ROOT / "dj").glob("*.py") if "set_settings(" in p.read_text() and p.name != "autoclear.py")
     assert writers == ["library_api.py"]
     assert "auto-clear in Library (off by default)" in m["description"]
+
+
+# -- peak level ------------------------------------------------------------------------------------------------
+def test_revision_detail_reports_the_peak_of_the_cached_render(env):
+    lib, rc, base = env
+    d = json.loads(call(base + "/library/songs/a/revisions/1")[1])
+    assert "checks" not in d["summary"]["render"]                      # nothing rendered: no numbers
+    rc.get_or_render("a", 1)
+    d = json.loads(call(base + "/library/songs/a/revisions/1")[1])
+    assert d["summary"]["render"]["checks"]["peak_dbfs"] == -3.0
+    p = lib.revision_dir("a", 1) / "renders.json"                     # an older renders.json without the field
+    doc = json.loads(p.read_text())
+    doc[rc.fingerprint].pop("peak_dbfs")
+    p.write_text(json.dumps(doc))
+    d = json.loads(call(base + "/library/songs/a/revisions/1")[1])
+    assert d["summary"]["render"]["checks"]["peak_dbfs"] == -3.0      # falls back to the cached render.json

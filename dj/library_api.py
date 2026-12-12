@@ -67,6 +67,17 @@ def _revision_row(lib, rc, sid: str, rev: int, events: list, job: dict | None = 
             "render": render_state(cached, job)}
 
 
+def _peak(lib, rc, sid: str, rev: int, cached: dict) -> float | None:
+    """Sample peak (dBFS) of the cached render: renders.json under the current toolchain, else the cached render.json."""
+    rec = lib.renders(sid, rev).get(rc.fingerprint) or {}
+    if rec.get("peak_dbfs") is not None:
+        return rec["peak_dbfs"]
+    try:
+        return json.loads((rc.renders / cached["path"] / f"{sid}.render.json").read_text()).get("peak_dbfs")
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def _auto_view(lib, rc, sid: str, rev: int, row: dict, cfg: dict) -> None:
     """Operator view only: why a rendered, uncleared revision waits for a manual click (or that auto-clear may take it)."""
     if row["cleared"] or not row["rendered"]:
@@ -115,6 +126,7 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
                     pending += row["pending_manual"]
             row = {"id": sid, "title": meta.get("title"), "engine": meta.get("engine"),
                    "archived": bool(meta.get("archived")), "current_revision": meta.get("current_revision"),
+                   "rotation": meta.get("rotation", True) is not False,
                    "revisions": rows}
             if deleted:
                 row.update(deleted_at=meta.get("deleted_at"), deleted_by=meta.get("deleted_by"))
@@ -184,6 +196,8 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         jobs = get_jobs() if get_jobs else None
         job = jobs.latest(sid, rev) if jobs is not None else None
         summary = _revision_row(lib, cache, sid, rev, events, job)
+        if cached is not None and "checks" in summary["render"]:
+            summary["render"]["checks"]["peak_dbfs"] = _peak(lib, cache, sid, rev, cached)
         if operator(req):
             _auto_view(lib, cache, sid, rev, summary, autoclear.settings(lib))
         req.send_json(200, {"song": json.loads((d / "song.json").read_text()),

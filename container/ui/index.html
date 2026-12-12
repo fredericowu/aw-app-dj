@@ -114,8 +114,21 @@
     <section class="box station row spread" id="dj-station"></section>
     <div class="djgrid">
       <div class="stack">
-        <section class="box pad"><h2>Queue</h2><div class="queue-list"></div><div class="pick-form"></div></section>
-        <section class="box pad"><h2>Rotation</h2><p class="muted" id="rotation"></p></section>
+        <section class="box pad"><div class="row spread"><h2>Queue</h2><small class="muted">Use the arrows to reorder</small></div>
+          <div class="queue-list" data-reorder="1"></div><div class="pick-form"></div></section>
+        <section class="box pad"><h2>Rotation</h2><p class="muted" id="rotation"></p><div id="rotation-list"></div>
+          <details id="excluded-box"><summary>Out of rotation · <span id="excluded-count">0</span></summary>
+            <p class="muted small">Still cleared and can be queued by hand; the station never picks them on its own.</p>
+            <div id="excluded"></div></details></section>
+        <section class="box pad"><h2>Lineups</h2>
+          <div class="form" id="lineup-form">
+            <label for="lineups">Saved lineup</label><select id="lineups"></select>
+            <p class="muted small" id="lineup-info"></p>
+            <div class="row"><button type="button" id="lineup-queue" class="quiet">Queue lineup</button></div>
+            <label for="lineup-name">Lineup name</label><input id="lineup-name" maxlength="120" placeholder="Evening set">
+            <div class="row"><button type="button" id="lineup-save" class="primary">Save queue as lineup</button>
+              <span id="lineup-msg" class="muted small"></span></div>
+          </div></section>
         <section class="box pad"><h2>Activity</h2><div class="activity-list small"></div></section>
       </div>
       <div class="stack">

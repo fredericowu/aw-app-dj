@@ -126,7 +126,9 @@ class Station:
     def _refresh(self, now: float) -> None:
         rows = self.conn.execute("SELECT DISTINCT song_id, revision FROM render_cache WHERE fingerprint=?",
                                  (self.rc.fingerprint,)).fetchall()
-        cands = [(r["song_id"], r["revision"]) for r in rows if self.lib.is_cleared(r["song_id"], r["revision"])]
+        out = {s for s in {r["song_id"] for r in rows} if not self.lib.in_rotation(s)}   # operator took it out of rotation
+        cands = [(r["song_id"], r["revision"]) for r in rows
+                 if r["song_id"] not in out and self.lib.is_cleared(r["song_id"], r["revision"])]
         self.rotation = sorted(cands, key=lambda k: (self._air_seq.get(k, 0), k))
         self._reconcile_pins(self._wanted_pins())
         self._next_refresh = now + (REFRESH_ACTIVE_S if self.rotation else REFRESH_IDLE_S)
@@ -334,6 +336,68 @@ class Station:
                 c.execute("ROLLBACK")
                 raise
         return 200, {"id": qid, "state": "removed"}
+
+    def move(self, qid: int, to: int, by: str) -> tuple[int, dict]:
+        """Move a queued (not locked) item to position `to` among the queued items (0 = next to air after anything
+        locked). Positions outside the queue are clamped. Next/end keep working: sort keys stay ordered."""
+        with self.api_lock:
+            c = self._api()
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                row = c.execute("SELECT * FROM queue WHERE id=?", (qid,)).fetchone()
+                if row is None:
+                    c.execute("ROLLBACK")
+                    return 404, {"error": "no such queue item"}
+                if row["state"] != "queued":
+                    c.execute("ROLLBACK")
+                    return 409, {"error": "locked" if row["state"] in ("locked", "aired") else row["state"]}
+                ids = [r["id"] for r in c.execute("SELECT id FROM queue WHERE state='queued' ORDER BY sort_key, id")]
+                frm = ids.index(qid)
+                to = max(0, min(len(ids) - 1, int(to)))
+                ids.insert(to, ids.pop(frm))
+                now = time.time()
+                for i, x in enumerate(ids):
+                    c.execute("UPDATE queue SET sort_key=?, updated_at=? WHERE id=? AND state='queued'", (float(i), now, x))
+                c.execute("INSERT INTO activity(at,kind,song_id,revision,queue_id,detail) VALUES (?,?,?,?,?,?)",
+                          (now, "moved", row["song_id"], row["revision"], qid,
+                           json.dumps({"by": by, "from": frm, "to": to}, sort_keys=True)))
+                c.execute("COMMIT")
+            except Exception:
+                c.execute("ROLLBACK")
+                raise
+        return 200, {"id": qid, "position": to, "order": ids}
+
+    # -- fallback rotation (HTTP threads) -----------------------------------------
+    def rotation_view(self) -> dict:
+        """The revisions the fallback rotation draws from now (least recently aired first) and the songs an operator
+        took out of it, with their cleared revisions. Read-only."""
+        rot = list(self.rotation)
+        out = [{"song_id": s, "revision": r, "title": self._title(s), "engine": (self.lib.meta(s) or {}).get("engine")}
+               for s, r in rot]
+        excluded = []
+        for sid in self.lib.live_song_ids():
+            meta = self.lib.meta(sid) or {}
+            if meta.get("rotation", True) is not False:
+                continue
+            log = meta.get("rotation_log") or []
+            excluded.append({"song_id": sid, "title": meta.get("title"), "engine": meta.get("engine"),
+                             "cleared_revisions": [r for r in self.lib.revisions(sid) if self.lib.is_cleared(sid, r)],
+                             "by": log[-1]["by"] if log else None, "at": log[-1]["at"] if log else None})
+        return {"rotation": out, "excluded": excluded}
+
+    def set_rotation(self, song_id: str, include: bool, by: str, note: str = "") -> tuple[int, dict]:
+        """Operator only (the route checks). Changes no clearance and no queue item; the rotation refreshes next step."""
+        with self.api_lock:
+            if self.lib.meta(song_id) is None:
+                return 404, {"error": "no such song"}
+            if self.lib.is_deleted(song_id):
+                return 409, {"error": "deleted"}
+            self.lib.set_rotation(song_id, include, by, note)
+            self._api().execute("INSERT INTO activity(at,kind,song_id,detail) VALUES (?,?,?,?)",
+                                (time.time(), "rotation_included" if include else "rotation_excluded", song_id,
+                                 json.dumps({"by": by}, sort_keys=True)))
+        self._next_refresh = 0.0
+        return 200, {"song_id": song_id, "rotation": include}
 
     # -- soft delete (HTTP threads) ---------------------------------------------
     def song_in_use(self, song_id: str) -> str | None:
