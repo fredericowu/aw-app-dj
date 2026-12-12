@@ -158,7 +158,9 @@ A read-only, full-screen page of the station made to be captured and streamed: s
 (title, engine, bpm, key, mood, progress, countdown ring to the next track), up next (5), recently played (5) and the
 requests panel, over audio-reactive waves (bars plus an oscilloscope line, tinted by the song) and a beat-synced
 background. A track change slides the title in with a glitch and sweeps a NOW PLAYING banner; the 8 s crossfade
-pulses; queue and request rows slide in and out; a new request pops a NEW REQUEST toast. It has no controls at all.
+pulses; queue and request rows slide in and out; a new request pops a NEW REQUEST toast. It has no station controls.
+The only button is a local mute/unmute in the bottom-right corner, fully transparent unless the pointer is over the
+page (also shown on keyboard focus, and for 3 s after a tap on a touch screen), so it never appears in a capture.
 
 - Page: `/api/apps/dj/onair/` on the workspace API host (`#onairview` in the operator window redirects there).
 - Data: `GET /api/apps/dj/onair/state`, polled every 2.5 s, backing off to 20 s on failure. A failed poll keeps the
@@ -167,6 +169,8 @@ pulses; queue and request rows slide in and out; a new request pops a NEW REQUES
   identities (requesters show as Studio, DJ or Rotation), clearance, uncleared or deleted songs, failed or dropped
   queue items, render failures, request errors, DJ replies or chat. Request text is one line, at most 80
   characters, with links, e-mails, paths and token-like strings hidden and obvious profanity masked.
+- Audio: on by default. The page tries to play on load; browsers usually block autoplay with sound, and then the
+  first click, key or tap anywhere on the page starts it (no prompt is shown). `?audio=0` starts muted.
 - Waves: the page plays the station's own HLS stream into a Web Audio analyser. If autoplay is blocked or the stream
   is unreachable, the waves are synthesized from the track's bpm, so the screen never looks dead. The title follows
   the stream's program date while the stream plays (so it matches what is heard, about 15 s behind the station
@@ -178,7 +182,7 @@ pulses; queue and request rows slide in and out; a new request pops a NEW REQUES
 
 ### Streaming to YouTube with OBS
 
-1. In OBS add a **Browser** source: URL `https://<workspace API host>/api/apps/dj/onair/?audio=1&chrome=0`,
+1. In OBS add a **Browser** source: URL `https://<workspace API host>/api/apps/dj/onair/?chrome=0`,
    width 1920, height 1080, FPS 30, tick **Control audio via OBS** (OBS then captures the page audio).
 2. The source needs the workspace session: right-click the source, **Interact**, and sign in once. The OBS browser
    keeps the cookie.
@@ -189,7 +193,7 @@ URL parameters:
 
 | Parameter | Effect |
 |---|---|
-| `?audio=1` | Station audio out loud (for OBS audio capture). Default: muted; the stream still drives the waves. |
+| `?audio=0` | Start muted (for an OBS setup that captures the audio separately); the stream still drives the waves. Default: audio on (`?audio=1` is accepted and means the same). |
 | `?stream=0` | Never open the stream; waves synthesized from the bpm. |
 | `?chrome=0` | No cursor, no scrollbars. |
 | `?bg=transparent` | Transparent page background, for an OBS overlay over other video. |

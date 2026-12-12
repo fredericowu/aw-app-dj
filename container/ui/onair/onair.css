@@ -148,3 +148,16 @@ body.calm .list li.out{animation:fadeOut .4s ease both}
 .stage.portrait .h-item span{display:none}
 .side .panel:first-child{flex:none}   /* up next sizes to its rows; requests take the rest */
 .kind{flex:none;width:86px;text-align:center;padding:4px 0;border-radius:8px;font-size:14px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;background:hsl(var(--hue) 90% 60% / .18);color:#ddd}
+
+/* local mute: invisible unless the pointer is over the page, the button has keyboard focus, or just after a tap.
+   With nobody hovering (an OBS capture) it is fully transparent. */
+.mute{position:fixed;right:24px;bottom:24px;z-index:50;width:56px;height:56px;padding:12px;border-radius:50%;
+  border:1px solid rgba(255,255,255,.25);background:rgba(10,8,24,.72);color:#fff;cursor:pointer;
+  opacity:0;pointer-events:none;transition:opacity .25s ease}
+.mute svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.mute .spk{fill:currentColor}
+.mute .off{display:none}
+.mute.muted .on{display:none}.mute.muted .off{display:inline}
+@media (hover:hover){body:hover .mute{opacity:1;pointer-events:auto}}
+body.tapped .mute,.mute:focus-visible{opacity:1;pointer-events:auto}
+.mute:focus-visible{outline:3px solid var(--acc);outline-offset:3px}
