@@ -1,3 +1,5 @@
+import random
+
 import numpy as np
 import pytest
 
@@ -91,7 +93,7 @@ def test_rotation_is_least_recently_aired_first_and_tiles(env):
     st = station.Station(lib, conn, Sink(), rc=rc)
     run(st, 80)
     ids = [e["song_id"] for e in st.entries]
-    assert ids[:3] == ["a", "b", "c"]
+    assert sorted(ids[:3]) == ["a", "b", "c"]                            # each airs once before any repeats
     es = st.now_playing()["entries"]
     for p, n in zip(es, es[1:]):                                           # no hole; 8 s overlap
         assert n["start"] <= p["end"] + 1e-6 and abs((p["end"] - n["start"]) - 8) < 0.01
@@ -131,3 +133,77 @@ def test_aired_audio_is_released_but_the_timeline_keeps_its_times(env):
     first = st.entries[0]
     assert first["logged"] and first["placed"].pcm is None            # entries are kept for 10 min: they must not hold 10 MB each
     assert st._view(first)["end"] - st._view(first)["start"] == pytest.approx(25, abs=0.01)
+
+
+# -- fallback variety (card 4345bf3b-8188): a fixed least-recently-aired loop replayed the same 24-track
+# sequence every ~38 minutes, with same-title variants (Sub Pressure x2, five Glass Tide cuts) back to back.
+
+LIVE = {                                                   # the installed station's rotation on 2026-12-12
+    "copper-wire": "Copper Wire", "copper-wire-x-dotted-lanterns": "Copper Wire x Dotted Lanterns",
+    "daftpunk-inspired-chrome-parquet": "Chrome Parquet Hours", "dotted-lanterns": "Dotted Lanterns",
+    "glass-tide": "Glass Tide", "glass-tide-tape-090": "Glass Tide (tape slow 0.9)",
+    "glass-tide-x-neon-rain": "Glass Tide x Neon Rain",
+    "glass-tide-x-neon-rain-autogain": "Glass Tide x Neon Rain (auto-gain proof)",
+    "glass-tide-x-neon-rain-loud-test": "Glass Tide x Neon Rain (loud test)",
+    "glass-tide-x-neon-rain-v2": "Glass Tide x Neon Rain", "guetta-inspired-neon-afterglow": "Neon Afterglow Anthem",
+    "lanterns-over-the-fjord": "Lanterns Over the Fjord", "low-tide-circuit": "Low Tide Circuit",
+    "neon-rain": "Neon Rain", "night-train-over-the-water": "Night Train Over the Water",
+    "skyline-ignition-tiesto-inspired": "Skyline Ignition", "slow-rain-study": "Slow Rain Study",
+    "slow-rain-study-tape-070-v2": "Slow Rain Study (tape 0.7)", "slow-rain-study-tape-085-v2": "Slow Rain Study (tape 0.85)",
+    "slow-rain-study-tape-mashup": "Slow Rain Study Tape Mashup", "sol-de-barro-alok-inspired": "Sol de Barro",
+    "still-water-bells": "Still Water Bells", "sub-pressure": "Sub Pressure", "sub-pressure-2": "Sub Pressure",
+    "walker-inspired-midnight-static-bloom": "Midnight Static Bloom",
+}
+
+
+def picks(env, titles, n, seed=1):
+    """Drive the fallback choice alone: n picks, each recorded as aired the way _commit records it."""
+    lib, conn, rc = env
+    st = station.Station(lib, conn, Sink(), rc=rc, rng=random.Random(seed))
+    st.rotation = [(sid, 1) for sid in titles]
+    st._titles = dict(titles)
+    out = []
+    for _ in range(n):
+        k = st._fallback_order()[0]
+        st._n_air += 1
+        st._air_seq[k] = st._n_air
+        out.append(k[0])
+    return out
+
+
+def test_title_families_fold_variants_and_split_mashups():
+    f = station.title_families
+    assert f("Sub Pressure", "sub-pressure") == f("Sub Pressure", "sub-pressure-2") == {"sub pressure"}
+    assert f("Slow Rain Study (tape 0.7)", "x") == f("Slow Rain Study Tape Mashup", "y") == {"slow rain study"}
+    assert f("Glass Tide x Neon Rain (loud test)", "x") == {"glass tide", "neon rain"}
+    assert f("Night Train Over the Water", "x") == {"night train over the water"}
+    assert f(None, "only-an-id") == {"only an id"}
+
+
+def test_a_track_waits_for_at_least_half_the_rotation(env):
+    seq = picks(env, LIVE, 400)
+    half = len(LIVE) // 2
+    last: dict[str, int] = {}
+    for i, sid in enumerate(seq):
+        if sid in last:
+            assert i - last[sid] > half, f"{sid} back after {i - last[sid]} plays"
+        last[sid] = i
+    assert set(seq) == set(LIVE)                                          # and every track still airs
+
+
+def test_same_family_never_airs_back_to_back(env):
+    seq = picks(env, LIVE, 400)
+    fam = {sid: station.title_families(t, sid) for sid, t in LIVE.items()}
+    for a, b in zip(seq, seq[1:]):
+        assert not (fam[a] & fam[b]), f"{a} then {b}"
+
+
+def test_the_order_is_not_a_fixed_loop(env):
+    seq = picks(env, LIVE, 3 * len(LIVE))
+    n = len(LIVE)
+    assert seq[:n] != seq[n:2 * n] and seq[n:2 * n] != seq[2 * n:]
+
+
+def test_a_two_track_rotation_alternates_and_one_track_repeats(env):
+    assert picks(env, {"a": "A", "b": "A"}, 6) in (["a", "b"] * 3, ["b", "a"] * 3)   # same family: relaxed, still alternates
+    assert picks(env, {"a": "A"}, 3) == ["a"] * 3
