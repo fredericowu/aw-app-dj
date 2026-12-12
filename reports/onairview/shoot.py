@@ -32,7 +32,7 @@ for mode, port in (("normal", 8765), ("long", 8766)):
                 pg = b.new_page(viewport={"width": w, "height": h})
                 errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
                 reqs = []; pg.on("request", lambda r: reqs.append(r.method + " " + r.url.split("?")[0]))
-                pg.goto(f"http://127.0.0.1:{port}/api/apps/dj/onair/?chrome=0")
+                pg.goto(f"http://127.0.0.1:{port}/api/apps/dj/onair/?chrome=0&autoplay=1")
                 pg.mouse.move(-1, -1)             # nobody hovering, as in an OBS capture: the mute button must not show
                 pg.wait_for_timeout(2500)
                 tag = f"{mode}-{w}x{h}"
