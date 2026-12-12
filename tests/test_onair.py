@@ -275,6 +275,28 @@ def test_mute_button_is_invisible_unless_hovered_focused_or_tapped():
     assert 'this.btn.setAttribute("aria-label", "Mute"); this.show(Player.muted);' in js
 
 
+def test_panel_and_onair_link_to_each_other_in_the_same_tab():
+    ui = ROOT / "container" / "ui"
+    panel = (ui / "index.html").read_text()
+    a = re.search(r'<a id="to-onair"[^>]*>', panel).group(0)
+    assert 'href="../onair/"' in a and "target=" not in a                       # same tab
+    assert 'if (name === "onairview") { location.href = API + "onair/"' in (ui / "app.js").read_text()  # hash alias kept
+    d = ui / "onair"
+    html, css, js = (d / "index.html").read_text(), (d / "onair.css").read_text(), (d / "onair.js").read_text()
+    b = re.search(r'<a id="topanel"[^>]*>', html).group(0)
+    assert 'href="../panel/"' in b and "target=" not in b
+    # same look and visibility rules as the audio button: hidden unless hovered, focused or just tapped
+    base = re.search(r"\.navbtn\{[^}]*\}", css).group(0)
+    assert "opacity:0" in base and "pointer-events:none" in base and "right:92px" in base
+    assert "@media (hover:hover){body:hover .navbtn{opacity:1" in css
+    assert "body.tapped .navbtn,.navbtn:focus-visible{opacity:1" in css
+    assert "body.silent" not in re.sub(r"body\.silent[^{]*\.mute\{", "", css).split(".navbtn{")[1]   # never forced visible
+    # ?chrome=0 removes it; the tap listener no longer depends on the stream being on
+    assert 'if (!CFG.chrome) { var nb = $("topanel"); if (nb) nb.parentNode.removeChild(nb); }' in js
+    assert "body.nochrome .navbtn{display:none}" in css
+    assert js.index('body.classList.add("tapped")') < js.index("if (!CFG.stream) { b.parentNode.removeChild(b)")
+
+
 def test_no_onairview_text_on_screen():
     html = (ROOT / "container" / "ui" / "onair" / "index.html").read_text()
     visible = re.sub(r"<!--.*?-->|<title>.*?</title>", "", html, flags=re.S)

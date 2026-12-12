@@ -162,3 +162,13 @@ body.tapped .mute,.mute:focus-visible{opacity:1;pointer-events:auto}
 .mute.silent .on{display:none}.mute.silent .off{display:inline}
 body.silent:not(.autoplay) .mute{opacity:1;pointer-events:auto;border-color:var(--acc);box-shadow:0 0 0 6px rgba(0,0,0,.25)}
 .mute:focus-visible{outline:3px solid var(--acc);outline-offset:3px}
+/* button to the operator panel: same look and visibility as the audio button (hover, focus, or just after a tap),
+   never forced visible. Removed with ?chrome=0. */
+.navbtn{position:fixed;right:92px;bottom:24px;z-index:50;width:56px;height:56px;padding:14px;border-radius:50%;display:block;
+  border:1px solid rgba(255,255,255,.25);background:rgba(10,8,24,.72);color:#fff;cursor:pointer;
+  opacity:0;pointer-events:none;transition:opacity .25s ease}
+.navbtn svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media (hover:hover){body:hover .navbtn{opacity:1;pointer-events:auto}}
+body.tapped .navbtn,.navbtn:focus-visible{opacity:1;pointer-events:auto}
+.navbtn:focus-visible{outline:3px solid var(--acc);outline-offset:3px}
+body.nochrome .navbtn{display:none}
