@@ -219,9 +219,10 @@ def test_audio_is_on_by_default_and_audio_0_mutes():
     assert 'audible: P.get("audio") !== "0"' in js
     assert 'P.get("audio") === "1"' not in js
     assert "g.gain.value = this.muted ? 0 : 1" in js and "muted: !CFG.audible" in js
-    # play is tried on load, and the first click, key or tap anywhere starts it when autoplay is blocked
+    # play is tried on load, and the first click, key or tap anywhere starts it when autoplay is blocked; a tap
+    # grants user activation on release, so pointerup/touchend must retry too (pointerdown alone is too early)
     assert "this.kick();" in js
-    assert '["pointerdown", "keydown", "touchstart"]' in js
+    assert '["pointerdown", "pointerup", "touchend", "click", "keydown"]' in js
 
 
 def test_mute_button_is_invisible_unless_hovered_focused_or_tapped():
@@ -232,7 +233,10 @@ def test_mute_button_is_invisible_unless_hovered_focused_or_tapped():
     assert "@media (hover:hover){body:hover .mute{opacity:1" in css
     assert "body.tapped .mute,.mute:focus-visible{opacity:1" in css
     assert 'body.classList.add("tapped")' in js and 'body.classList.remove("tapped")' in js
-    assert "Player.setMuted(!Player.muted)" in js
+    # the button always does what it shows, also while the stream is paused or recovering
+    assert 'b.addEventListener("click", function () { Player.setMuted(!Player.muted); })' in js
+    assert "wasSilent" not in js
+    assert 'aria-label="Mute"' in (d / "index.html").read_text() and 'setAttribute("aria-label"' not in js
 
 
 def test_no_onairview_text_on_screen():
@@ -251,6 +255,10 @@ def test_recently_played_is_in_the_side_bar_with_full_titles():
     assert '"hist' not in css                              # no grid row left for the old strip
     title = re.search(r"\.h-title\{[^}]*\}", css).group(0)
     assert "white-space:normal" in title and "ellipsis" not in title and "nowrap" not in title
+    # bounded: requests never collapse, history shrinks, rows that do not fit whole are hidden, never cut
+    assert ".side .panel.rqp{flex:1 1 0;min-height:130px}" in css and ".side .panel.hist{flex:0 1 auto}" in css
+    js = (d / "onair.js").read_text()
+    assert "function fitRows()" in js and '["requests", "history"]' in js
 
 
 def test_ui_serves_only_onair_files(tmp_path):

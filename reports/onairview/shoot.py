@@ -13,11 +13,13 @@ CHECK = """() => { const r = {}; const vw = innerWidth, vh = innerHeight;
   for (const sel of ['.now','.side','.history','.panel']) document.querySelectorAll(sel).forEach((e,i)=>{ const b=e.getBoundingClientRect();
     if (b.right > st.right + 1 || b.bottom > st.bottom + 1) r.overflow.push(sel+i); });
   r.clipped_rows = [];
-  for (const id of ['next','requests']) { const ul = document.getElementById(id), pb = ul.closest('.panel').getBoundingClientRect();
-    const lis = [...ul.children].filter(li => !li.classList.contains('out')); r[id + '_rows'] = lis.length;
+  for (const id of ['next','requests','history']) { const ul = document.getElementById(id), pb = ul.closest('.panel').getBoundingClientRect();
+    const lis = [...ul.children].filter(li => !li.classList.contains('out') && li.style.display !== 'none'); r[id + '_rows'] = lis.length;
     lis.forEach((li, i) => { const b = li.getBoundingClientRect(); if (b.bottom > pb.bottom + 0.5 || b.right > pb.right + 0.5) r.clipped_rows.push(id + i); }); }
   r.doc_scroll = document.documentElement.scrollWidth > vw || document.documentElement.scrollHeight > vh;
-  r.title = document.getElementById('title').textContent; r.buttons = document.querySelectorAll('button,input,form,select,textarea').length;
+  r.title = document.getElementById('title').textContent;
+  r.hist_clipped = [...document.querySelectorAll('#history .h-title')].filter(t => t.offsetParent && (t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1)).length; r.buttons = document.querySelectorAll('button,input,form,select,textarea').length;
+  r.mute_opacity = getComputedStyle(document.getElementById('mute')).opacity;
   return r; }"""
 res = {}
 for mode, port in (("normal", 8765), ("long", 8766)):
@@ -31,6 +33,7 @@ for mode, port in (("normal", 8765), ("long", 8766)):
                 errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
                 reqs = []; pg.on("request", lambda r: reqs.append(r.method + " " + r.url.split("?")[0]))
                 pg.goto(f"http://127.0.0.1:{port}/api/apps/dj/onair/?chrome=0")
+                pg.mouse.move(-1, -1)             # nobody hovering, as in an OBS capture: the mute button must not show
                 pg.wait_for_timeout(2500)
                 tag = f"{mode}-{w}x{h}"
                 pg.screenshot(path=f"{OUT}/onair-{tag}.png")
@@ -44,5 +47,6 @@ for mode, port in (("normal", 8765), ("long", 8766)):
     finally:
         srv.kill()
 print(json.dumps(res, indent=1))
-bad = {k: v for k, v in res.items() if not v["stage_fits"] or v["overflow"] or v["clipped_rows"] or v["errors"] or v["methods"] != ["GET"]}
+bad = {k: v for k, v in res.items() if not v["stage_fits"] or v["overflow"] or v["clipped_rows"] or v["hist_clipped"] or v["errors"]
+       or v["methods"] != ["GET"] or v["mute_opacity"] != "0" or v["history_rows"] < 1 or v["requests_rows"] < 1}
 sys.exit(1 if bad else 0)

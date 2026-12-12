@@ -30,8 +30,14 @@ def state():
         rq = rq[:4]
         rq.insert(0, {"text": "A happy chiptune for the office rooftop party", "kind": "song", "status": "Queued", "at": T0 + 4})
     return {"station": "Radio Agents FM", "server_time": now, "on_air": True, "state": "on_air", "timeline": tl,
-            "up_next": (nxt + q)[:5], "history": [{"title": "Copper Wire", "engine": "scsynth"}, {"title": "Dotted Lanterns", "engine": "python"},
-            {"title": "Yesterday's Echo", "engine": "strudel"}], "requests": rq}
+            "up_next": (nxt + q)[:5], "history": HIST_LONG if LONG else HIST, "requests": rq}
+
+HIST = [{"title": "Copper Wire", "engine": "scsynth", "ended": T0 - 40}, {"title": "Dotted Lanterns", "engine": "python", "ended": T0 - 200},
+        {"title": "Yesterday's Echo", "engine": "strudel", "ended": T0 - 400}]
+# five titles at the 120-character clip of dj/onair.py, the worst case the state endpoint allows
+HIST_LONG = [{"title": ("Slow Lantern Drift Over The Harbour At Night %d " % i + "with Strings and Rain " * 6)[:120], "engine": "tool",
+              "ended": T0 - 40 - 200 * i} for i in range(5)]
+
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass

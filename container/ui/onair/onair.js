@@ -203,6 +203,18 @@
       li.appendChild(m); return li;
     });
     $("hist-empty").style.display = hist.length ? "none" : "";
+    fitRows();
+  }
+  // The side bar is fixed height: a row that does not fit whole is hidden (with every row after it), never cut.
+  function fitRows() {
+    ["requests", "history"].forEach(function (id) {
+      var ul = $(id), panel = ul.closest(".panel"), limit = panel.clientHeight - 16, cut = false;
+      Array.prototype.forEach.call(ul.children, function (li) {
+        li.style.display = "";
+        if (!cut && li.offsetTop + li.offsetHeight > limit) cut = true;
+        if (cut) li.style.display = "none";
+      });
+    });
   }
 
   /* ---------- the stream: hls.js (or native HLS) into an analyser; audible unless ?audio=0 or muted ---------- */
@@ -229,11 +241,10 @@
       } catch (e) { this.an = null; }
       this.kick();
       // Autoplay with sound is usually blocked in a normal browser (OBS allows it): the first click, key or tap
-      // anywhere on the page starts it. No prompt is shown.
-      ["pointerdown", "keydown", "touchstart"].forEach(function (ev) { window.addEventListener(ev, function () { self.kick(); }, true); });
+      // anywhere on the page starts it. No prompt is shown. A tap grants user activation on release (pointerup /
+      // touchend), not on press, so the release events retry too.
+      ["pointerdown", "pointerup", "touchend", "click", "keydown"].forEach(function (ev) { window.addEventListener(ev, function () { self.kick(); }, true); });
     },
-    // silent right now: blocked autoplay, a suspended context, or no stream at all
-    silent: function () { return !this.gain || this.el.paused || !this.ctx || this.ctx.state !== "running"; },
     setMuted: function (m) {
       this.muted = !!m;
       if (this.gain) this.gain.gain.value = this.muted ? 0 : 1;
@@ -386,23 +397,16 @@
 
   /* ---------- local mute: a page-only toggle (no request), visible only on hover, focus, or briefly after a tap ---------- */
   var Mute = {
-    btn: $("mute"), wasSilent: false,
-    show: function (m) {
+    btn: $("mute"),
+    show: function (m) {                                   // the name stays "Mute"; aria-pressed says whether it is on
       this.btn.classList.toggle("muted", m);
       this.btn.setAttribute("aria-pressed", m ? "true" : "false");
-      this.btn.setAttribute("aria-label", m ? "Unmute" : "Mute"); this.btn.title = m ? "Unmute" : "Mute";
+      this.btn.title = m ? "Unmute" : "Mute";
     },
     init: function () {
       var self = this, b = this.btn, tapT = null;
       if (!CFG.stream) { b.parentNode.removeChild(b); return; }
-      // read before the page-wide gesture handler starts the stream: a click that only starts the audio unmutes
-      var probe = function () { self.wasSilent = Player.silent(); };
-      b.addEventListener("pointerdown", probe, true); b.addEventListener("keydown", probe, true);
-      b.addEventListener("click", function () {
-        // a click that only started blocked audio leaves it audible; otherwise it toggles
-        if (!(self.wasSilent && !Player.muted)) Player.setMuted(!Player.muted);
-        self.wasSilent = false;
-      });
+      b.addEventListener("click", function () { Player.setMuted(!Player.muted); });   // always does what it shows
       window.addEventListener("touchstart", function () {
         body.classList.add("tapped"); clearTimeout(tapT);
         tapT = setTimeout(function () { body.classList.remove("tapped"); }, 3000);
@@ -411,7 +415,7 @@
     }
   };
 
-  window.addEventListener("resize", fit);
+  window.addEventListener("resize", function () { fit(); fitRows(); });
   fit();
   FX.init();
   Player.start();
