@@ -66,6 +66,31 @@ fails, only the image's seed songs may render (unsandboxed, as before) and every
 - `python -m dj.sandbox --hostile` (hostile fixtures), `python -m dj.sandboxdrill` (the image drill) and
   `--failclosed` run in the image job of `.github/workflows/test.yml`.
 
+## Music reference library (`knowledge/`)
+
+What the DJ agent reads before it writes a song. The agent has no files, web or knowledge base, so the tree ships in
+the image (`/app/knowledge`) and is read only through the DJ tool `get_music_reference(topic, section)`
+(`dj/knowledge.py`; topics are a strict slug path, nothing outside the tree can be named).
+
+- `INDEX.md`: the originality rule, how to use the library, and every topic. `get_music_reference()` returns it.
+- `styles/<style>.md`: deep-house, melodic-house, nu-disco, dark-techno-pop, afro-house, boom-bap, trap, lofi-hip-hop,
+  g-funk, ambient, chillout. Fixed sections (Tempo and swing, Keys and modes, Drums with 16-step grids, Bass, Harmony,
+  Lead and hook, Pads and texture, FX and transitions, Arrangement, Mix notes, Common mistakes, Engine notes, Sources
+  with the URLs that were opened and the date checked).
+- `references/<style>.md`: tracks to study (what to listen for) and reading; `references/general.md`: theory, drum
+  patterns, progressions, sound design, mixing and loudness. For learning technique only: songs stay original.
+- `cookbook/<engine>.md` (strudel, python, csound, scsynth): engine contract, recipes per topic (drums, bass, keys,
+  leads, textures, fx, mix) and gotchas. Each topic points at `snippets/<engine>/<topic>.<ext>`, a complete program.
+- The prompt (`prompts/dj.md`) makes it an always-on step: pick the style, load its note and the engine cookbook,
+  write the beat spec (BPM, swing, key, grid, bass, progression, bars per section) before the code.
+- Checks: `tests/test_knowledge.py` (sections, grids, index lists every file, links well-formed, cookbook snippets
+  exist, files under 300 lines, the tool and its path guard). The CI image job renders every snippet through the real
+  engines with `tools/render_snippets.py` (audio finite, not silent in any second). Locally, with the image:
+  `docker run --rm -i --network none -e DJ_SANDBOX=off ghcr.io/fredericowu/aw-app-dj:latest python - < tools/render_snippets.py`
+  checks the image's own copy; to check a working tree, pipe it in with tar and pass the directory as the first argument.
+- Adding a style: add `styles/<slug>.md` and `references/<slug>.md` with the same sections, list both in `INDEX.md`,
+  and add the slug to `STYLES` in the test.
+
 ## Rights, notices and source (Agents FM 07)
 
 - `assets/ledger.json`: every third-party component with version, source, licence and status; `assets/packages.json`:

@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from dj import knowledge
 from dj import library as libmod
 from dj.engines import DEFAULT_STRUDEL_SECONDS
 
@@ -309,7 +310,16 @@ class DjTools:
         d = Path(self.lib.root) / "dj-notes"
         return {"sessions": sorted(p.stem for p in d.glob("*.md")) if d.is_dir() else []}
 
+    # -- the music reference library (read-only, ships in the image) -------------------------------
+    def get_music_reference(self, caller: Caller, topic: str | None = None, section: str | None = None) -> dict:
+        """Read the music reference library. No topic: the index (rules, how to use it, every topic). topic: a style
+        (deep-house, trap, ... or styles/<name>), an engine cookbook (cookbook/strudel|python|csound|scsynth), a style's
+        listening references (references/<name>) or a tested program (snippets/<engine>/<topic>.<ext>). section: one
+        "## " heading of a note (e.g. Drums, Arrangement, bass) to keep the answer short. Learn technique; never copy."""
+        return knowledge.read(topic, section)
+
 
 TOOLS = ("get_station", "get_activity", "queue_song", "queue_lineup", "save_lineup", "remove_from_queue", "list_songs",
          "get_song", "create_song", "add_revision", "list_tools", "get_tool", "create_tool", "add_tool_revision", "render",
-         "wait_render", "get_render", "post_activity", "update_request", "save_dj_note", "get_dj_notes")
+         "wait_render", "get_render", "post_activity", "update_request", "save_dj_note", "get_dj_notes",
+         "get_music_reference")
