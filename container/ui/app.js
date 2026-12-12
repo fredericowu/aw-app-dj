@@ -758,7 +758,10 @@
   function toggleResult(sid, rev) {
     var k = sid + "/" + rev;
     if (RP.key !== k) { RP.key = k; RP.audio.src = API + "library/songs/" + encodeURIComponent(sid) + "/revisions/" + rev + "/preview"; }
-    if (RP.audio.paused) { PV.audio.pause(); var p = RP.audio.play(); if (p && p.catch) p.catch(function () {}); } else RP.audio.pause();
+    if (RP.audio.paused) {
+      if (Player.wanted) { Player.stop(); $("play").textContent = "▶ Listen"; }   // never play a result over the live stream
+      PV.audio.pause(); var p = RP.audio.play(); if (p && p.catch) p.catch(function () {});
+    } else RP.audio.pause();
   }
   function openInLibrary(sid, rev, section) { location.hash = "library"; showTab("library"); select(sid, rev, section); }
   function resultNode(res) {

@@ -86,3 +86,5 @@ def test_result_player_never_plays_over_the_stream_or_a_preview():
     assert "RP.audio.pause(); PV.audio.pause(); Player.start();" in JS
     assert 'if (S.tab !== "dj") RP.audio.pause();' in JS
     assert "RP.audio.pause(); var p = PV.audio.play();" in JS and "PV.audio.pause(); var p = RP.audio.play();" in JS
+    play = JS[JS.index("function toggleResult"):JS.index("function openInLibrary")]
+    assert "if (Player.wanted) { Player.stop();" in play                # a result never plays over the live stream

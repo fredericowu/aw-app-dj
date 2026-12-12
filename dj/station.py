@@ -71,6 +71,7 @@ class Station:
         self._air_seq: dict[tuple[str, int], int] = {}
         self._n_air = 0
         self.rotation: list[tuple[str, int]] = []
+        self._held: set[tuple[str, int]] = set()     # cleared, cached revisions of songs taken out of rotation
         self._next_refresh = 0.0
         self._retry_at = 0.0
         self.standby_reason = "starting"
@@ -127,14 +128,14 @@ class Station:
         rows = self.conn.execute("SELECT DISTINCT song_id, revision FROM render_cache WHERE fingerprint=?",
                                  (self.rc.fingerprint,)).fetchall()
         out = {s for s in {r["song_id"] for r in rows} if not self.lib.in_rotation(s)}   # operator took it out of rotation
-        cands = [(r["song_id"], r["revision"]) for r in rows
-                 if r["song_id"] not in out and self.lib.is_cleared(r["song_id"], r["revision"])]
-        self.rotation = sorted(cands, key=lambda k: (self._air_seq.get(k, 0), k))
+        cleared = [(r["song_id"], r["revision"]) for r in rows if self.lib.is_cleared(r["song_id"], r["revision"])]
+        self.rotation = sorted((k for k in cleared if k[0] not in out), key=lambda k: (self._air_seq.get(k, 0), k))
+        self._held = {k for k in cleared if k[0] in out}    # kept pinned, so Put back finds the render still cached
         self._reconcile_pins(self._wanted_pins())
         self._next_refresh = now + (REFRESH_ACTIVE_S if self.rotation else REFRESH_IDLE_S)
 
     def _wanted_pins(self) -> set[tuple[str, int]]:
-        wanted = set(self.rotation)
+        wanted = set(self.rotation) | self._held
         for e in self.entries:
             if e["placed"].end > self.mixer.cursor:
                 wanted.add((e["song_id"], e["revision"]))
@@ -562,6 +563,11 @@ class Station:
                         self._set_state(qrow["id"], "dropped", "song deleted before it aired")
                     item = self._after_failed(item)
                     continue
+                if qrow is not None:                # the queue may have been reordered or edited while the audio loaded
+                    head = self._queued()[:1]
+                    if not head or head[0]["id"] != qrow["id"]:
+                        item = self._next_item()
+                        continue
                 self._commit(source, qrow, sid, rev, pcm, xf)
             self.standby_reason = ""
             return

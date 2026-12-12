@@ -125,3 +125,39 @@ def test_lineup_routes_list_save_and_queue_are_gated(api):
     code, q = call(base + "/queue/lineup", "POST", {"slug": "late-set"})
     assert code == 201 and len(q["queued"]) == 1 and q["skipped"][0]["error"] == "not_cleared"
     assert not lib.is_cleared("u", 1)
+
+
+def test_a_move_during_the_audio_load_is_honoured(env):
+    # review of PR 35: the head is picked and its audio loaded outside api_lock; a move in that window must win
+    lib, conn, rc = env
+    for sid in "abc":
+        add(lib, rc, sid)
+    st = new_station(lib, conn, rc)
+    a, b = (st.enqueue(s, None, "end", 4, "user:u")["id"] for s in "ab")
+    real, moved = st._load, []
+
+    def load(path):
+        if not moved:
+            moved.append(st.move(b, 0, "user:u"))   # the operator moves b ahead while a's audio loads
+        return real(path)
+    st._load = load
+    run(st, 3)
+    assert moved[0][0] == 200 and st.entries[0]["song_id"] == "b"
+    assert conn.execute("SELECT state FROM queue WHERE id=?", (a,)).fetchone()[0] == "queued"
+
+
+def test_an_excluded_song_keeps_its_render_pinned_so_put_back_works(env):
+    # review of PR 35: unpinned, eviction could drop the render and Put back would leave the rotation without it
+    lib, conn, rc = env
+    for sid in "ab":
+        add(lib, rc, sid)
+    st = new_station(lib, conn, rc)
+    st.set_rotation("b", False, "user:op")
+    st.step(0)
+    assert ("b", 1) not in st.rotation
+    assert conn.execute("SELECT pinned FROM render_cache WHERE song_id='b'").fetchone()[0] == 1
+    rc.max_bytes = 0
+    rc.evict()                                                          # every unpinned render would go
+    st.set_rotation("b", True, "user:op")
+    st.step(1)
+    assert ("b", 1) in st.rotation
