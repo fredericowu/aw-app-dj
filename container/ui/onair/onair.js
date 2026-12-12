@@ -230,15 +230,23 @@
         this.hls.loadSource(src); this.hls.attachMedia(a);
       } else if (a.canPlayType("application/vnd.apple.mpegurl")) { a.src = src; }
       else return;
+      var srcNode = null;
       try {
         var AC = window.AudioContext || window.webkitAudioContext;
         this.ctx = new AC();
-        var srcNode = this.ctx.createMediaElementSource(a);
-        this.an = this.ctx.createAnalyser(); this.an.fftSize = 2048; this.an.smoothingTimeConstant = 0.78;
-        var g = this.gain = this.ctx.createGain(); g.gain.value = this.muted ? 0 : 1;
-        srcNode.connect(this.an); this.an.connect(g); g.connect(this.ctx.destination);
-        this.fbuf = new Uint8Array(this.an.frequencyBinCount); this.tbuf = new Uint8Array(this.an.fftSize);
-      } catch (e) { this.an = null; this.gain = null; a.muted = this.muted; }   // no Web Audio: mute the element itself
+        // build the downstream graph first: once the element is attached its audio only reaches the speakers via the graph
+        var an = this.ctx.createAnalyser(); an.fftSize = 2048; an.smoothingTimeConstant = 0.78;
+        var g = this.ctx.createGain(); g.gain.value = this.muted ? 0 : 1;
+        an.connect(g); g.connect(this.ctx.destination);
+        var fbuf = new Uint8Array(an.frequencyBinCount), tbuf = new Uint8Array(an.fftSize);
+        srcNode = this.ctx.createMediaElementSource(a);
+        srcNode.connect(an);
+        this.an = an; this.gain = g; this.fbuf = fbuf; this.tbuf = tbuf;
+      } catch (e) {
+        // no Web Audio: the element plays directly and is muted itself. If it was already attached, route it straight out.
+        this.an = null; this.gain = null; a.muted = this.muted;
+        if (srcNode) { try { srcNode.disconnect(); srcNode.connect(this.ctx.destination); } catch (e2) {} }
+      }
       this.kick();
       // Autoplay with sound is usually blocked in a normal browser (OBS allows it): the first click, key or tap
       // anywhere on the page starts it. No prompt is shown. A tap grants user activation on release (pointerup /
