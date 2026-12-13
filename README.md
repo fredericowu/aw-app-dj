@@ -179,6 +179,9 @@ its container.
 
 ## Operator panel (`/api/apps/dj/panel/`)
 
+Favicon (a five-bar waveform, amber on dark): `/api/apps/dj/favicon.ico`, `favicon.svg`, `favicon-32.png` and
+`apple-touch-icon.png`, linked mount-relative from the panel and `#onairview` pages.
+
 Layout from the approved UX-Proto `agents-fm-operator-panel` (card 4345bf3b); plain HTML/CSS/JS in `container/ui/`, no
 build step, every action uses the same endpoints as before.
 

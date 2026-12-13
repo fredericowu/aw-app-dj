@@ -12,7 +12,9 @@ import os
 from pathlib import Path
 
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
-         ".js": "text/javascript; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".svg": "image/svg+xml"}
+         ".js": "text/javascript; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".svg": "image/svg+xml",
+         ".png": "image/png", ".ico": "image/x-icon"}
+ICONS = ("favicon.ico", "favicon.svg", "favicon-32.png", "apple-touch-icon.png")
 LONG = "public, max-age=31536000, immutable"
 
 
@@ -60,6 +62,15 @@ def register(router, root: Path | None = None) -> None:
             return req.send_json(404, {"error": "not found"})
         req.send(200, f.read_bytes(), TYPES[f.suffix], {"Cache-Control": "no-cache"})
 
+    def icon(req):
+        # Favicon set at the mount root (/api/apps/dj/favicon.ico ...): the same four files the pages link to.
+        f = resolve(root or ui_dir(), req.path.lstrip("/"))
+        if f is None:
+            return req.send_json(404, {"error": "not found"})
+        req.send(200, f.read_bytes(), TYPES[f.suffix], {"Cache-Control": "public, max-age=86400"})
+
+    for name in ICONS:
+        router.add(("GET", "HEAD"), "/" + name, icon)
     router.add(("GET", "HEAD"), "/panel", slash)
     router.add(("GET", "HEAD"), "/onair", slash)
     router.add(("GET", "HEAD"), "/onair/", onair)
