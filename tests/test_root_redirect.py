@@ -37,3 +37,12 @@ def test_panel_and_onair_untouched():
         h = Handler("/api/apps/dj" + p)
         r.dispatch(h, "GET")
         assert h.sent == 301 and h.hdr["Location"] == "/api/apps/dj" + p + "/"
+
+
+def test_redirect_does_not_break_static_serving(tmp_path):
+    (tmp_path / "index.html").write_text("hi")
+    r = Router()
+    ui.register(r, tmp_path)
+    h = Handler("/api/apps/dj/panel/")
+    r.dispatch(h, "GET")
+    assert h.sent == 200
