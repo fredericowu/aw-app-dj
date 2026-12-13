@@ -71,6 +71,14 @@ def register(router, root: Path | None = None) -> None:
 
     for name in ICONS:
         router.add(("GET", "HEAD"), "/" + name, icon)
+
+    def redirect_root(req):
+        # Relative Location, so the mount prefix is never dropped: from /api/apps/dj/ it resolves to
+        # /api/apps/dj/panel/, and from /api/apps/dj (no slash, not stripped by norm) to the same.
+        req.send(301, b"", None, {"Location": "panel/" if req.raw_path.endswith("/") else "dj/panel/"})
+
+    router.add(("GET", "HEAD"), "/", redirect_root)
+    router.add(("GET", "HEAD"), "/api/apps/dj", redirect_root)
     router.add(("GET", "HEAD"), "/panel", slash)
     router.add(("GET", "HEAD"), "/onair", slash)
     router.add(("GET", "HEAD"), "/onair/", onair)
