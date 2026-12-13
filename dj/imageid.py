@@ -12,7 +12,8 @@ import json
 from pathlib import Path
 
 ASSETS = Path("/opt/dj/assets")
-FILES = [ASSETS / "apt-versions.txt", Path("/tmp/requirements.txt"), Path("/app/strudel-harness/package-lock.json"),
+FILES = [ASSETS / "install-synths.sh", Path("/app/dj/dj_synth.py"),
+         ASSETS / "apt-versions.txt", Path("/tmp/requirements.txt"), Path("/app/strudel-harness/package-lock.json"),
          ASSETS / "node-version.txt", ASSETS / "GeneralUser-GS.sf2", Path("/app/strudel-harness/render.mjs"),
          Path("/app/dj/engines.py"), Path("/app/dj/checks.py"), Path("/app/dj/sandbox.py")]
 SONGS = Path("/app/songs")

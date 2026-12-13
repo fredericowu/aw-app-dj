@@ -51,6 +51,12 @@ RUN mkdir -p /opt/dj/assets \
  && dpkg-query -W -f='${Package} ${Version}\n' csound fluidsynth libfluidsynth3 supercollider-server ffmpeg libpipewire-0.3-0t64 bubblewrap > /opt/dj/assets/apt-versions.txt \
  && node -v > /opt/dj/assets/node-version.txt
 
+# Only the VST3 instruments and selected factory patches survive this layer.
+COPY container/install-synths.sh /opt/dj/assets/install-synths.sh
+RUN sh /opt/dj/assets/install-synths.sh
+# python -I can import the helper without exposing /app to sandboxed songs.
+COPY dj/dj_synth.py /opt/venv/lib/python3.12/site-packages/dj_synth.py
+
 # Application code.
 COPY strudel-harness/render.mjs /app/strudel-harness/render.mjs
 COPY dj /app/dj
