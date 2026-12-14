@@ -12,7 +12,7 @@
    "licence": "GPL-3.0",
    "licence_text": "/usr/share/doc/surge-xt/copyright",
    "corresponding_source": "https://github.com/surge-synthesizer/surge/tree/release_xt_1.3.4",
-   "shipped_as": "/usr/lib/vst3/Surge XT.vst3 and factory patches Leads/Classic Lead 1 and Pads/Bell Pad",
+   "shipped_as": "/usr/lib/vst3/Surge XT.vst3 and 15 factory patches (Leads/Classic Lead 1, Leads/Sine Lead, Pads/Bell Pad, Pads/Choir Pad Thing, Pads/Ghost Pad, Basses/Sub 1, Basses/FM Bass 1, Basses/Rubber Bass, Keys/EP 1, Keys/Soft Suitcase, Keys/House Organ, Plucks/Clean, Plucks/Bell 1, Brass/Synth Brass 1, Winds/Flute 1) copied from the pinned package",
    "used_by": [
     "Python engine via dj_synth"
    ],

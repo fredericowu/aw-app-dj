@@ -17,6 +17,8 @@ mv dexed/Dexed.vst3 'surge/usr/lib/vst3/Surge XT.vst3' /usr/lib/vst3/
 mv dexed/LICENSE /usr/share/doc/dexed/copyright
 mv surge/usr/share/surge-xt/doc/copyright /usr/share/doc/surge-xt/
 cd surge
-for patch in 'Leads/Classic Lead 1' 'Pads/Bell Pad'; do
+for patch in 'Leads/Classic Lead 1' 'Leads/Sine Lead' 'Pads/Bell Pad' 'Pads/Choir Pad Thing' 'Pads/Ghost Pad' \
+    'Basses/Sub 1' 'Basses/FM Bass 1' 'Basses/Rubber Bass' 'Keys/EP 1' 'Keys/Soft Suitcase' 'Keys/House Organ' \
+    'Plucks/Clean' 'Plucks/Bell 1' 'Brass/Synth Brass 1' 'Winds/Flute 1'; do
     cp --parents "usr/share/surge-xt/patches_factory/$patch.fxp" /
 done

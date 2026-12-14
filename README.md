@@ -285,7 +285,7 @@ a dated entry per call instead of replacing the earlier note.
 ## Offline VST3 instruments (Linux x86-64)
 
 The image downloads and verifies these archives at build time in `container/install-synths.sh`.
-Only the instruments, two Surge factory patches and GPL notices are installed (about 40 MiB).
+Only the instruments, 15 Surge factory patches (copied from the same checksum-pinned package, so no new download) and GPL notices are installed (about 40 MiB). Dexed carries its own 32-voice cartridge.
 Pedalboard 0.9.26 hosts both instruments. The build downloads about 223 MiB of archives and removes them in the same layer.
 The existing GeneralUser GS bank already covers electric pianos and pads at zero extra cost. No new sample bank is required.
 Ubuntu also supplies TimGM6mb (5.7 MiB, GPL-2, see /usr/share/doc/timgm6mb-soundfont/copyright). This revision uses neither bank for its synth parts.
