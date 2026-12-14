@@ -69,21 +69,59 @@ real engine. Load one with `get_music_reference("snippets/python/<topic>.py")`.
 - Buffers: size the output for the last event plus its tail, or the silence check fails on trailing seconds.
 
 ## synths
-Use `get_music_reference("cookbook/python", section="synths")`. Inside `song.py`, the installed helper calls
-`pedalboard.load_plugin` on a local VST3. Pick one factory sound per instance. The other Surge choice is
-`"Pads/Bell Pad"`. Dexed starts on program 0, "Say Again.". No display, account or network is needed.
+Use `get_music_reference("cookbook/python", section="synths")`. Inside `song.py`, the installed helper `dj_synth.instrument`
+calls `pedalboard.load_plugin` on a local VST3. One instance is one sound; load a second instance for a second voice.
+Every load prints its name to stderr (`dj_synth: Dexed: program 5 Lavitar`). No display, account or network is needed.
 
 ```python
 from dj_synth import instrument
 
 sr = 44100
-lead = instrument("Surge XT", "Leads/Classic Lead 1")
-fm = instrument("Dexed")
+bass = instrument("Surge XT", recipe="bass")              # parameter recipe, see below
+keys = instrument("Dexed", program=5)                     # Dexed voice 0-31
+lead = instrument("Surge XT", "Leads/Sine Lead")          # factory patch
 # MIDI bytes and absolute seconds, in time order. Include note-offs and room for tails.
-events = [(bytes([144, 64, 95]), 0.0), (bytes([128, 64, 0]), 0.45)]
-stem = lead(events, duration=2.0, sample_rate=sr).T
-stem += 0.35 * fm(events, duration=2.0, sample_rate=sr).T
+events = [(bytes([144, 40, 95]), 0.0), (bytes([128, 40, 0]), 0.45)]
+stem = bass(events, duration=2.0, sample_rate=sr).T
+stem += 0.35 * keys(events, duration=2.0, sample_rate=sr).T
 ```
+
+**Dexed programs (0-31).** `instrument("Dexed", program=n)`. Names: 0 Say Again, 1 LAURIE, 2 Beatmehrdr, 3 PHAROH,
+4 Chroma 5, 5 Lavitar, 6 SloSwl, 7 OB Genviv, 8 SAW EM UP, 9 LFORez ++, 10 ENCOUNTERS, 11 Thunder 3, 12 EchoEcho 3,
+13 -ANALOG 1-, 14 P.ICE 25.1, 15 FLEXI 4, 16 ARP 2600, 17 Arp+BuzzRs, 18 TRW, 19 MIRIDOR 1, 20 DEVIL TACK,
+21 RUMBLE 1, 22 CASCADE 21, 23 C,D,Eb,F, 24 TundStatc, 25 -WOBBLE 1-, 26 FILTER-SWP, 27 SAHARA, 28 ELECTRON 1, 29 BANKS T., 30 Slow3D Pad, 31 LFO SWEEP.
+Measured at A3 (spectral centroid, 1 s note): 0 about 410 Hz (dark), 5 about 2500 Hz, 1 and 20 about 3800 Hz
+(bright), 10 about 410 Hz but twice the loudness of 0, 31 very quiet (rms 0.006), so raise its gain. Audition a
+program with a one-note render before building a song on it.
+
+**Surge XT recipes.** `instrument("Surge XT", recipe=name)` builds the sound from parameters, no patch file.
+Pitch hints are MIDI note numbers (A3 = 57). Measured at those pitches (centroid over a 1 s note):
+
+| recipe | sound | play | centroid |
+| --- | --- | --- | --- |
+| `bass` | saw + sub, resonant 24 dB low-pass with a short punch | 28-45 | about 330 Hz |
+| `pluck` | bright saw, filter and level both decay to silence | 48-84 | about 2400 Hz |
+| `string_pad` | five detuned saws, 0.7 s swell, 1 s release | 48-76, hold chords 2 s+ | about 1250 Hz |
+| `brass_lead` | saw trio, filter opens after the attack | 52-79 | about 2800 Hz |
+| `soft_keys` | FM2 sine-like tone, fast decay to a quiet sustain | 48-84 | about 360 Hz |
+
+**Custom parameters.** `instrument("Surge XT", recipe="pluck", params={"a_filter_1_cutoff": 1200})` overrides
+or extends a recipe; `params=` alone starts from the init patch (one saw, no filter). Scene A names start `a_`.
+A string picks an enum entry, a number snaps to the nearest value in the parameter's own unit:
+- `a_osc_1_type` (also `_2_`, `_3_`): Classic, Sine, Wavetable, FM3, FM2, Window, Modern, String, Twist, Alias.
+  Also `a_osc_1_octave` (-3..3), `_shape`, `_width_1`, `_sub_mix` (0-100), `_unison_voices` (1-16), `_unison_detune` (cents).
+- `a_filter_1_type`: LP 12 dB, LP 24 dB, HP 12 dB, BP 12 dB, N 12 dB, LP Vintage Ladder, LP K35, LP Diode Ladder
+  and more (34 types, read `plugin.parameters["a_filter_1_type"].valid_values`). `a_filter_1_cutoff` in Hz,
+  `a_filter_1_resonance` 0-100, `a_filter_1_feg_mod_amount` in semitones, `a_filter_1_keytrack`.
+- Envelopes `a_amp_eg_` and `a_filter_eg_` + `attack`, `decay`, `release` in ms, `sustain` 0-100.
+- `a_highpass` Hz, `a_osc_1_volume` dB, `a_noise_volume`, `a_waveshaper_type`/`_drive`, `a_volume`.
+Setting a filter type with `params=` works; the helper switches the filter unit on for you. A wrong name or an
+unknown recipe raises ValueError at load.
+
+**Surge factory patches.** `instrument("Surge XT", "<Category/Name>")`, one of: Leads/Classic Lead 1, Leads/Sine Lead,
+Pads/Bell Pad, Pads/Choir Pad Thing, Pads/Ghost Pad, Basses/Sub 1, Basses/FM Bass 1, Basses/Rubber Bass, Keys/EP 1,
+Keys/Soft Suitcase, Keys/House Organ, Plucks/Clean, Plucks/Bell 1, Brass/Synth Brass 1, Winds/Flute 1.
+Any other name raises ValueError. A patch can be combined with `params=` to adjust it.
 
 Mix float32 stems one at a time into the stereo song buffer and release them promptly. The render worker adjusts
 the mix to -16 LUFS. Keep the peak less than 13 dB above integrated loudness before that gain change. For example,

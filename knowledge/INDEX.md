@@ -39,7 +39,7 @@ below (without `.md` for notes), and narrow it with `section` (a `##` heading) t
 
 ## Engine cookbooks
 - cookbook/strudel: synths and mini-notation, `arrange`, duck/sidechain gotcha.
-- cookbook/python: numpy + Pedalboard + FluidSynth (GeneralUser GS programs), Surge XT and Dexed (section `synths`).
+- cookbook/python: numpy + Pedalboard + FluidSynth (GeneralUser GS programs), Surge XT recipes (bass, pluck, string_pad, brass_lead, soft_keys), 15 factory patches and Dexed programs 0-31 (section `synths`).
 - cookbook/csound: instruments, score generation, global sends.
 - cookbook/scsynth: supriya SynthDefs, the OSC score writer, buses and groups.
 
