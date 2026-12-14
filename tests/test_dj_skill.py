@@ -35,5 +35,14 @@ def test_image_ships_it_and_the_prompt_points_at_it():
 
 def test_skill_states_the_hard_rules():
     t = SKILL.read_text()
-    for needle in ("cannot clear", "-16 LUFS", "1024 MB", "float32", "do not reuse the same presets", "PR #39"):
+    for needle in ("cannot clear", "-16 LUFS", "1024 MB", "float32", "do not reuse the same presets", "render.submitted"):
         assert needle.lower() in t.lower(), needle
+
+
+def test_synth_section_is_not_stale():
+    t = SKILL.read_text()
+    assert "PR #39" not in t and "Dexed program 0 only" not in t
+    helper = (ROOT / "dj" / "dj_synth.py").read_text()
+    for name in ("bass", "pluck", "string_pad", "brass_lead", "soft_keys"):
+        assert f'"{name}"' in helper and name in t
+    assert "program=5" in t and "range(32)" in helper and "0-31" in t

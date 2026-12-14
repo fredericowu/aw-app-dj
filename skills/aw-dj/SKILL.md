@@ -25,8 +25,10 @@ operator listens, clears and airs them. The DJ reads this skill with `get_music_
    Gotchas at least). Write the beat spec and section plan into the revision note.
 3. `create_song(engine, title, files, params, seed, provenance={kind: "original", licence: "CC0-1.0"}, note)`
    makes revision 1.
-4. `render(song_id, revision)`, then `wait_render(job_id)`. If it returns while the job still runs, call it again.
-   A three-minute render takes longer than a one-minute one. `get_render` gives the report and the failure reason.
+4. If `render.submitted` is true in the create_song / add_revision response (autorender), use
+   `wait_render(render.job.id)` directly. Otherwise call `render(song_id, revision)`, then `wait_render(job_id)`.
+   If it returns while the job still runs, wait again: a three-minute render takes longer than a one-minute one.
+   `get_render` gives the report and the failure reason.
 5. Fix with `add_revision(song_id, files, note)`: a new uncleared revision, re-render. Do not retry an unchanged
    failing render: autorender never retries a failed render either.
 6. Notes: `save_dj_note(session, text)` for what you did and why; `post_activity(text)` for one-line feed updates.
@@ -55,16 +57,18 @@ Python songs get real instruments through the installed helper (source: `dj/dj_s
 
 ```python
 from dj_synth import instrument
-lead = instrument("Surge XT", "Leads/Classic Lead 1")   # fresh instance per call
-fm = instrument("Dexed")
-stem = lead(events, duration=2.0, sample_rate=44100).T   # events: (midi_bytes, seconds), with note-offs
+bass = instrument("Surge XT", recipe="bass")             # parameter recipe: bass, pluck, string_pad, brass_lead, soft_keys
+keys = instrument("Dexed", program=5)                    # Dexed voice 0-31
+lead = instrument("Surge XT", "Leads/Sine Lead")         # one of 15 Surge factory patches
+tweak = instrument("Surge XT", recipe="pluck", params={"a_filter_1_cutoff": 1200})
+stem = bass(events, duration=2.0, sample_rate=44100).T   # events: (midi_bytes, seconds), with note-offs
 ```
 
-On the current release the helper knows two Surge factory patches (`Leads/Classic Lead 1`, `Pads/Bell Pad`) and
-Dexed program 0 only; any other name or preset raises `ValueError`. The pending widening (more Dexed programs, Surge
-parameter recipes, more factory patches) is tracked in aw-app-dj PR #39. Do not copy its code here: read
-`get_music_reference("cookbook/python", section="synths")` for what the installed version accepts, and treat a
-`ValueError` as the limit, not a bug to patch around inside a song.
+One instance is one sound; load a second instance for a second voice. Anything outside the lists above (an unknown
+patch, recipe or program, or a Dexed program outside 0-31) raises `ValueError`: treat it as the limit, not a bug to
+patch around inside a song. The authoritative lists, Dexed program names and measured brightness/loudness are in
+`get_music_reference("cookbook/python", section="synths")`; audition a voice with a one-note render before building a
+song on it. Do not copy the helper's code here or into a song.
 
 Rule: do not reuse the same presets across songs. Check the previous songs' notes and pick a different voice, patch
 or program for the lead, pad and bass than the last few songs used, and say in the note what you chose.
