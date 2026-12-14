@@ -86,6 +86,16 @@ class SynthVoices(unittest.TestCase):
         open_ = _centroid(_note(instrument("Surge XT", params={"a_filter_1_type": "LP 24 dB", "a_filter_1_cutoff": 8000})))
         self.assertGreater(open_, 3 * dark)
 
+    def test_params_keep_the_selected_patch(self):
+        from dj_synth import instrument
+
+        for patch, marker in [("Leads/Classic Lead 1", b"classic lead 1"), ("Pads/Bell Pad", b"bell pad")]:
+            with self.subTest(patch=patch):
+                synth = instrument("Surge XT", patch, params={"a_filter_1_cutoff": 150})
+                _note(synth)
+                self.assertIn(marker, synth.preset_data.lower())
+                self.assertEqual(synth.parameters["a_filter_1_cutoff"].string_value.split()[0], "150.00")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -125,6 +125,9 @@ def instrument(name, preset=None, sample_rate=44100, program=None, recipe=None, 
         chunk = fxp[60:]
         table = struct.pack("<4sI4sQQ", b"List", 1, b"Comp", 48, len(chunk))
         plugin.preset_data = plugin.preset_data[:40] + struct.pack("<Q", 48 + len(chunk)) + chunk + table
+        if recipe or params:
+            # The patch is only queued until the first audio block; overrides applied now would replace it.
+            plugin([], duration=0.25, sample_rate=sample_rate)
     if recipe or params:
         for key, value in {**SURGE_RECIPES.get(recipe, {}), **(params or {})}.items():
             _set(plugin, key, value)
