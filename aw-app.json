@@ -99,6 +99,13 @@
         }
       ]
     },
+    "skills": [
+      {
+        "id": "aw-dj",
+        "path": "skills/aw-dj/SKILL.md",
+        "description": "How the DJ app's station works and how the DJ agent writes, renders, revises and queues songs: its limits, engines, plugin helper, render checks and common failures."
+      }
+    ],
     "doctor": [
       {
         "label": "DJ engines",

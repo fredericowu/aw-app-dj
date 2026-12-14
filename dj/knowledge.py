@@ -11,6 +11,10 @@ import re
 from pathlib import Path
 
 ROOT = Path(os.environ.get("DJ_KNOWLEDGE_DIR") or Path(__file__).resolve().parent.parent / "knowledge")
+# The aw-dj skill: one file, contributed to the workspace skills and also served here, so the DJ agent (no workspace
+# access) reads the same text through get_music_reference(topic="aw-dj").
+SKILL = Path(os.environ.get("DJ_SKILL_FILE") or Path(__file__).resolve().parent.parent / "skills" / "aw-dj" / "SKILL.md")
+SKILL_TOPICS = ("aw-dj", "skill", "skills/aw-dj")
 SUFFIXES = (".md", ".js", ".py", ".csd")
 _TOPIC = re.compile(r"^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9.-]*){0,2}$")
 
@@ -22,7 +26,7 @@ class KnowledgeError(ValueError):
 def topics(root: Path | None = None) -> list[str]:
     """Every readable topic, as the path to pass back (notes without .md)."""
     root = root or ROOT
-    out = []
+    out = ["aw-dj"] if SKILL.is_file() else []
     for p in sorted(root.rglob("*")):
         if p.is_file() and p.suffix in SUFFIXES:
             rel = p.relative_to(root).as_posix()
@@ -33,6 +37,8 @@ def topics(root: Path | None = None) -> list[str]:
 def resolve(topic: str | None, root: Path | None = None) -> Path:
     root = (root or ROOT).resolve()
     t = (topic or "index").strip().strip("/").lower()
+    if t in SKILL_TOPICS and SKILL.is_file():
+        return SKILL
     if t in ("index", "index.md"):
         t = "INDEX.md"
     elif len(t) > 120 or not _TOPIC.match(t) or ".." in t:
@@ -69,7 +75,7 @@ def read(topic: str | None = None, section: str | None = None, root: Path | None
     except FileNotFoundError:
         return {"error": "no_such_topic", "message": f"no reference named {topic!r}; see topics", "topics": topics(root)}
     text = p.read_text()
-    rel = p.relative_to(Path(root).resolve()).as_posix()
+    rel = "aw-dj.md" if p == SKILL else p.relative_to(Path(root).resolve()).as_posix()
     out = {"topic": rel[:-3] if rel.endswith(".md") else rel, "sections": sections(text) if p.suffix == ".md" else []}
     if section:
         s = section_text(text, section)

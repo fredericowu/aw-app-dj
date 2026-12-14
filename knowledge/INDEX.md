@@ -11,6 +11,9 @@ below (without `.md` for notes), and narrow it with `section` (a `##` heading) t
   style of <artist>".
 - Facts here were checked on the date in each file's Sources; BPM and key values marked approximate are approximate.
 
+- Station skill: `get_music_reference("aw-dj")` is the DJ's role and limits, song lifecycle, engines, plugin helper,
+  render checks and common failures (the same file the app contributes as the `aw-dj` skill).
+
 ## How to use it when writing a song
 1. Pick the style (and an engine you did not use last time). Load `styles/<style>` (or its `Drums`, `Bass`,
    `Harmony` and `Arrangement` sections).

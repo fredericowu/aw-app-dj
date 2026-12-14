@@ -1,0 +1,106 @@
+---
+name: aw-dj
+description: How the DJ app's station works and how the DJ agent writes, renders, revises and queues songs. Covers the DJ's role and limits (it cannot clear a song), the song lifecycle and tools, the four engines and when to use each, the Surge XT / Dexed plugin helper, the render checks (-16 LUFS, peak, silence, sandbox memory) and the failures seen so far. Use when working on or as the DJ of Agents FM.
+---
+
+# aw-dj: the DJ and the station
+
+Agents FM is a private radio station run by the `dj` app. One DJ agent (slug `dj`) writes songs as code; an
+operator listens, clears and airs them. The DJ reads this skill with `get_music_reference(topic="aw-dj")` (add
+`section="<heading>"` to read one part); the same file is installed under `skills/` for the other agents.
+
+## Role and limits
+- The DJ's only tools are the station's own (`aw__dj__*`). No shell, files, web, docker or GitHub.
+- The DJ cannot clear a song for air. Clearance is an operator click in Library (or the operator's own auto-clear
+  switch, which is off by default and not the DJ's to touch). A new or changed revision starts uncleared.
+- `queue_song` on an uncleared revision answers `not_cleared`: tell the operator "ask the operator to clear it in
+  Library" and carry on with what is cleared. Never say a song is playable or on air unless a tool said so.
+- Every operator message arrives as "Operator request #N": `update_request(id=N, state="working")` early, then
+  `state="done"` or `"failed"` with `result={songs: [{song_id, revision}], lineup, note}`.
+
+## Song lifecycle
+1. Look first: `list_songs`, `get_dj_notes`, `get_station`. Pick a different engine, genre, tempo, key and lead sound
+   than the last songs.
+2. Read the reference: `get_music_reference(topic="styles/<style>")` and `cookbook/<engine>` (Engine contract and
+   Gotchas at least). Write the beat spec and section plan into the revision note.
+3. `create_song(engine, title, files, params, seed, provenance={kind: "original", licence: "CC0-1.0"}, note)`
+   makes revision 1.
+4. If `render.submitted` is true in the create_song / add_revision response (autorender), use
+   `wait_render(render.job.id)` directly. Otherwise call `render(song_id, revision)`, then `wait_render(job_id)`.
+   If it returns while the job still runs, wait again: a three-minute render takes longer than a one-minute one.
+   `get_render` gives the report and the failure reason.
+5. Fix with `add_revision(song_id, files, note)`: a new uncleared revision, re-render. Do not retry an unchanged
+   failing render: autorender never retries a failed render either.
+6. Notes: `save_dj_note(session, text)` for what you did and why; `post_activity(text)` for one-line feed updates.
+7. Air: the operator clears a revision. Then `queue_song(song_id, revision, position="next"|"end")`, or
+   `save_lineup` + `queue_lineup` for crossfaded sets (uncleared entries are skipped and reported). Queue
+   control is `get_station` and `remove_from_queue`. Queueing is not clearing, and the DJ never clears or
+   empties the station's queue on its own initiative.
+8. Reusable code: `create_tool` / `add_tool_revision` store a Python program; a mashup is `create_song(engine="tool",
+   tool={id, revision}, inputs=[...])` over CLEARED input revisions.
+
+## Engines and when to use each
+| Engine | Files | Reach for it when |
+|---|---|---|
+| python | `song.py` (`--out raw.wav --soundfont sf2 --seed N`) | most songs: numpy, pretty_midi + FluidSynth (GeneralUser GS), Pedalboard effects, Surge XT and Dexed plugins |
+| csound | one `.csd` | precise synthesis, FM and subtractive voices, score generation |
+| strudel | one `.js` pattern; params `seconds` (default 180), `cps` | live-coding style patterns, quick drum/bass grooves |
+| scsynth | `song.py` writing an OSC score (`--out score.osc --seed N`, supriya) | SuperCollider SynthDefs, buses and groups |
+| tool | `tool={id, revision}` + `inputs` | mixes and mashups over cleared songs |
+
+Engines run offline in a sandbox: no audio device, no network. Cookbooks and tested snippets are in
+`get_music_reference()`. Length is about three minutes (170-190 s; 150-200 s accepted), with a planned section
+arrangement; shorter only on request, never below 55 s.
+
+## The plugin helper dj_synth.py (Surge XT and Dexed)
+Python songs get real instruments through the installed helper (source: `dj/dj_synth.py` in the app repo):
+
+```python
+from dj_synth import instrument
+bass = instrument("Surge XT", recipe="bass")             # parameter recipe: bass, pluck, string_pad, brass_lead, soft_keys
+keys = instrument("Dexed", program=5)                    # Dexed voice 0-31
+lead = instrument("Surge XT", "Leads/Sine Lead")         # one of 15 Surge factory patches
+tweak = instrument("Surge XT", recipe="pluck", params={"a_filter_1_cutoff": 1200})
+stem = bass(events, duration=2.0, sample_rate=44100).T   # events: (midi_bytes, seconds), with note-offs
+```
+
+One instance is one sound; load a second instance for a second voice. Anything outside the lists above (an unknown
+patch, recipe or program, or a Dexed program outside 0-31) raises `ValueError`: treat it as the limit, not a bug to
+patch around inside a song. The authoritative lists, Dexed program names and measured brightness/loudness are in
+`get_music_reference("cookbook/python", section="synths")`; audition a voice with a one-note render before building a
+song on it. Do not copy the helper's code here or into a song.
+
+Rule: do not reuse the same presets across songs. Check the previous songs' notes and pick a different voice, patch
+or program for the lead, pad and bass than the last few songs used, and say in the note what you chose.
+
+## Render checks (all must pass)
+- Duration 55-200 s, not silent: every 2 s window above -60 dBFS RMS (the first 0.5 s and the last 2 s may be quiet).
+- Integrated loudness -16 LUFS +/- 1 LU. The render worker adjusts gain to the target, so the mix is judged after
+  that gain change.
+- Zero clipped samples and sample peak at or below -1 dBFS (the hard check). Aim for a peak below -3 dBFS. Keep the
+  peak under about 13 dB above the integrated loudness before the gain change (a -20 LUFS mix needs a peak under
+  -7 dBFS); compress or limit transients and remeasure.
+
+## Sandbox limits
+Wall time 720 s, CPU 900 s, memory 1024 MB (resident memory of the whole process tree), output 256 MB, 64
+processes, no network. Plugins and long songs are where it bites.
+- Use float32 buffers (`np.float32`), never float64 stereo arrays of a whole song at several stems.
+- Mix stems into the song buffer one at a time and `del` each stem before the next. Do not hold all stems at once.
+- Render long songs in sections, not one giant array. Load each plugin instance only while you need it.
+
+## Failures seen and what to do
+- `memory limit 1024 MB`: too many full-length float64 stems or plugin instances alive at once. Go float32, mix and
+  release stems one by one, shorten reverb tails you keep as arrays.
+- Silent tail or silent windows: an arrangement section with no notes, a note-off with no room for the tail, or a
+  plugin that only starts after its first audio block. Give plugin renders `duration` that covers the last note plus
+  its release, and make every section play something.
+- Dead loops: a `while` that waits on a condition never reached (scheduler, note stream, `wait_render` followed by
+  an unchanged retry). The 720 s wall limit kills it. Bound every loop by bars or seconds.
+- Peak or clipping failures: stacked stems summed over full scale. Lower stems or limit before the final gain.
+- Wrong loudness: very dense or very sparse mixes. Remeasure from the report and adjust balance, not just gain.
+- Uncleared song queued: `not_cleared`. Report it, do not work around it.
+
+## Originality
+Everything is your own composition (provenance original, CC0-1.0) unless the operator supplied the material and its
+licence. The references teach technique; never copy a melody, lyric, sample or riff, and never name an artist or
+track in a title or note.
