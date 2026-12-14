@@ -42,6 +42,13 @@ jobs:
           docker build -f container/Dockerfile -t dj-image:ci .
           echo "build_seconds=$(( $(date +%s) - start ))" | tee build-time.txt
           docker image inspect dj-image:ci --format 'image_bytes={{.Size}}' | tee -a build-time.txt
+      - name: Headless factory synths
+        run: |
+          docker run --rm -i --network none -e HOME=/tmp dj-image:ci sh -ec '
+            test -d "/usr/lib/vst3/Surge XT.vst3"
+            test -d /usr/lib/vst3/Dexed.vst3
+            python -I -
+          ' < tests/test_synth.py
       - name: No Qt and no supercollider-language in the image
         run: |
           docker run --rm --network none dj-image:ci dpkg -l > dpkg.txt

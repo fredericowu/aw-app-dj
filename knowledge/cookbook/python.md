@@ -67,3 +67,25 @@ real engine. Load one with `get_music_reference("snippets/python/<topic>.py")`.
 ## Gotchas
 - Humanised timing can go negative on step 0: clamp indices with `max(0, ...)`.
 - Buffers: size the output for the last event plus its tail, or the silence check fails on trailing seconds.
+
+## synths
+Use `get_music_reference("cookbook/python", section="synths")`. Inside `song.py`, the installed helper calls
+`pedalboard.load_plugin` on a local VST3. Pick one factory sound per instance. The other Surge choice is
+`"Pads/Bell Pad"`. Dexed starts on program 0, "Say Again.". No display, account or network is needed.
+
+```python
+from dj_synth import instrument
+
+sr = 44100
+lead = instrument("Surge XT", "Leads/Classic Lead 1")
+fm = instrument("Dexed")
+# MIDI bytes and absolute seconds, in time order. Include note-offs and room for tails.
+events = [(bytes([144, 64, 95]), 0.0), (bytes([128, 64, 0]), 0.45)]
+stem = lead(events, duration=2.0, sample_rate=sr).T
+stem += 0.35 * fm(events, duration=2.0, sample_rate=sr).T
+```
+
+Mix float32 stems one at a time into the stereo song buffer and release them promptly. The render worker adjusts
+the mix to -16 LUFS. Keep the peak less than 13 dB above integrated loudness before that gain change. For example,
+a -20 LUFS mix needs a peak below -7 dBFS. Compress or limit transients and remeasure if needed. Check the final
+report for -16 LUFS, peak below -3 dBFS, no silent windows and zero clipped samples.

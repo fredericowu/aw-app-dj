@@ -1,7 +1,39 @@
 {
  "purpose": "Everything third-party that is baked into the image or its renders (Agents FM 07 rights review). Cleared for the PRIVATE, workspace-authenticated release only; broadcast rights for public rotation are NOT assessed.",
- "updated": "2026-12-09",
+ "updated": "2026-12-13",
  "assets": [
+  {
+   "name": "Surge XT",
+   "kind": "Linux x86-64 VST3 instrument",
+   "version": "1.3.4",
+   "source": "https://github.com/surge-synthesizer/releases-xt/releases/download/1.3.4/surge-xt-linux-x64-1.3.4.deb",
+   "file": "surge-xt-linux-x64-1.3.4.deb",
+   "sha256": "a6e55064487f624147d515b9ae5fc79a568b69746675b2083abde628ca7bb151",
+   "licence": "GPL-3.0",
+   "licence_text": "/usr/share/doc/surge-xt/copyright",
+   "corresponding_source": "https://github.com/surge-synthesizer/surge/tree/release_xt_1.3.4",
+   "shipped_as": "/usr/lib/vst3/Surge XT.vst3 and factory patches Leads/Classic Lead 1 and Pads/Bell Pad",
+   "used_by": [
+    "Python engine via dj_synth"
+   ],
+   "review_status": "Unmodified binaries with licence text in the image. No broadcast clearance implied."
+  },
+  {
+   "name": "Dexed",
+   "kind": "Linux x86-64 VST3 instrument",
+   "version": "1.1.1",
+   "source": "https://github.com/asb2m10/dexed/releases/download/v1.1.1/Dexed-1.1.1-lnx.zip",
+   "file": "Dexed-1.1.1-lnx.zip",
+   "sha256": "54127bb66a88e5dff23001d2c4141b47da233f71290b02be070e3f7326cb7ba6",
+   "licence": "GPL-3.0",
+   "licence_text": "/usr/share/doc/dexed/copyright",
+   "corresponding_source": "https://github.com/asb2m10/dexed/releases/download/v1.1.1/dexed-source-c314161.tar.gz",
+   "shipped_as": "/usr/lib/vst3/Dexed.vst3",
+   "used_by": [
+    "Python engine via dj_synth"
+   ],
+   "review_status": "Unmodified binaries with licence text in the image. No broadcast clearance implied."
+  },
   {
    "name": "GeneralUser GS",
    "kind": "soundfont (samples)",

@@ -281,3 +281,22 @@ The contributed agent hardcodes workspace slug `aw`; a DJ turn is about 80k prom
 the app has no spend stop of its own (revoke the scoped key); `image_digest` inside `renders.json` stays null (the
 app cannot learn its own digest; the digest-to-fingerprint mapping is in the release record). `save_dj_note` appends
 a dated entry per call instead of replacing the earlier note.
+
+## Offline VST3 instruments (Linux x86-64)
+
+The image downloads and verifies these archives at build time in `container/install-synths.sh`.
+Only the instruments, two Surge factory patches and GPL notices are installed (about 40 MiB).
+Pedalboard 0.9.26 hosts both instruments. The build downloads about 223 MiB of archives and removes them in the same layer.
+The existing GeneralUser GS bank already covers electric pianos and pads at zero extra cost. No new sample bank is required.
+Ubuntu also supplies TimGM6mb (5.7 MiB, GPL-2, see /usr/share/doc/timgm6mb-soundfont/copyright). This revision uses neither bank for its synth parts.
+See `knowledge/cookbook/python.md` under **synths** for the isolated Python API.
+
+| Instrument | Licence and corresponding source | Archive SHA-256 |
+| --- | --- | --- |
+| [Surge XT 1.3.4](https://github.com/surge-synthesizer/releases-xt/releases/tag/1.3.4) | [GPLv3](https://github.com/surge-synthesizer/surge/tree/release_xt_1.3.4), /usr/share/doc/surge-xt/copyright | `a6e55064487f624147d515b9ae5fc79a568b69746675b2083abde628ca7bb151` |
+| [Dexed 1.1.1](https://github.com/asb2m10/dexed/releases/tag/v1.1.1) | [GPLv3](https://github.com/asb2m10/dexed/releases/download/v1.1.1/dexed-source-c314161.tar.gz), /usr/share/doc/dexed/copyright | `54127bb66a88e5dff23001d2c4141b47da233f71290b02be070e3f7326cb7ba6` |
+
+Vital Basic is excluded. Its [EULA](https://vital.audio/eula) does not grant blanket redistribution of the
+download and the [source licence notes](https://github.com/mtytel/vital#what-can-you-do-with-the-source)
+explicitly exclude redistribution of the free presets. Fetching the package during a build would still
+redistribute it in the resulting image.

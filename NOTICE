@@ -26,3 +26,7 @@ Pedalboard (GPL-3.0) and the Python and Node packages pinned in requirements*.tx
 Exact versions, sources, licences and what each obliges are in assets/ledger.json and assets/packages.json; the
 corresponding source of this repository is the public repository at the released tag, and the GeneralUser GS
 licence text ships in the image at /opt/dj/assets/GeneralUser-GS-LICENSE.txt.
+
+The Linux image includes the Surge XT and Dexed VST3 instruments (GPLv3).
+See assets/ledger.json for versions, archive checksums, corresponding source
+and the location of each licence in the image.
