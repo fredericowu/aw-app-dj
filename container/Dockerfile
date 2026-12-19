@@ -6,6 +6,14 @@
 # disabled and runs the checks, so an image whose engines cannot render offline
 # does not build. Only .github/workflows/release.yml pushes it (manual dispatch).
 
+# Sampled instrument banks. p7zip lives in this stage only; the banks are copied into the engines stage.
+FROM ubuntu:24.04 AS instruments
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl p7zip-full bzip2 xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+COPY container/install-instruments.sh /install-instruments.sh
+RUN sh /install-instruments.sh
+
 FROM ubuntu:24.04 AS engines
 ENV DEBIAN_FRONTEND=noninteractive
 # bubblewrap: every engine child runs inside it (dj/sandbox.py); util-linux supplies prlimit.
@@ -54,6 +62,9 @@ RUN mkdir -p /opt/dj/assets \
 # Only the VST3 instruments and selected factory patches survive this layer.
 COPY container/install-synths.sh /opt/dj/assets/install-synths.sh
 RUN sh /opt/dj/assets/install-synths.sh
+# Sampled real instruments (FreePats, MuseScore General) under /usr, which every sandbox binds.
+COPY --from=instruments /usr/share/dj-instruments /usr/share/dj-instruments
+COPY container/install-instruments.sh /opt/dj/assets/install-instruments.sh
 # python -I can import the helper without exposing /app to sandboxed songs.
 COPY dj/dj_synth.py /opt/venv/lib/python3.12/site-packages/dj_synth.py
 

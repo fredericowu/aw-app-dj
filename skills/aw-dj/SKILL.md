@@ -52,7 +52,7 @@ Engines run offline in a sandbox: no audio device, no network. Cookbooks and tes
 `get_music_reference()`. Length is about three minutes (170-190 s; 150-200 s accepted), with a planned section
 arrangement; shorter only on request, never below 55 s.
 
-## The plugin helper dj_synth.py (Surge XT and Dexed)
+## The plugin helper dj_synth.py (Surge XT, Dexed and sampled real instruments)
 Python songs get real instruments through the installed helper (source: `dj/dj_synth.py` in the app repo):
 
 ```python
@@ -64,6 +64,32 @@ tweak = instrument("Surge XT", recipe="pluck", params={"a_filter_1_cutoff": 1200
 stem = bass(events, duration=2.0, sample_rate=44100).T   # events: (midi_bytes, seconds), with note-offs
 ```
 
+## Sampled real instruments
+For something that should sound like a real instrument, use a sampled one. Same call shape, same events:
+
+```python
+from dj_synth import instrument, DRUMS
+piano = instrument("Grand Piano")
+kit = instrument("Drum Kit")                         # play DRUMS["kick"], DRUMS["snare"], DRUMS["hat_closed"], ...
+stem = piano(events, duration=8.0, sample_rate=44100)  # float32, shape (2, n): same as the plugins, no extra transpose rules
+```
+
+Names (exact, case-insensitive): Grand Piano, Upright Piano, Nylon Guitar, Steel Guitar, Electric Guitar Clean, Electric Guitar Jazz, Electric Bass, Tenor Sax, Clarinet, Drum Kit, Violin, Viola, Cello, Contrabass, Strings, Pizzicato Strings, Trumpet, Trombone, French Horn, Brass Section, Alto Sax, Flute, Oboe, Bassoon, Upright Bass.
+Details that matter:
+- `Drum Kit` is a rock kit: MIDI 48 kick, 50 snare, 52 closed hat, 53 open hat, 54 ride, 58 crash, 61-64 toms (see `DRUMS`).
+- Playable ranges: Electric Bass MIDI 26-45, Tenor Sax 43-89, Clarinet 45-91, Steel Guitar 39-85, electric guitars 35-86,
+  Nylon Guitar 29-88. A note outside the range is silent, not an error.
+- Honoured MIDI: note on/off, CC1 (modulation), CC7 (volume), CC11 (expression), CC64 (sustain pedal), pitch bend.
+  Anything else (program change, aftertouch, other CCs) raises `ValueError`. Reverb and chorus are off: add your own.
+- Do not pass `preset`, `program`, `recipe` or `params` to a sampled name (`ValueError`). An unknown name raises and
+  lists every valid name.
+- One call loads one bank and frees it; three banks in a row peak below 450 MB. Render each instrument to its own
+  stem, mix, then `del` it, exactly as for plugins.
+- Still synthetic or weak: strummed chords (no strum samples: stagger the notes by 10-30 ms yourself), fast repeated
+  drum hits (no round-robin: the same sample repeats), exposed slow solo strings and brass (best inside a section
+  or under other parts), distorted guitar (there is no distortion bank; use Pedalboard `Distortion`).
+
+## The plugin helper, details
 One instance is one sound; load a second instance for a second voice. Anything outside the lists above (an unknown
 patch, recipe or program, or a Dexed program outside 0-31) raises `ValueError`: treat it as the limit, not a bug to
 patch around inside a song. The authoritative lists, Dexed program names and measured brightness/loudness are in
