@@ -45,6 +45,7 @@ below (without `.md` for notes), and narrow it with `section` (a `##` heading) t
 - cookbook/python: numpy + Pedalboard + FluidSynth (GeneralUser GS programs), Surge XT recipes (bass, pluck, string_pad, brass_lead, soft_keys), 15 factory patches, Dexed programs 0-31 and 25 sampled real instruments (Grand Piano, Nylon Guitar, Electric Bass, Strings, Trumpet, Tenor Sax, Drum Kit and more; section `synths`).
 - cookbook/csound: instruments, score generation, global sends.
 - cookbook/scsynth: supriya SynthDefs, the OSC score writer, buses and groups.
+- cookbook/sonicpi: Sonic Pi dialect (live_loop, play, sample, with_fx) run by our harness; the supported words, synths, fx and samples.
 
 ## Tested snippets (each renders in the station's engines)
 - snippets/strudel/drums.js, snippets/strudel/bass.js, snippets/strudel/keys.js, snippets/strudel/leads.js,
@@ -55,6 +56,8 @@ below (without `.md` for notes), and narrow it with `section` (a `##` heading) t
   snippets/csound/textures.csd, snippets/csound/fx.csd
 - snippets/scsynth/drums.py, snippets/scsynth/bass.py, snippets/scsynth/keys.py, snippets/scsynth/leads.py,
   snippets/scsynth/textures.py, snippets/scsynth/fx.py
+- snippets/sonicpi/drums.rb, snippets/sonicpi/bass.rb, snippets/sonicpi/keys.rb, snippets/sonicpi/leads.rb,
+  snippets/sonicpi/textures.rb, snippets/sonicpi/fx.rb
 
 ## References (study, never copy)
 - references/deep-house, references/melodic-house, references/nu-disco, references/dark-techno-pop,

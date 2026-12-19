@@ -16,9 +16,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STRUDEL_HARNESS = ROOT / "strudel-harness"
+SONICPI_HARNESS = ROOT / "sonicpi-harness"
+SONICPI_SAMPLES = "/usr/share/sonic-pi/samples"   # sonic-pi-samples (CC0), read through the sandbox's /usr bind
 SC_PLUGINS = "/usr/lib/SuperCollider/plugins"
 ENGINE_TIMEOUT_S = 900
-DEFAULT_STRUDEL_SECONDS = 180      # create_song stores this on a new strudel song that omits params.seconds;
+DEFAULT_STRUDEL_SECONDS = 180      # create_song stores this on a new strudel or sonicpi song that omits params.seconds;
                                    # the 60 s render fallback stays so stored (maybe cleared) revisions keep their length
 
 
@@ -77,6 +79,13 @@ def _py_pkg(name: str) -> str:
         return "unknown"
 
 
+def _sonicpi_defs() -> str:
+    try:
+        return (Path("/opt/dj/assets/sonicpi/VERSION").read_text().strip().splitlines() or ["unknown"])[0]
+    except OSError:
+        return "unknown"
+
+
 def versions(engine: str) -> str:
     if engine == "csound":
         return f"csound {_dpkg('csound')}"
@@ -84,6 +93,9 @@ def versions(engine: str) -> str:
         return f"supercollider-server {_dpkg('supercollider-server')}; supriya {_py_pkg('supriya')}"
     if engine == "strudel":
         return f"@strudel/core {_node_pkg('@strudel/core')}; @strudel/webaudio {_node_pkg('@strudel/webaudio')}; node-web-audio-api {_node_pkg('node-web-audio-api')}"
+    if engine == "sonicpi":
+        return (f"sonicpi harness on ruby {_dpkg('ruby3.2')}; synth defs {_sonicpi_defs()}; samples {_dpkg('sonic-pi-samples')}; "
+                f"sc3-plugins {_dpkg('sc3-plugins-server')}; supercollider-server {_dpkg('supercollider-server')}")
     if engine == "python":
         return f"pretty_midi {_py_pkg('pretty_midi')}; pyfluidsynth {_py_pkg('pyfluidsynth')}; fluidsynth {_dpkg('libfluidsynth3')}; pedalboard {_py_pkg('pedalboard')}"
     if engine == "tool":
@@ -127,6 +139,11 @@ def scsynth(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
     score, raw = work / "score.osc", work / "raw.wav"
     _run([sys.executable, "-I", str(song_dir / song["entry"]), "--out", str(score), "--seed", str(song["seed"])],
          work, "scsynth-score", assets)
+    return _nrt(score, raw, work, assets)
+
+
+def _nrt(score: Path, raw: Path, work: Path, assets: Path) -> Path:
+    """The offline scsynth stage both score engines share, and its error scan."""
     log = _run(["scsynth", "-U", SC_PLUGINS, "-o", "2", "-N", str(score), "_", str(raw), "44100", "WAV", "float"],
                work, "scsynth", assets)
     bad = [l for l in log.splitlines() if re.search(r"ERROR|FAILURE|not installed|Command not found", l)]
@@ -135,6 +152,17 @@ def scsynth(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
     if not raw.exists():
         raise EngineError("scsynth wrote no output")
     return raw
+
+
+def sonicpi(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
+    """A Sonic Pi dialect song: our Ruby harness (real interpreter, virtual time) writes an OSC score that the
+    same offline scsynth stage renders with Sonic Pi's own compiled synth defs and CC0 samples."""
+    score, raw = work / "score.osc", work / "raw.wav"
+    seconds = song.get("params", {}).get("seconds", 60)
+    _run(["ruby", "--disable=gems", str(SONICPI_HARNESS / "render.rb"), str(song_dir / song["entry"]), str(score),
+          str(seconds), str(song["seed"]), str(assets / "sonicpi" / "compiled"), SONICPI_SAMPLES],
+         work, "sonicpi-score", assets)
+    return _nrt(score, raw, work, assets)
 
 
 def tool(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
@@ -152,4 +180,4 @@ def tool(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
     return raw
 
 
-ENGINES = {"csound": csound, "python": python, "strudel": strudel, "scsynth": scsynth, "tool": tool}
+ENGINES = {"csound": csound, "python": python, "strudel": strudel, "scsynth": scsynth, "sonicpi": sonicpi, "tool": tool}

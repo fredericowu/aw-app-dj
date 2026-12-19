@@ -17,7 +17,7 @@ auto-cleared only when ALL of these hold, else it stays pending for a manual cli
      A revoked revision is therefore auto-cleared again only after it re-renders under a new toolchain.
   3. Scope "dj" (default): the revision was written by the DJ agent (author kind agent, slug DJ_AGENT_SLUG).
      Scope "all": any author.
-  4. Engine python / csound / strudel / scsynth: an originality declaration (provenance kind "original", or a
+  4. Engine python / csound / strudel / scsynth / sonicpi: an originality declaration (provenance kind "original", or a
      CC0 licence), no source_url, and no known copyrighted title or artist named in the title or metadata.
      Engine tool (mixes, mashups): every pinned input revision is cleared right now.
      Any other engine: never auto-cleared.
@@ -38,7 +38,7 @@ ACTOR = "auto-clear"
 SCOPES = ("dj", "all")
 DEFAULT = {"enabled": False, "scope": "dj", "by": None, "at": None, "note": ""}
 SETTINGS_FILE = "auto-clear.jsonl"
-SOURCE_ENGINES = ("python", "csound", "strudel", "scsynth")
+SOURCE_ENGINES = ("python", "csound", "strudel", "scsynth", "sonicpi")
 CC0 = ("cc0", "cc0-1.0", "cc0 1.0")
 
 # Well-known artists and titles. A match (whole words, case-insensitive) in the title or metadata leaves the

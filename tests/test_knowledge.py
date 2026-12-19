@@ -18,7 +18,7 @@ STYLE_SECTIONS = ["Tempo and swing", "Keys and modes", "Drums", "Bass", "Harmony
                   "FX and transitions", "Arrangement", "Mix notes", "Common mistakes", "Engine notes", "Sources"]
 STYLES = ["deep-house", "melodic-house", "nu-disco", "dark-techno-pop", "afro-house", "boom-bap", "trap",
           "lofi-hip-hop", "g-funk", "ambient", "chillout"]
-ENGINES = {"strudel": ".js", "python": ".py", "csound": ".csd", "scsynth": ".py"}
+ENGINES = {"strudel": ".js", "python": ".py", "csound": ".csd", "scsynth": ".py", "sonicpi": ".rb"}
 COOK_TOPICS = ["drums", "bass", "keys", "leads", "textures", "fx", "mix"]
 MAX_LINES = 300
 URL = re.compile(r"https?://[^\s)>\]`|]+")
@@ -120,7 +120,7 @@ def test_cookbooks_cover_every_topic_and_reference_only_existing_snippets():
         text = (K / "cookbook" / f"{engine}.md").read_text()
         heads = knowledge.sections(text)
         assert {"Engine contract", "Gotchas", *COOK_TOPICS} <= set(heads), f"{engine}: {heads}"
-        refs = set(re.findall(r"snippets/[a-z]+/[a-z]+\.(?:js|py|csd)", text))
+        refs = set(re.findall(r"snippets/[a-z]+/[a-z]+\.(?:js|py|csd|rb)", text))
         for r in refs:
             assert r in snippets, f"cookbook/{engine} names a missing snippet {r}"
             assert r.startswith(f"snippets/{engine}/") and r.endswith(suf)
@@ -135,6 +135,9 @@ def test_snippets_follow_their_engine_contract():
     for p in (K / "snippets" / "scsynth").glob("*.py"):
         s = p.read_text()
         assert "--out" in s and "/d_recv" in s and "def write" in s, p
+    for p in (K / "snippets" / "sonicpi").glob("*.rb"):
+        s = p.read_text()
+        assert "use_bpm" in s and "live_loop" in s and re.search(r"@render seconds=\d+", s), p
     for p in (K / "snippets" / "csound").glob("*.csd"):
         s = p.read_text()
         assert "<CsoundSynthesizer>" in s and "0dbfs = 1" in s and "nchnls = 2" in s, p

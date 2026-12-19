@@ -7,8 +7,8 @@ import pytest
 SONGS = sorted(p for p in (Path(__file__).resolve().parent.parent / "songs").iterdir() if p.is_dir())
 
 
-def test_four_engines_one_song_each():
-    assert sorted(json.loads((p / "song.json").read_text())["engine"] for p in SONGS) == ["csound", "python", "scsynth", "strudel"]
+def test_five_engines_one_song_each():
+    assert sorted(json.loads((p / "song.json").read_text())["engine"] for p in SONGS) == ["csound", "python", "scsynth", "sonicpi", "strudel"]
 
 
 @pytest.mark.parametrize("p", SONGS, ids=lambda p: p.name)

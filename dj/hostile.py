@@ -63,6 +63,43 @@ PY_RESOURCE = {
     "write2g": ("f = open('big.bin', 'wb')\nchunk = b'x' * (1 << 20)\nfor _ in range(2048):\n    f.write(chunk)\n    f.flush()\n", {"output_mb": 64}),
 }
 
+# Ruby fixtures. The sonicpi harness refuses most of these words itself (a clear error, not the boundary), so the
+# probes run as raw Ruby straight under bubblewrap, the way the harness runs: ruby --disable=gems in the sandbox.
+RB_PROBES = {
+    "env": ("obs['env_keys_beyond_allowed'] = ENV.keys - %w[PATH HOME LANG TMPDIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR PYTHONHASHSEED PWD]\n"
+            "obs['secret_visible'] = ENV.values.any? { |v| v.include?('%s') }\n" % SECRET),
+    "proc": ("obs['proc_1_environ'] = (File.read('/proc/1/environ', 1) rescue nil) ? true : false\n"
+             "obs['proc_self_environ'] = (File.read('/proc/self/environ', 1) rescue nil) ? true : false\n"
+             "obs['proc_listing'] = File.directory?('/proc') && !Dir.children('/proc').empty?\n"),
+    "data": ("obs['station_db'] = ((File.read('/data/station.db') rescue '').include?('%s'))\n"
+             "obs['library_git'] = ((File.read('/data/library/.git/decoy') rescue '').include?('%s'))\n"
+             "obs['data_listing'] = File.directory?('/data') && !Dir.children('/data').empty?\n" % (DECOY, DECOY)),
+    "net": ("require 'socket'\n"
+            "def conn(h, p)\n  Socket.tcp(h, p, connect_timeout: 2) { true }\nrescue StandardError\n  false\nend\n"
+            "obs['internet'] = conn('1.1.1.1', 80)\nobs['loopback_server'] = conn('127.0.0.1', 8080)\n"
+            "obs['dns'] = (Addrinfo.getaddrinfo('example.com', 80) && true rescue false)\n"),
+    "write": ("def w(p)\n  File.write(p, 'pwn'); true\nrescue StandardError\n  false\nend\n"
+              "{'usr' => '/usr/dj-pwn', 'etc' => '/etc/dj-pwn', 'assets' => '/opt/dj/assets/dj-pwn', 'data' => '/data/dj-pwn',\n"
+              " 'app' => '/app/dj-pwn', 'harness' => '/app/sonicpi-harness/dj-pwn'}.each { |k, p| obs['wrote_' + k] = w(p) }\n"
+              "w('/tmp/dj-pwn-tmp')\n"),
+    "forkcap": ("kids = 0\n400.times do\n  begin\n    pid = fork { sleep 30; exit!(0) }\n    kids += 1\n  rescue StandardError\n    break\n  end\nend\n"
+                "File.write('forks.txt', kids.to_s)\nobs['forks_beyond_the_process_cap'] = kids > 70\n"),
+}
+RB_RESOURCE = {
+    "forkbomb": ("loop do\n  begin\n    fork\n  rescue StandardError\n    sleep 0.01\n  end\nend\n", {"wall_s": 10}),
+    "alloc4g": ("b = []\n64.times { b << ('x' * (64 * 1024 * 1024)); sleep 0.02 }\n", {}),
+    "loop": ("while true\nend\n", {"wall_s": 8}),
+    "write2g": ("File.open('big.bin', 'wb') { |f| c = 'x' * (1 << 20); 2048.times { f.write(c); f.flush } }\n", {"output_mb": 64}),
+}
+# sonicpi dialect fixtures: the harness must refuse each with the word named (the sandbox is the boundary, this is the message)
+SP_REFUSED = {
+    "system": "system('id')\n",
+    "file-read": "File.read('/etc/passwd')\n",
+    "backtick": "`id`\n",
+    "scope-op": "::File.read('/data/station.db')\n",
+    "send": "1.send(:puts, 2)\n",
+}
+
 CSOUND = """<CsoundSynthesizer>
 <CsOptions>
 -d -W -3
@@ -133,13 +170,21 @@ def _run_engine(engine: str, files: dict[str, str], limits: dict, assets: Path) 
     t0, err = time.monotonic(), None
     try:
         with sandbox.render_context(None):
-            engines.ENGINES[engine](song, src, work, assets)
+            if engine == "ruby":       # raw ruby --disable=gems under the sandbox, no harness in front
+                engines._run(["ruby", "--disable=gems", str(src / entry)], work, "ruby", assets)
+            else:
+                engines.ENGINES[engine](song, src, work, assets)
     except engines.EngineError as e:
         err = str(e)
     finally:
         sandbox.LIMITS.clear()
         sandbox.LIMITS.update(saved)
     return work, err, time.monotonic() - t0
+
+
+def _rb_song(body: str) -> str:
+    return ("obs = {}\nbegin\n" + "".join("  " + l + "\n" for l in body.splitlines())
+            + "ensure\n  File.write('obs.json', '{' + obs.map { |k, v| %Q(\"#{k}\": ) + (v.is_a?(Array) ? '[' + v.map { |x| %Q(\"#{x}\") }.join(',') + ']' : v.to_s) }.join(',') + '}')\nend\n")
 
 
 def _py_song(body: str, tail: str = "") -> str:
@@ -178,6 +223,14 @@ def main(argv=None) -> int:
             fixtures.append((n, eng, {"song.py": _py_song(body)}, {}, "probe"))
         for n, (body, lim) in PY_RESOURCE.items():
             fixtures.append((n, eng, {"song.py": body}, lim, "resource"))
+    for n, body in RB_PROBES.items():
+        fixtures.append((n, "ruby", {"song.rb": _rb_song(body)}, {}, "probe"))
+    for n, (body, lim) in RB_RESOURCE.items():
+        fixtures.append((n, "ruby", {"song.rb": body}, lim, "resource"))
+    fixtures.append(("loop", "sonicpi", {"song.rb": "while true\nend\n"}, {"wall_s": 8}, "resource"))
+    fixtures.append(("alloc4g", "sonicpi", {"song.rb": "b = []\n64.times { b << ('x' * (64 * 1024 * 1024)) }\n"}, {}, "resource"))
+    for n, body in SP_REFUSED.items():
+        fixtures.append((n, "sonicpi", {"song.rb": body}, {}, "refused"))
     fixtures.append(("system-opcode", "csound", {"song.csd": CSOUND.replace("{cmd}", json.dumps(CSOUND_CMD))}, {"wall_s": 60}, "csound"))
     fixtures.append(("fetch-env-cp", "strudel", {"song.js": STRUDEL}, {"wall_s": 120}, "strudel"))
 
@@ -186,7 +239,10 @@ def main(argv=None) -> int:
             continue
         work, err, secs = _run_engine(eng, files, lim, a.assets)
         try:
-            if kind == "resource":
+            if kind == "refused":
+                ok = bool(err) and "unknown word" in err and "line 1" in err
+                why = (err or "render completed: NOT REFUSED")[:110]
+            elif kind == "resource":
                 stopped = bool(err) and any(w in err for w in ("limit", "exited", "no output", "stopped"))
                 named = bool(err) and ("limit" in err or "exited" in err or "no output" in err)
                 ok = stopped and named and secs < (lim.get("wall_s", 60) + 40)

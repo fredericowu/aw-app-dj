@@ -107,7 +107,7 @@ def main(argv=None) -> int:
 
     # A: the four seeds and one new song per engine
     seeds = {sid: rc.lookup(sid, 1) for sid in lib.song_ids()}
-    check("A1", all(v and v["report"]["pass"] and v["report"].get("sandboxed") for v in seeds.values()) and len(seeds) == 4,
+    check("A1", all(v and v["report"]["pass"] and v["report"].get("sandboxed") for v in seeds.values()) and len(seeds) == 5,
           {k: (v["report"].get("sandboxed"), v["report"]["pass"]) for k, v in seeds.items()})
     tmp = Path(tempfile.mkdtemp(prefix="dj-variants-"))
     new = {}
@@ -119,7 +119,7 @@ def main(argv=None) -> int:
         job = None
         got = rc.get_or_render(nid, 1, requested_by="drill")
         new[nid] = got
-    check("A2", all(g["path"] and g["report"].get("sandboxed") for g in new.values()) and len(new) == 4,
+    check("A2", all(g["path"] and g["report"].get("sandboxed") for g in new.values()) and len(new) == 5,
           {k: (g["report"]["engine"], g["report"]["pass"], g["report"].get("reason")) for k, g in new.items()})
     differ = all(new[s + "-ii"]["report"]["sha256"] != seeds[s]["report"]["sha256"] for s in seeds)
     check("A3", differ, "each new song renders to different audio than its seed")

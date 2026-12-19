@@ -34,7 +34,7 @@
   if (!CFG.chrome) body.classList.add("nochrome");
   if (CFG.transparent) { body.classList.add("transparent"); document.documentElement.classList.add("transparent"); }
 
-  var ENGINES = { csound: "Csound", python: "Python", strudel: "Strudel", scsynth: "SuperCollider", tool: "DJ tool" };
+  var ENGINES = { csound: "Csound", python: "Python", strudel: "Strudel", scsynth: "SuperCollider", sonicpi: "Sonic Pi", tool: "DJ tool" };
   function engineName(e) { return ENGINES[e] || (e ? e.charAt(0).toUpperCase() + e.slice(1) : ""); }
   function mmss(s) { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2); }
   function hueOf(str) { var h = 0; for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0; return 180 + (h % 160); }

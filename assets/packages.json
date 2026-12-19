@@ -813,6 +813,11 @@
    "copyright_file": true
   },
   {
+   "name": "libncurses6",
+   "version": "6.4+20240113-1ubuntu2.2",
+   "copyright_file": true
+  },
+  {
    "name": "libncursesw6",
    "version": "6.4+20240113-1ubuntu2.2",
    "copyright_file": true
@@ -1033,6 +1038,16 @@
    "copyright_file": true
   },
   {
+   "name": "librtaudio6",
+   "version": "5.2.0~ds1-2build3",
+   "copyright_file": true
+  },
+  {
+   "name": "librtmidi6",
+   "version": "5.0.0-3build3",
+   "copyright_file": true
+  },
+  {
    "name": "librtmp1",
    "version": "2.4+20151223.gitfa8646d.1-2build7",
    "copyright_file": true
@@ -1040,6 +1055,16 @@
   {
    "name": "librubberband2",
    "version": "3.3.0+dfsg-2build1",
+   "copyright_file": true
+  },
+  {
+   "name": "libruby",
+   "version": "1:3.2~ubuntu1",
+   "copyright_file": true
+  },
+  {
+   "name": "libruby3.2",
+   "version": "3.2.3-1ubuntu0.24.04.9",
    "copyright_file": true
   },
   {
@@ -1210,6 +1235,11 @@
   {
    "name": "libstdc++6",
    "version": "14.2.0-4ubuntu2~24.04.1",
+   "copyright_file": true
+  },
+  {
+   "name": "libstk-4.6.2",
+   "version": "4.6.2+dfsg-2build1",
    "copyright_file": true
   },
   {
@@ -1538,6 +1568,11 @@
    "copyright_file": true
   },
   {
+   "name": "libyaml-0-2",
+   "version": "0.2.5-1build1",
+   "copyright_file": true
+  },
+  {
    "name": "libzimg2",
    "version": "3.0.5+ds1-1build1",
    "copyright_file": true
@@ -1703,8 +1738,58 @@
    "copyright_file": true
   },
   {
+   "name": "rake",
+   "version": "13.0.6-3",
+   "copyright_file": true
+  },
+  {
    "name": "readline-common",
    "version": "8.2-4build1",
+   "copyright_file": true
+  },
+  {
+   "name": "ruby",
+   "version": "1:3.2~ubuntu1",
+   "copyright_file": true
+  },
+  {
+   "name": "ruby-net-telnet",
+   "version": "0.2.0-1",
+   "copyright_file": true
+  },
+  {
+   "name": "ruby-rubygems",
+   "version": "3.4.20-1",
+   "copyright_file": true
+  },
+  {
+   "name": "ruby-sdbm",
+   "version": "1.0.0-5build4",
+   "copyright_file": true
+  },
+  {
+   "name": "ruby-webrick",
+   "version": "1.8.1-1ubuntu0.2",
+   "copyright_file": true
+  },
+  {
+   "name": "ruby-xmlrpc",
+   "version": "0.3.2-2",
+   "copyright_file": true
+  },
+  {
+   "name": "ruby3.2",
+   "version": "3.2.3-1ubuntu0.24.04.9",
+   "copyright_file": true
+  },
+  {
+   "name": "rubygems-integration",
+   "version": "1.18",
+   "copyright_file": true
+  },
+  {
+   "name": "sc3-plugins-server",
+   "version": "3.9.1~repack-4build1",
    "copyright_file": true
   },
   {
@@ -1720,6 +1805,11 @@
   {
    "name": "shared-mime-info",
    "version": "2.4-4",
+   "copyright_file": true
+  },
+  {
+   "name": "sonic-pi-samples",
+   "version": "3.2.2~repack-8ubuntu3",
    "copyright_file": true
   },
   {

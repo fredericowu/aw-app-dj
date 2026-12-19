@@ -90,7 +90,7 @@ def build_argv(cmd: list[str], scratch: Path, env: dict[str, str], assets: Path 
     for k, v in env.items():
         a += ["--setenv", k, v]
     a += _system_binds()
-    ro = [Path("/opt/venv"), engines.STRUDEL_HARNESS, Path(assets or ASSETS), *(extra_ro or [])]
+    ro = [Path("/opt/venv"), engines.STRUDEL_HARNESS, engines.SONICPI_HARNESS, Path(assets or ASSETS), *(extra_ro or [])]
     seen = set()
     for p in ro:
         if p.exists() and str(p) not in seen:

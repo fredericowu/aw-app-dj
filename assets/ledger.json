@@ -231,6 +231,36 @@
         "Python engine via dj_synth.instrument"
       ],
       "review_status": "Fetched at image build from the pinned URL, archive sha256-verified, licence text shipped beside the bank. Single compressed .sf3; strings, brass and woodwinds come from here. No broadcast clearance implied beyond the licence."
+    },
+    {
+      "name": "Sonic Pi synth defs",
+      "kind": "compiled SuperCollider synth definitions (sonic-pi-*.scsyndef, 96 files)",
+      "version": "3.2.2~repack-8ubuntu3 (sonic-pi-server)",
+      "source": "ubuntu 24.04 apt: sonic-pi-server (only usr/share/sonic-pi/synthdefs/compiled is extracted; the package itself is not installed)",
+      "file": "sonic-pi-server_3.2.2~repack-8ubuntu3_all.deb",
+      "sha256": "56771d9e205f81220e63ed88d6f307db27111c510bbbbdc764211789152f9260",
+      "licence": "MIT (Sonic Pi; the package's own copyright file ships at /opt/dj/assets/sonicpi/COPYRIGHT)",
+      "corresponding_source": "apt-get source sonic-pi (archive.ubuntu.com), synth sources in app/server/sonicpi/synthdefs/designs",
+      "shipped_as": "/opt/dj/assets/sonicpi/compiled/*.scsyndef with /opt/dj/assets/sonicpi/VERSION (package version, deb sha256, sha256 over the compiled tree); the version and tree hash are part of the toolchain fingerprint",
+      "used_by": [
+        "sonicpi engine (sonicpi-harness)",
+        "amber-static (seed)"
+      ],
+      "review_status": "Unmodified compiled defs from the archive package, sha256-pinned in container/Dockerfile. Frozen at Sonic Pi 3.2.2: they move only when the pin is changed on purpose."
+    },
+    {
+      "name": "Sonic Pi samples",
+      "kind": "audio samples (165 FLAC files)",
+      "version": "3.2.2~repack-8ubuntu3 (sonic-pi-samples)",
+      "source": "ubuntu 24.04 apt: sonic-pi-samples",
+      "licence": "CC0 1.0 (/usr/share/sonic-pi/samples/README.md: every sample is from freesound.org and placed in the public domain via CC0)",
+      "licence_text": "/usr/share/sonic-pi/samples/README.md and /usr/share/doc/sonic-pi-samples/copyright",
+      "shipped_as": "installed by apt at /usr/share/sonic-pi/samples; read by the sonicpi engine through the sandbox's read-only /usr bind",
+      "used_by": [
+        "sonicpi engine (sample :name)",
+        "amber-static (seed)"
+      ],
+      "review_status": "Accepted: CC0 per the package README for every file; unmodified."
     }
   ],
   "engines": [
@@ -301,8 +331,23 @@
     },
     {
       "name": "Seed songs",
-      "source": "songs/ in this repository (four, original or the Csound reference Neon Rain)",
+      "source": "songs/ in this repository (five, original or the Csound reference Neon Rain)",
       "licence": "GPL-3.0-or-later with the repository; their rendered audio is baked into the image only, never in the repository"
+    },
+    {
+      "name": "Ruby",
+      "source": "ubuntu 24.04 apt: ruby (ruby3.2, libruby3.2, rubygems-integration and their dependencies; --no-install-recommends)",
+      "licence": "Ruby / BSD-2-Clause (per Debian package); runs the sonicpi harness with --disable=gems"
+    },
+    {
+      "name": "sc3-plugins (server UGens)",
+      "source": "ubuntu 24.04 apt: sc3-plugins-server",
+      "licence": "GPL-2.0-or-later and compatible (per Debian package); needed by Sonic Pi's piano, tb303 and other defs"
+    },
+    {
+      "name": "Sonic Pi harness",
+      "source": "sonicpi-harness/ in this repository (original code, GPL-3.0-or-later)",
+      "licence": "GPL-3.0-or-later; implements a documented subset of the Sonic Pi language, contains no Sonic Pi source"
     }
   ],
   "note": "Exact apt package versions of the built image are written to /opt/dj/assets/apt-versions.txt at build time; the full package list is assets/packages.json.",

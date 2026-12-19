@@ -22,8 +22,8 @@ from dj.engines import DEFAULT_STRUDEL_SECONDS
 MAX_FILES_BYTES = 512 * 1024
 MAX_SOURCE_BYTES = 256 * 1024
 WAIT_MAX_S = 120
-ENGINES = ("csound", "python", "scsynth", "strudel")
-ENTRY_SUFFIX = {"csound": ".csd", "strudel": ".js"}
+ENGINES = ("csound", "python", "scsynth", "sonicpi", "strudel")
+ENTRY_SUFFIX = {"csound": ".csd", "strudel": ".js", "sonicpi": ".rb"}
 NOT_CLEARED = "not_cleared"
 NOT_CLEARED_MSG = "That revision is not cleared for air. Ask the operator to clear it in Library."
 DELETED = "deleted"
@@ -173,10 +173,10 @@ class DjTools:
                     params: dict | None = None, seed: int | None = None, provenance: dict | None = None, note: str = "",
                     entry: str | None = None, song_id: str | None = None, tool: dict | None = None,
                     inputs: list[dict] | None = None) -> dict:
-        """Create a song (revision 1). engine: csound, python, scsynth, strudel (files = {name: source text}) or tool
+        """Create a song (revision 1). engine: csound, python, scsynth, sonicpi, strudel (files = {name: source text}) or tool
         (tool = {id, revision}, inputs = [{song_id, revision}] of CLEARED revisions, params). It never airs until an operator clears it."""
         if engine != "tool" and engine not in ENGINES:
-            raise ValueError("engine must be csound, python, scsynth, strudel or tool")
+            raise ValueError("engine must be csound, python, scsynth, sonicpi, strudel or tool")
         sid = libmod.check_slug(song_id or slugify(title), "song id")
         if not song_id:
             base, n = sid, 2
@@ -191,7 +191,7 @@ class DjTools:
                                              caller.author, prov, note=note)
         else:
             f = _files(files)
-            if engine == "strudel":     # persisted, so the render fallback never changes a stored revision's length
+            if engine in ("strudel", "sonicpi"):     # persisted, so the render fallback never changes a stored revision's length
                 params = {"seconds": DEFAULT_STRUDEL_SECONDS, **(params or {})}
             info = self.lib.create_song(self._song_doc(engine, sid, title, _entry(engine, f, entry), params, seed), f,
                                         caller.author, prov, note=note)
@@ -313,7 +313,7 @@ class DjTools:
     # -- the music reference library (read-only, ships in the image) -------------------------------
     def get_music_reference(self, caller: Caller, topic: str | None = None, section: str | None = None) -> dict:
         """Read the music reference library. No topic: the index (rules, how to use it, every topic). topic: a style
-        (deep-house, trap, ... or styles/<name>), an engine cookbook (cookbook/strudel|python|csound|scsynth), a style's
+        (deep-house, trap, ... or styles/<name>), an engine cookbook (cookbook/strudel|python|csound|scsynth|sonicpi), a style's
         listening references (references/<name>) or a tested program (snippets/<engine>/<topic>.<ext>). section: one
         "## " heading of a note (e.g. Drums, Arrangement, bass) to keep the answer short. Learn technique; never copy."""
         return knowledge.read(topic, section)

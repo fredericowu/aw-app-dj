@@ -1,0 +1,16 @@
+{
+  "id": "amber-static",
+  "title": "Amber Static",
+  "engine": "sonicpi",
+  "entry": "song.rb",
+  "params": {"seconds": 60},
+  "seed": 20261219,
+  "target_duration_s": 60,
+  "bpm": 96,
+  "key": "A minor",
+  "hook": "A four-bar plucked melody over Am-F-C-G climbs from A through C to E and falls back (A C E D C, A C F E, G E D C, B D G A); a piano plays it alone in the break and a prophet lead doubles it an octave up in the drop.",
+  "provenance": {
+    "kind": "original",
+    "created_by": {"agent_slug": "coder", "run_id": "d52f5067897e407cb16c63024e7bb909"}
+  }
+}
