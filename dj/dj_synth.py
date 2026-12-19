@@ -148,13 +148,13 @@ def _parse(event):
     data = bytes(event.bytes()) if hasattr(event, "bytes") else bytes(event)
     if not 2 <= len(data) <= 3:
         raise ValueError(f"unsupported MIDI message {data!r}")
-    status, kind = data[0], data[0] & 0xF0
+    kind, channel = data[0] & 0xF0, data[0] & 0x0F
     if kind in (0x80, 0x90) and len(data) == 3:
-        return ("off" if kind == 0x80 or data[2] == 0 else "on", data[1], data[2])
+        return ("off" if kind == 0x80 or data[2] == 0 else "on", data[1], data[2], channel)
     if kind == 0xB0 and len(data) == 3 and data[1] in _CC_HONOURED:
-        return ("cc", data[1], data[2])
+        return ("cc", data[1], data[2], channel)
     if kind == 0xE0 and len(data) == 3:
-        return ("bend", (data[2] << 7) | data[1], 0)
+        return ("bend", (data[2] << 7) | data[1], 0, channel)
     raise ValueError(f"unsupported MIDI message {data!r}: note on/off, CC 1/7/11/64/120/123 and pitch bend only")
 
 
@@ -192,9 +192,12 @@ class _Sampled:
             sfid = synth.sfload(str(self.path))
             if sfid < 0:
                 raise RuntimeError(f"{self.name}: cannot load {self.path}")
-            synth.program_select(0, sfid, bank, program)
+            # Every channel the events use gets the instrument, so channels keep independent volume, sustain and bend.
+            for channel in sorted({e[2][3] for e in parsed} | {0}):
+                if synth.program_select(channel, sfid, bank, program) != 0:
+                    raise RuntimeError(f"{self.name}: cannot select bank {bank}, program {program} from {self.path}")
             pos = 0
-            for at, _, (kind, a, b) in [*parsed, (total, 0, ("end", 0, 0))]:
+            for at, _, (kind, a, b, ch) in [*parsed, (total, 0, ("end", 0, 0, 0))]:
                 at = min(at, total)
                 if at > pos:
                     left = np.zeros(at - pos, dtype=np.float32)
@@ -205,13 +208,13 @@ class _Sampled:
                 if at >= total:
                     break
                 if kind == "on":
-                    synth.noteon(0, a, b)
+                    synth.noteon(ch, a, b)
                 elif kind == "off":
-                    synth.noteoff(0, a)
+                    synth.noteoff(ch, a)
                 elif kind == "cc":
-                    synth.cc(0, a, b)
+                    synth.cc(ch, a, b)
                 elif kind == "bend":
-                    fluidsynth.fluid_synth_pitch_bend(synth.synth, 0, a)
+                    fluidsynth.fluid_synth_pitch_bend(synth.synth, ch, a)
         finally:
             synth.delete()
         out *= np.float32(trim)

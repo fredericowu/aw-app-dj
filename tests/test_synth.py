@@ -175,6 +175,32 @@ class SampledInstruments(unittest.TestCase):
         self.assertFalse(np.allclose(a, bent))
         self.assertEqual(piano([(bytes([144, 60, 0]), 0.0)], duration=0.5).shape, (2, 22050))
 
+    def test_channels_are_independent(self):
+        import numpy as np
+        from dj_synth import instrument
+
+        piano = instrument("Grand Piano")
+        ch0, ch1 = (bytes([144, 60, 100]), 0.0), (bytes([145, 67, 100]), 0.0)
+        both = piano([ch0, ch1], duration=1.0)
+        mute1 = piano([(bytes([177, 7, 0]), 0.0), ch0, ch1], duration=1.0)
+        only0 = piano([ch0], duration=1.0)
+        only1 = piano([ch1], duration=1.0)
+        mute0 = piano([(bytes([176, 7, 0]), 0.0), ch0, ch1], duration=1.0)
+        self.assertTrue(np.allclose(mute1, only0, atol=1e-4), "CC7 on channel 1 must leave channel 0 alone")
+        self.assertTrue(np.allclose(mute0, only1, atol=1e-4), "CC7 on channel 0 must leave channel 1 alone")
+        self.assertGreater(float(np.abs(both - only0).max()), 0.01)
+
+    def test_missing_preset_raises(self):
+        import dj_synth
+
+        saved = dj_synth.SAMPLED["Grand Piano"]
+        dj_synth.SAMPLED["Grand Piano"] = (*saved[:2], 99, 99, saved[4])
+        try:
+            with self.assertRaisesRegex(RuntimeError, "cannot select bank 99, program 99"):
+                dj_synth.instrument("Grand Piano")([(bytes([144, 60, 100]), 0.0)], duration=0.5)
+        finally:
+            dj_synth.SAMPLED["Grand Piano"] = saved
+
     def test_drum_map_sounds(self):
         import numpy as np
         from dj_synth import DRUMS, instrument

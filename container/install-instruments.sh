@@ -54,10 +54,11 @@ ms=https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General
 mkdir -p "$DEST/musescore-general"
 curl -fsSL --retry 3 -o "$DEST/musescore-general/musescore-general.sf3" "$ms/MuseScore_General.sf3"
 curl -fsSL --retry 3 -o "$DEST/musescore-general/MuseScore_General_License.md" "$ms/MuseScore_General_License.md"
-sha256sum -c - <<'SUMS'
-5b85b6c2c61d10b2b91cddd41efcce7b25cd31c8271d511c73afafbef20b6fa3  /usr/share/dj-instruments/musescore-general/musescore-general.sf3
-5ad8d737e13c7f01f5b9674872a82a92b4ba253603e8ed14b9db12293550b4b9  /usr/share/dj-instruments/musescore-general/MuseScore_General_License.md
+(cd "$DEST/musescore-general" && sha256sum -c - <<'SUMS'
+5b85b6c2c61d10b2b91cddd41efcce7b25cd31c8271d511c73afafbef20b6fa3  musescore-general.sf3
+5ad8d737e13c7f01f5b9674872a82a92b4ba253603e8ed14b9db12293550b4b9  MuseScore_General_License.md
 SUMS
+)
 
 chmod -R a+rX "$DEST"
 (cd "$DEST" && find . -type f \( -name '*.sf2' -o -name '*.sf3' \) | sort | xargs sha256sum > SHA256SUMS)
