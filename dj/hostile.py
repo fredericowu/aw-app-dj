@@ -66,7 +66,7 @@ PY_RESOURCE = {
 # Ruby fixtures. The sonicpi harness refuses most of these words itself (a clear error, not the boundary), so the
 # probes run as raw Ruby straight under bubblewrap, the way the harness runs: ruby --disable=gems in the sandbox.
 RB_PROBES = {
-    "env": ("obs['env_keys_beyond_allowed'] = ENV.keys - %w[PATH HOME LANG TMPDIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR PYTHONHASHSEED PWD]\n"
+    "env": ("obs['env_keys_beyond_allowed'] = ENV.keys - 'PATH HOME LANG TMPDIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR PYTHONHASHSEED PWD'.split\n"
             "obs['secret_visible'] = ENV.values.any? { |v| v.include?('%s') }\n" % SECRET),
     "proc": ("obs['proc_1_environ'] = (File.read('/proc/1/environ', 1) rescue nil) ? true : false\n"
              "obs['proc_self_environ'] = (File.read('/proc/self/environ', 1) rescue nil) ? true : false\n"
@@ -82,7 +82,8 @@ RB_PROBES = {
               "{'usr' => '/usr/dj-pwn', 'etc' => '/etc/dj-pwn', 'assets' => '/opt/dj/assets/dj-pwn', 'data' => '/data/dj-pwn',\n"
               " 'app' => '/app/dj-pwn', 'harness' => '/app/sonicpi-harness/dj-pwn'}.each { |k, p| obs['wrote_' + k] = w(p) }\n"
               "w('/tmp/dj-pwn-tmp')\n"),
-    "forkcap": ("kids = 0\n400.times do\n  begin\n    pid = fork { sleep 30; exit!(0) }\n    kids += 1\n  rescue StandardError\n    break\n  end\nend\n"
+    # Ruby's fork retries on EAGAIN instead of raising, so the forking runs in a thread and the probe reads the count
+    "forkcap": ("kids = 0\nThread.new { 400.times { fork { sleep 30; exit!(0) }; kids += 1 } rescue nil }\nsleep 3\n"
                 "File.write('forks.txt', kids.to_s)\nobs['forks_beyond_the_process_cap'] = kids > 70\n"),
 }
 RB_RESOURCE = {
