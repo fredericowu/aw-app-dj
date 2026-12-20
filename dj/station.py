@@ -222,6 +222,9 @@ class Station:
 
     def _next_xf(self) -> float:
         rows = self._queued()
+        for r in rows:                              # the row _next_item will air: the first cached one (an uncached head is skipped)
+            if self.rc.lookup(r["song_id"], r["revision"]):
+                return r["crossfade_s"]
         return rows[0]["crossfade_s"] if rows else self.default_xf
 
     # -- background render of an uncached queue head (card 04 replaces this with its job queue) ----
