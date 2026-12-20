@@ -350,3 +350,41 @@ def test_manifest_still_declares_no_public_paths():
     m = json.loads((ROOT / "aw-app.json").read_text())
     assert "routes:public" not in m["permissions"] and all("public_paths" not in r for r in m["contributes"]["routes"])
     assert m["contributes"]["routes"][0]["local_paths"] == ["/now-playing"]          # /onair is not loopback-open either
+
+
+def test_state_etag_ignores_server_time_and_answers_304(lib):
+    clock = [NOW]
+    st = FakeStation([], [], [])
+    r = Router()
+    onair.register(r, onair.OnAir(lambda: lib, lambda: st, lambda: None, clock=lambda: clock[0]))
+    fn = r.find("GET", "/onair/state")[0]
+
+    class H:
+        def __init__(self, inm=None):
+            self.headers = {"If-None-Match": inm} if inm else {}
+
+    class Req:
+        def __init__(self, inm=None):
+            self.h, self.out = H(inm), {}
+
+        def send(self, code, data=b"", ctype=None, headers=None):
+            self.out = dict(code=code, data=data, headers=headers or {})
+
+        def send_json(self, code, body, headers=None):
+            self.out = dict(code=code, body=body, headers=headers or {})
+
+    a = Req(); fn(a)
+    tag = a.out["headers"]["ETag"]
+    assert a.out["code"] == 200 and tag
+    clock[0] += 5                                   # only server_time ticks
+    b = Req(tag); fn(b)
+    assert b.out["code"] == 304 and b.out["data"] == b"" and b.out["headers"]["ETag"] == tag
+    st._s = "standby"                               # a real change breaks the tag
+    c = Req(tag); fn(c)
+    assert c.out["code"] == 200 and c.out["headers"]["ETag"] != tag
+
+
+def test_page_polls_adaptively():
+    js = (ROOT / "container" / "ui" / "onair" / "onair.js").read_text()
+    assert "If-None-Match" in js and "r.status === 304" in js
+    assert "document.hidden" in js and "visibilitychange" in js

@@ -10,6 +10,7 @@ Exposure: the page and this endpoint sit behind the workspace guard, exactly lik
 app declares no routes:public). See the README section "Streaming to YouTube with OBS"."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -196,6 +197,12 @@ def register(router, onair: OnAir) -> None:
             # Never a stack trace or a raw error on a broadcast; a non-2xx keeps the page on its last good state
             # (it shows "tuning..." and backs off) instead of replacing it with an empty OFF AIR screen.
             return req.send_json(503, {"state": "tuning"}, {"Cache-Control": "no-cache"})
-        req.send_json(200, body, {"Cache-Control": "no-cache"})
+        # ETag over the body minus the ticking server_time: an unchanged state answers 304 with no body.
+        tag = '"%s"' % hashlib.sha1(json.dumps({k: v for k, v in body.items() if k != "server_time"},
+                                               sort_keys=True).encode()).hexdigest()[:20]
+        hdrs = {"Cache-Control": "no-cache", "ETag": tag}
+        if (req.h.headers.get("If-None-Match") or "").strip() == tag:
+            return req.send(304, b"", None, hdrs)
+        req.send_json(200, body, hdrs)
 
     router.add(("GET", "HEAD"), "/onair/state", state)
