@@ -379,6 +379,8 @@ def test_state_etag_ignores_server_time_and_answers_304(lib):
     clock[0] += 5                                   # only server_time ticks
     b = Req(tag); fn(b)
     assert b.out["code"] == 304 and b.out["data"] == b"" and b.out["headers"]["ETag"] == tag
+    w = Req("W/" + tag); fn(w)                      # a proxy-weakened validator still matches
+    assert w.out["code"] == 304
     st._s = "standby"                               # a real change breaks the tag
     c = Req(tag); fn(c)
     assert c.out["code"] == 200 and c.out["headers"]["ETag"] != tag
