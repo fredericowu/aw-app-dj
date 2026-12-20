@@ -50,27 +50,46 @@
     sizeCanvases();
   }
 
-  /* ---------- state polling: 2.5 s, backoff to 20 s on failure, last state kept ---------- */
-  var S = { data: null, offset: 0, fails: 0, curKey: null, nextKeys: [], seenRq: null, hue: 265, bpm: 96 };
+  /* ---------- state polling: adaptive. 2.5 s while the state keeps changing, stretching to 5 s then 10 s while the
+     server answers 304 (ETag), woken early at the next track boundary, 30 s while the tab is hidden, backoff to 20 s
+     on failure; the last state is kept ---------- */
+  var S = { data: null, offset: 0, fails: 0, same: 0, etag: null, timer: null, curKey: null, nextKeys: [], seenRq: null, hue: 265, bpm: 96 };
+  function nextDelay() {
+    if (S.fails) return Math.min(20000, 2500 * Math.pow(2, S.fails - 1));
+    if (document.hidden) return 30000;
+    var d = S.same >= 12 ? 10000 : S.same >= 4 ? 5000 : 2500;
+    if (S.data && Array.isArray(S.data.timeline)) {                // wake just after the next start/end on the station clock
+      var now = Date.now() / 1000 + S.offset;
+      S.data.timeline.forEach(function (t) {
+        [t.start, t.end].forEach(function (b) { if (b > now) d = Math.min(d, Math.max(500, (b - now) * 1000 + 400)); });
+      });
+    }
+    return d;
+  }
+  function schedule(ms) { clearTimeout(S.timer); S.timer = setTimeout(poll, ms); }
   function poll() {
     var ctl = window.AbortController ? new AbortController() : null;
     var to = setTimeout(function () { if (ctl) ctl.abort(); }, 8000);
-    fetch(API + "onair/state", { credentials: "same-origin", cache: "no-store", signal: ctl ? ctl.signal : undefined })
-      .then(function (r) { if (!r.ok) throw new Error("http"); return r.json(); })
+    var hdr = S.etag ? { "If-None-Match": S.etag } : {};
+    fetch(API + "onair/state", { credentials: "same-origin", cache: "no-store", headers: hdr, signal: ctl ? ctl.signal : undefined })
+      .then(function (r) {
+        if (r.status === 304 && S.data) { S.same++; S.fails = 0; return null; }   // unchanged: keep what is on screen
+        if (!r.ok) throw new Error("http");
+        S.etag = r.headers.get("ETag");
+        return r.json();
+      })
       .then(function (d) {
+        if (d === null) return;
         if (!d || typeof d !== "object" || !Array.isArray(d.timeline)) throw new Error("shape");
         S.offset = (d.server_time || Date.now() / 1000) - Date.now() / 1000;
-        S.data = d; S.fails = 0;
+        S.data = d; S.fails = 0; S.same = 0;
         $("tuning").classList.remove("on");
         renderLists(d);
       })
-      .catch(function () { S.fails++; if (S.fails >= 2) $("tuning").classList.add("on"); })
-      .then(function () {
-        clearTimeout(to);
-        var delay = S.fails ? Math.min(20000, 2500 * Math.pow(2, S.fails - 1)) : 2500;
-        setTimeout(poll, delay);
-      });
+      .catch(function () { S.fails++; S.etag = null; if (S.fails >= 2) $("tuning").classList.add("on"); })
+      .then(function () { clearTimeout(to); schedule(nextDelay()); });
   }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { S.same = 0; schedule(0); } });
 
   /* ---------- clock: the player's program date when the stream is playing (title matches what is heard),
      otherwise the server's clock ---------- */
