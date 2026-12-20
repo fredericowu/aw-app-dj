@@ -201,7 +201,9 @@ def register(router, onair: OnAir) -> None:
         tag = '"%s"' % hashlib.sha1(json.dumps({k: v for k, v in body.items() if k != "server_time"},
                                                sort_keys=True).encode()).hexdigest()[:20]
         hdrs = {"Cache-Control": "no-cache", "ETag": tag}
-        if (req.h.headers.get("If-None-Match") or "").strip() == tag:
+        # weak comparison (RFC 9110): a proxy that compresses may send the validator back as W/"..."; "*" matches too
+        sent = [t.strip().removeprefix("W/") for t in (req.h.headers.get("If-None-Match") or "").split(",")]
+        if tag in sent or "*" in sent:
             return req.send(304, b"", None, hdrs)
         req.send_json(200, body, hdrs)
 
