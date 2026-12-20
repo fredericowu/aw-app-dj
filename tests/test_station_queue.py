@@ -207,3 +207,28 @@ def test_uncached_head_does_not_block_a_cached_row_behind_it(env):
     rc.get_or_render("h", 1)                                     # what the worker does
     run(st, 60)
     assert "h" in [e["song_id"] for e in st.entries]             # and it airs once rendered
+
+
+def test_next_xf_follows_the_row_that_will_air_when_the_head_is_uncached(env):
+    lib, conn, rc = env
+    add(lib, rc, "h", render=False)
+    add(lib, rc, "c")
+    st = new_station(lib, conn, rc)
+    st.enqueue("h", None, "end", 3, "user:u")
+    st.enqueue("c", None, "end", 9, "user:u")
+    assert st._next_xf() == 9                                    # c airs first, so its crossfade decides the commit point
+    rc.get_or_render("h", 1)
+    assert st._next_xf() == 3
+
+
+def test_head_never_rendered_keeps_the_queue_moving_and_stays_queued(env):
+    lib, conn, rc = env
+    add(lib, rc, "a")
+    add(lib, rc, "h", render=False)
+    add(lib, rc, "c")
+    st = new_station(lib, conn, rc)
+    hid = st.enqueue("h", None, "end", 4, "user:u")["id"]
+    st.enqueue("c", None, "end", 4, "user:u")
+    run(st, 60)                                                  # h's render never completes
+    assert "c" in [e["song_id"] for e in st.entries] and all(e["song_id"] != "h" for e in st.entries)
+    assert conn.execute("SELECT state FROM queue WHERE id=?", (hid,)).fetchone()["state"] == "queued"
