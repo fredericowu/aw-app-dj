@@ -12,16 +12,21 @@ License, version 3 (AGPL-3.0). See strudel-harness/LICENSE. It is reserved for
 code that wraps or derives from Strudel (https://strudel.cc, AGPL-3.0). It
 holds the offline render harness (render.mjs).
 
-This repository carries the source of four seed songs (songs/) but no rendered
+This repository carries the source of five seed songs (songs/) but no rendered
 audio and no sample or soundfont files. The image fetches the GeneralUser GS
 soundfont at build time from a pinned commit; see assets/ledger.json.
+
+The directory sonicpi-harness/ is original code under GPL-3.0-or-later: a Ruby program that runs songs written in a documented
+subset of the Sonic Pi language and writes an OSC score for scsynth. It contains no Sonic Pi source. The image uses Sonic Pi's compiled
+synth definitions (MIT, extracted unmodified from the Ubuntu package sonic-pi-server 3.2.2) and the CC0 samples of the package
+sonic-pi-samples; see assets/ledger.json.
 
 The directory container/ui/vendor/ holds hls.js 1.7.5 (Apache-2.0, see hls.js-LICENSE.txt and assets/ledger.json),
 unmodified, used by the operator window to play the HLS stream.
 
 Third-party components
 ----------------------
-The image also ships Csound, FluidSynth, SuperCollider server, ffmpeg and bubblewrap from the Ubuntu 24.04 archive,
+The image also ships Csound, FluidSynth, SuperCollider server (with sc3-plugins), Ruby, ffmpeg and bubblewrap from the Ubuntu 24.04 archive,
 Pedalboard (GPL-3.0) and the Python and Node packages pinned in requirements*.txt and strudel-harness/package-lock.json.
 Exact versions, sources, licences and what each obliges are in assets/ledger.json and assets/packages.json; the
 corresponding source of this repository is the public repository at the released tag, and the GeneralUser GS

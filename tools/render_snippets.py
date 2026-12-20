@@ -7,7 +7,7 @@ Run inside the DJ image (the engines live there), with the knowledge tree at /ap
 
 A snippet passes when its engine exits 0 and writes audio that is finite, longer than 1 s and not silent (peak above
 -50 dBFS) with no silent second (RMS below -60 dBFS) and, for integer-PCM output, no sample at full scale, so every section of the demo sounds. Snippets are short sketches, so the 55-200 s / -16 LUFS station checks do not apply here. A snippet may set
-its render length with a `@render seconds=N cps=X` comment (Strudel only). Prints one line per snippet, exits 1 on any
+its render length with a `@render seconds=N cps=X` comment (Strudel: seconds and cps; Sonic Pi: seconds). Prints one line per snippet, exits 1 on any
 failure. Writes nothing outside a temporary directory.
 """
 import json
@@ -27,7 +27,7 @@ from dj import engines  # noqa: E402
 
 ROOT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/app/knowledge")
 ASSETS = Path("/opt/dj/assets")
-SUFFIX = {"csound": ".csd", "strudel": ".js", "python": ".py", "scsynth": ".py"}
+SUFFIX = {"csound": ".csd", "strudel": ".js", "python": ".py", "scsynth": ".py", "sonicpi": ".rb"}
 ONLY = set(sys.argv[2:])
 
 

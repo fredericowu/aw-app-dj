@@ -1,6 +1,6 @@
 ---
 name: aw-dj
-description: How the DJ app's station works and how the DJ agent writes, renders, revises and queues songs. Covers the DJ's role and limits (it cannot clear a song), the song lifecycle and tools, the four engines and when to use each, the Surge XT / Dexed plugin helper, the render checks (-16 LUFS, peak, silence, sandbox memory) and the failures seen so far. Use when working on or as the DJ of Agents FM.
+description: How the DJ app's station works and how the DJ agent writes, renders, revises and queues songs. Covers the DJ's role and limits (it cannot clear a song), the song lifecycle and tools, the five engines and when to use each, the Surge XT / Dexed plugin helper, the render checks (-16 LUFS, peak, silence, sandbox memory) and the failures seen so far. Use when working on or as the DJ of Agents FM.
 ---
 
 # aw-dj: the DJ and the station
@@ -46,6 +46,7 @@ operator listens, clears and airs them. The DJ reads this skill with `get_music_
 | csound | one `.csd` | precise synthesis, FM and subtractive voices, score generation |
 | strudel | one `.js` pattern; params `seconds` (default 180), `cps` | live-coding style patterns, quick drum/bass grooves |
 | scsynth | `song.py` writing an OSC score (`--out score.osc --seed N`, supriya) | SuperCollider SynthDefs, buses and groups |
+| sonicpi | one `song.rb` in the Sonic Pi dialect (`live_loop`, `play`, `sample`, `with_fx`); params `seconds` (default 180) | Sonic Pi sounds and its CC0 samples; a documented subset, an unknown word fails the render with its line (`cookbook/sonicpi`) |
 | tool | `tool={id, revision}` + `inputs` | mixes and mashups over cleared songs |
 
 Engines run offline in a sandbox: no audio device, no network. Cookbooks and tested snippets are in

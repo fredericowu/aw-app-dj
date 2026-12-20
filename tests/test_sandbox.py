@@ -122,7 +122,7 @@ def test_seed_list_matches_both_directory_and_library_forms(tmp_path):
     from dj import imageid
     songs = Path(__file__).resolve().parent.parent / "songs"
     sha = imageid.seed_sources(songs)
-    assert len(sha) == 8                                   # 4 seeds x (committed directory, library revision)
+    assert len(sha) == 10                                  # 5 seeds x (committed directory, library revision)
     lst = tmp_path / "s.json"
     lst.write_text(json.dumps({"sha256": sha}))
     assert sandbox.is_seed(library.dir_source_sha256(songs / "neon-rain"), lst)

@@ -21,7 +21,24 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl git xz-utils ffmpeg libpipewire-0.3-0t64 libatomic1 bubblewrap util-linux \
         csound fluidsynth libfluidsynth3 supercollider-server python3 python3-venv \
+        ruby sc3-plugins-server sonic-pi-samples \
  && rm -rf /var/lib/apt/lists/*
+
+# Sonic Pi's own compiled synth defs, for the sonicpi engine: ONLY usr/share/sonic-pi/synthdefs/compiled is taken
+# from the sonic-pi-server .deb (the package, its Erlang/JACK dependencies and its server are never installed).
+# Pinned by version and sha256; VERSION records both plus a hash of the extracted tree, and is in the fingerprint.
+ARG SONICPI_SERVER_VERSION=3.2.2~repack-8ubuntu3
+ARG SONICPI_SERVER_DEB_SHA256=56771d9e205f81220e63ed88d6f307db27111c510bbbbdc764211789152f9260
+RUN apt-get update && mkdir /tmp/sonicpi && cd /tmp/sonicpi \
+ && apt-get download "sonic-pi-server=${SONICPI_SERVER_VERSION}" \
+ && echo "${SONICPI_SERVER_DEB_SHA256}  sonic-pi-server_${SONICPI_SERVER_VERSION}_all.deb" | sha256sum -c - \
+ && dpkg-deb -x sonic-pi-server_*.deb x \
+ && mkdir -p /opt/dj/assets/sonicpi \
+ && cp -r x/usr/share/sonic-pi/synthdefs/compiled /opt/dj/assets/sonicpi/compiled \
+ && cp x/usr/share/doc/sonic-pi-server/copyright /opt/dj/assets/sonicpi/COPYRIGHT \
+ && echo "sonic-pi-server ${SONICPI_SERVER_VERSION} deb-sha256=${SONICPI_SERVER_DEB_SHA256} compiled-sha256=$(cd /opt/dj/assets/sonicpi/compiled && sha256sum * | sha256sum | cut -d' ' -f1) defs=$(ls /opt/dj/assets/sonicpi/compiled | wc -l)" > /opt/dj/assets/sonicpi/VERSION \
+ && cat /opt/dj/assets/sonicpi/VERSION \
+ && cd / && rm -rf /tmp/sonicpi /var/lib/apt/lists/*
 
 # Node 22 from the official tarball, sha256-verified.
 ARG NODE_VERSION=22.23.5
@@ -56,7 +73,7 @@ RUN mkdir -p /opt/dj/assets \
  && echo "${GUGS_SF2_SHA256}  /opt/dj/assets/GeneralUser-GS.sf2" | sha256sum -c - \
  && curl -fsSL -o /opt/dj/assets/GeneralUser-GS-LICENSE.txt "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/${GUGS_COMMIT}/documentation/LICENSE.txt" \
  && echo "${GUGS_LICENSE_SHA256}  /opt/dj/assets/GeneralUser-GS-LICENSE.txt" | sha256sum -c - \
- && dpkg-query -W -f='${Package} ${Version}\n' csound fluidsynth libfluidsynth3 supercollider-server ffmpeg libpipewire-0.3-0t64 bubblewrap > /opt/dj/assets/apt-versions.txt \
+ && dpkg-query -W -f='${Package} ${Version}\n' csound fluidsynth libfluidsynth3 supercollider-server ffmpeg libpipewire-0.3-0t64 bubblewrap ruby3.2 sc3-plugins-server sonic-pi-samples > /opt/dj/assets/apt-versions.txt \
  && node -v > /opt/dj/assets/node-version.txt
 
 # Only the VST3 instruments and selected factory patches survive this layer.
@@ -70,6 +87,7 @@ COPY dj/dj_synth.py /opt/venv/lib/python3.12/site-packages/dj_synth.py
 
 # Application code.
 COPY strudel-harness/render.mjs /app/strudel-harness/render.mjs
+COPY sonicpi-harness/render.rb /app/sonicpi-harness/render.rb
 COPY dj /app/dj
 COPY songs /app/songs
 COPY knowledge /app/knowledge
@@ -80,7 +98,7 @@ ENV PYTHONPATH=/app
 WORKDIR /app
 
 # Toolchain fingerprint: sha256 over apt versions, requirements, package-lock, node, the soundfont,
-# the Strudel harness, dj/engines.py and dj/checks.py. Its first 16 hex characters key the render
+# the Strudel and Sonic Pi harnesses, the Sonic Pi synth-def VERSION record, dj/engines.py and dj/checks.py. Its first 16 hex characters key the render
 # cache. image_digest is not knowable here (card 07 supplies DJ_IMAGE_DIGEST at runtime).
 ARG DJ_GIT_SHA=unknown
 RUN python -m dj.imageid --git-sha "${DJ_GIT_SHA}"

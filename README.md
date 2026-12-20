@@ -2,22 +2,24 @@
 
 DJ app for aw-workspace: a Tier-2 container app (`id: dj`).
 
-This release is the engine image: one image with four offline music engines and
-four seed songs. No mixer, DJ agent or streaming yet.
+This release is the engine image: one image with five offline music engines and
+five seed songs. No mixer, DJ agent or streaming yet.
 
 - **Engines**: Csound, Python (pretty_midi + FluidSynth + Pedalboard), Strudel
-  (Node, no browser), scsynth (supriya SynthDefs + an OSC score). No audio
+  (Node, no browser), scsynth (supriya SynthDefs + an OSC score), Sonic Pi (a Ruby harness for a documented subset of the Sonic Pi
+  language: virtual time, Sonic Pi's own compiled synth defs and CC0 samples, rendered by the same offline scsynth
+  stage; see `knowledge/cookbook/sonicpi.md`). No audio
   device, no network, no host packages.
 - **Render contract** (`dj/render.py`): `python -m dj.render <song_dir> <out_dir>`
   writes `<id>.wav` (44.1 kHz stereo 16-bit) and `<id>.render.json`; exit 0 on
   pass, 1 on engine error or failed check. Each engine is its own child process
   with a fixed minimal environment.
 - **Songs** (`songs/<id>/song.json` + source): Neon Rain (Csound, the reference)
-  and three originals: Dotted Lanterns (Python), Glass Tide (Strudel), Copper
-  Wire (scsynth). All 96 BPM, A minor, uncleared (clearance lives in the library, not the song).
+  and four originals: Dotted Lanterns (Python), Glass Tide (Strudel), Copper
+  Wire (scsynth), Amber Static (Sonic Pi). All 96 BPM, A minor, uncleared (clearance lives in the library, not the song).
 - **DJ default length** (`prompts/dj.md`): songs the DJ writes default to about three minutes (170-190 s, 150-200 s
   accepted) with a planned section arrangement and variety from recent songs; shorter only on request. The seed
-  songs stay at 60 s (Glass Tide pins `seconds: 60`); a new Strudel song created without a `seconds` param is stored with
+  songs stay at 60 s (Glass Tide pins `seconds: 60`); a new Strudel or Sonic Pi song created without a `seconds` param is stored with
   `seconds: 180` (existing revisions keep the 60 s render fallback).
 - **Checks** (`dj/checks.py`): 55-200 s (one to about three minutes), not silent, zero clipped samples, peak at
   or below -1 dBFS, integrated loudness -16 LUFS +/- 1 LU for every track.
@@ -42,7 +44,7 @@ four seed songs. No mixer, DJ agent or streaming yet.
 
 Every engine child process runs inside bubblewrap (`dj/sandbox.py`): new user, mount, PID, network, IPC
 and UTS namespaces, no `/proc`, no `/data`, an empty environment, a read-only root with only `/usr`, `/etc`,
-`/opt/venv`, the assets and the Strudel harness bound in, and one writable directory, the render scratch.
+`/opt/venv`, the assets and the Strudel and Sonic Pi harnesses bound in, and one writable directory, the render scratch.
 The song is copied into the scratch first, so an engine never sees the library. Limits: 720 s wall time,
 900 s CPU, 1 GB memory for the process tree (watchdog), 256 MB of output, 64 processes. A boot self-test
 (`GET /sandbox/check`, the "DJ sandbox" doctor entry) runs hostile canaries through the same path; if it
@@ -79,7 +81,7 @@ the image (`/app/knowledge`) and is read only through the DJ tool `get_music_ref
   with the URLs that were opened and the date checked).
 - `references/<style>.md`: tracks to study (what to listen for) and reading; `references/general.md`: theory, drum
   patterns, progressions, sound design, mixing and loudness. For learning technique only: songs stay original.
-- `cookbook/<engine>.md` (strudel, python, csound, scsynth): engine contract, recipes per topic (drums, bass, keys,
+- `cookbook/<engine>.md` (strudel, python, csound, scsynth, sonicpi): engine contract, recipes per topic (drums, bass, keys,
   leads, textures, fx, mix) and gotchas. Each topic points at `snippets/<engine>/<topic>.<ext>`, a complete program.
 - The prompt (`prompts/dj.md`) makes it an always-on step: pick the style, load its note and the engine cookbook,
   write the beat spec (BPM, swing, key, grid, bass, progression, bars per section) before the code.
@@ -97,7 +99,7 @@ the image (`/app/knowledge`) and is read only through the DJ tool `get_music_ref
   every dpkg, pip and npm package in the image. CI fails when the image holds a package without a row
   (`tools/ledger_emit.py` + `tools/ledger_check.py`). `NOTICE` carries the licensing summary.
 - Cleared for the private, workspace-authenticated station only. Broadcast rights for public rotation, and Frederico's
-  audition of the original POC mix, are a later milestone. The four seeds are verified by measurement, not by ears.
+  audition of the original POC mix, are a later milestone. The five seeds are verified by measurement, not by ears.
 - Source obligations: this public repository at the released tag holds everything needed to rebuild the image
   (`docker build -f container/Dockerfile .`); the UI footer links it; `strudel-harness/` carries its AGPL text.
 - The image starts and plays with `--network none` (CI runs first boot and the seed set that way).
@@ -126,7 +128,7 @@ you accept that, and audit the Library.
   2. the song is not deleted, it is not already cleared, and it was never revoked under the current fingerprint (a revoke records the
      fingerprint; a revoke from before this feature blocks auto-clear for good);
   3. it is in scope;
-  4. engine `python`, `csound`, `strudel` or `scsynth`: provenance kind `original` or a CC0 `licence` that the
+  4. engine `python`, `csound`, `strudel`, `scsynth` or `sonicpi`: provenance kind `original` or a CC0 `licence` that the
      author actually stated (`provenance.declared`, recorded by the DJ tools; a default is not a declaration), no
      `source_url`, and no known copyrighted title or artist (`KNOWN_WORKS`, whole words) in the title or metadata;
      engine `tool` (mixes, mashups): every pinned input revision is cleared right now. Any other engine: never.

@@ -15,17 +15,17 @@ from tests.conftest import IMAGE_ID, FakeRender, git
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_first_boot_imports_four_uncleared_seeds_then_renders_nothing(tmp_path):
+def test_first_boot_imports_five_uncleared_seeds_then_renders_nothing(tmp_path):
     fr = FakeRender()
     doc = firstboot.run(ROOT / "songs", tmp_path / "nobaked", tmp_path, Path("/x"), render_fn=fr, image_id=IMAGE_ID)
-    assert doc["state"] == "complete" and fr.calls == 4 and all(r["status"] == "ok" for r in doc["engines"])
+    assert doc["state"] == "complete" and fr.calls == 5 and all(r["status"] == "ok" for r in doc["engines"])
     lib = library.Library(tmp_path)
     assert lib.song_ids() == sorted(p.name for p in (ROOT / "songs").iterdir() if p.is_dir())
     for sid in lib.song_ids():
         assert lib.revisions(sid) == [1] and not lib.is_cleared(sid, 1)
     assert firstboot.check(tmp_path)["ok"]
     doc2 = firstboot.run(ROOT / "songs", tmp_path / "nobaked", tmp_path, Path("/x"), render_fn=fr, image_id=IMAGE_ID)
-    assert fr.calls == 4 and all(r["cache"] == "hit" for r in doc2["engines"])        # a warm cache renders nothing
+    assert fr.calls == 5 and all(r["cache"] == "hit" for r in doc2["engines"])        # a warm cache renders nothing
 
 
 def test_baked_master_only_for_an_unchanged_seed(tmp_path):
