@@ -173,8 +173,9 @@ class Station:
     def _next_item(self):
         """(source, queue_row_or_None, song_id, revision, wav_path, crossfade_s) or None. Two questions only.
 
-        The queue head wins when it is cleared now and cached. Revoked: dropped with a reason. Not cached:
-        a background render is asked for and rotation airs meanwhile; the item stays queued."""
+        The first queued row that is cleared now and cached wins, in queue order. Revoked: dropped with a reason.
+        Not cached: a background render is asked for and the next queued row is tried (the item stays queued and
+        airs once rendered); rotation airs only when no queued row is ready."""
         for row in self._queued():
             key = (row["song_id"], row["revision"])
             if self.lib.is_deleted(key[0]):         # delete refuses a queued song; this covers a race with it
@@ -189,7 +190,6 @@ class Station:
             if hit:
                 return ("queue", row, key[0], key[1], hit["path"], row["crossfade_s"])
             self._request_render(row)
-            break
         for key in self._fallback_order():
             if not self.lib.is_cleared(*key):
                 continue
@@ -564,9 +564,9 @@ class Station:
                     item = self._after_failed(item)
                     continue
                 if qrow is not None:                # the queue may have been reordered or edited while the audio loaded
-                    head = self._queued()[:1]
-                    if not head or head[0]["id"] != qrow["id"]:
-                        item = self._next_item()
+                    again = self._next_item()       # re-pick: the first cached queued row now, whatever moved or dropped meanwhile
+                    if again is None or again[1] is None or again[1]["id"] != qrow["id"]:
+                        item = again
                         continue
                 self._commit(source, qrow, sid, rev, pcm, xf)
             self.standby_reason = ""

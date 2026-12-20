@@ -7,7 +7,7 @@ the process died is marked failed on the next start, never left running. Cards 0
 submit/get/list_jobs in process; no HTTP route is added here.
 
 Autorender: every new song or revision is submitted here as requested_by "auto" right after it is written
-(auto_submit), and on boot backfill() queues the current revision of songs that have no render, at most
+(auto_submit), and on boot backfill() queues the current revision of songs that have no render (queued songs first, then rotation), at most
 BACKFILL_MAX per boot. Both skip a revision that already has a queued/running job, a valid cached render for
 this toolchain, or a failed job (a failure stays failed until someone presses Retry: autorender never loops).
 DJ_AUTORENDER=false (app setting `autorender`) turns both off; explicit Render clicks and DJ render calls still work.
@@ -159,6 +159,9 @@ class RenderJobs:
             rev = int(meta["current_revision"])
             if self._why_not(sid, rev) is None:
                 todo.append((sid, rev))
+        with self._lock:
+            waiting = {r["song_id"] for r in self._conn.execute("SELECT song_id FROM queue WHERE state='queued'")}
+        todo.sort(key=lambda k: 0 if k[0] in waiting else 1 if self.lib.in_rotation(k[0]) else 2)   # stable: queued songs, rotation, rest
         queued = []
         for s, r in todo[:limit]:
             job = self.submit(s, r, AUTO_BACKFILL, unless_failed=True)     # rechecked under the insert's lock
@@ -204,7 +207,9 @@ class RenderJobs:
 
     def _next(self):
         with self._lock:
-            r = self._conn.execute("SELECT * FROM render_jobs WHERE state='queued' ORDER BY id LIMIT 1").fetchone()
+            r = self._conn.execute("SELECT * FROM render_jobs WHERE state='queued' ORDER BY "
+                "(EXISTS (SELECT 1 FROM queue q WHERE q.state='queued' AND q.song_id=render_jobs.song_id "
+                "AND q.revision=render_jobs.revision)) DESC, (requested_by=?) ASC, id LIMIT 1", (AUTO_BACKFILL,)).fetchone()
             if r is None:
                 return None
             self._conn.execute("UPDATE render_jobs SET state='running', started_at=? WHERE id=?", (time.time(), r["id"]))

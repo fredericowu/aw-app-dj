@@ -190,3 +190,20 @@ def test_lineup_route(api):
     assert code == 201 and len(r["queued"]) == 1 and r["skipped"][0]["error"] == "not_cleared"
     assert call(base + "/queue/lineup", "POST", {"slug": "nope"})[0] == 404
     assert call(base + "/queue/lineup", "POST", {"slug": "Bad Slug"})[0] == 400
+
+
+def test_uncached_head_does_not_block_a_cached_row_behind_it(env):
+    lib, conn, rc = env
+    add(lib, rc, "a")
+    add(lib, rc, "h", render=False)                              # head: cleared, never rendered
+    add(lib, rc, "c")
+    st = new_station(lib, conn, rc)
+    st.enqueue("h", None, "end", 4, "user:u")
+    st.enqueue("c", None, "end", 4, "user:u")
+    run(st, 2)
+    assert st.entries[0]["song_id"] == "c" and st.entries[0]["source"] == "queue"
+    assert ("h", 1) in st._rendering                             # the head's render was still requested
+    assert conn.execute("SELECT state FROM queue WHERE song_id='h'").fetchone()["state"] == "queued"
+    rc.get_or_render("h", 1)                                     # what the worker does
+    run(st, 60)
+    assert "h" in [e["song_id"] for e in st.entries]             # and it airs once rendered

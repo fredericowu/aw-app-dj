@@ -191,3 +191,26 @@ def test_a_finished_render_only_rebuilds_the_selected_revisions_detail():
     body = js[js.index("function pollJobs()"):js.index("/* ---------- Library: music tools")]
     done = [ln for ln in body.splitlines() if '"done"' in ln and "failed" in ln][0]
     assert 'jobKey(S.sel.sid, S.sel.rev) === k' in done and 'dataset.key = ""' in done
+
+
+def test_queued_song_job_runs_before_older_and_backfill_jobs(lib, jobs):
+    for sid in ("a", "b", "c", "d"):
+        lib.create_song(song_json(sid), {"song.py": sid.encode()}, AUTHOR, PROV)
+    jobs.submit("a", 1, renderjobs.AUTO_BACKFILL)
+    jobs.submit("b", 1, "user:1")
+    jobs.submit("c", 1, renderjobs.AUTO_BACKFILL)
+    jobs.submit("d", 1, renderjobs.AUTO_BACKFILL)
+    jobs._conn.execute("INSERT INTO queue(song_id,revision,state,sort_key,crossfade_s,requested_by,created_at,updated_at) "
+                       "VALUES ('d',1,'queued',1,4,'user:1',0,0)")
+    order = [jobs.run_one(cache(lib))["song_id"] for _ in range(4)]
+    assert order == ["d", "b", "a", "c"]                         # queued song, then non-backfill, then backfill by id
+
+
+def test_backfill_orders_queued_songs_then_rotation_first(lib, jobs):
+    for sid in ("s0", "s1", "s2", "s3"):
+        lib.create_song(song_json(sid), {"song.py": sid.encode()}, AUTHOR, PROV)
+    lib.set_rotation("s0", False, "test")
+    jobs._conn.execute("INSERT INTO queue(song_id,revision,state,sort_key,crossfade_s,requested_by,created_at,updated_at) "
+                       "VALUES ('s3',1,'queued',1,4,'user:1',0,0)")
+    out = jobs.backfill(limit=10, log=lambda t: None)
+    assert [q["song_id"] for q in out["queued"]] == ["s3", "s1", "s2", "s0"]
