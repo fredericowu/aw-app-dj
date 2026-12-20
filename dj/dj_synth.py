@@ -3,6 +3,7 @@
 instrument("Dexed", program=0..31)         pick one of the 32 voices of the installed cartridge
 instrument("Surge XT", recipe="bass")      parameter-level sound design, see SURGE_RECIPES
 instrument("Surge XT", params={...})       any Surge parameter (scene A), applied after the recipe
+instrument("Grand Piano")                  a sampled real instrument, see SAMPLED (25 names). Same call shape.
 
 Param values: a string picks an enum entry exactly ("Sine", "LP 24 dB"). A number is snapped to the nearest
 entry of the parameter's own scale: times in ms, detune in cents, filter EG amount in semitones, cutoff in Hz,
@@ -13,7 +14,50 @@ import struct
 import sys
 from pathlib import Path
 
+from ctypes import c_int, c_void_p
+
+import numpy as np
 from pedalboard import load_plugin
+
+INSTRUMENT_DIR = Path("/usr/share/dj-instruments")
+# name -> (bank directory, file, GM bank, GM program, level trim). One preset per FreePats bank; the MuseScore
+# General entries are General MIDI programs of one shared .sf3. The trim lands a velocity-100 note near -12 dBFS
+# (median peak over the middle half of each bank's sounding range; tests/test_synth.py asserts the band).
+_MS = ("musescore-general", "musescore-general.sf3")
+SAMPLED = {
+    "Grand Piano": ("grand-piano", "grand-piano.sf2", 0, 0, 1.43),
+    "Upright Piano": ("upright-piano", "upright-piano.sf2", 0, 0, 1.15),
+    "Nylon Guitar": ("nylon-guitar", "nylon-guitar.sf2", 0, 0, 1.64),
+    "Steel Guitar": ("steel-guitar", "steel-guitar.sf2", 0, 0, 1.45),
+    "Electric Guitar Clean": ("electric-guitar-clean", "electric-guitar-clean.sf2", 0, 0, 1.62),
+    "Electric Guitar Jazz": ("electric-guitar-jazz", "electric-guitar-jazz.sf2", 0, 0, 1.62),
+    "Electric Bass": ("electric-bass", "electric-bass.sf2", 0, 0, 1.62),
+    "Tenor Sax": ("tenor-sax", "tenor-sax.sf2", 0, 0, 1.64),
+    "Clarinet": ("clarinet", "clarinet.sf2", 0, 0, 1.65),
+    "Drum Kit": ("drum-kit", "drum-kit.sf2", 0, 0, 1.28),
+    "Violin": (*_MS, 0, 40, 2.76),
+    "Viola": (*_MS, 0, 41, 2.96),
+    "Cello": (*_MS, 0, 42, 2.43),
+    "Contrabass": (*_MS, 0, 43, 3.6),
+    "Strings": (*_MS, 0, 49, 2.72),
+    "Pizzicato Strings": (*_MS, 0, 45, 3.42),
+    "Trumpet": (*_MS, 0, 56, 1.6),
+    "Trombone": (*_MS, 0, 57, 1.59),
+    "French Horn": (*_MS, 0, 60, 2.03),
+    "Brass Section": (*_MS, 0, 61, 2.06),
+    "Alto Sax": (*_MS, 0, 65, 2.39),
+    "Flute": (*_MS, 0, 73, 2.93),
+    "Oboe": (*_MS, 0, 68, 2.63),
+    "Bassoon": (*_MS, 0, 70, 2.72),
+    "Upright Bass": (*_MS, 0, 32, 1.66),
+}
+# MuldjordKit note map (read from the bank's own key ranges). Play these MIDI notes on "Drum Kit".
+DRUMS = {
+    "kick": 48, "kick_2": 49, "snare": 50, "snare_2": 51, "hat_closed": 52, "hat_open": 53,
+    "ride": 54, "ride_bell": 55, "ride_2": 56, "ride_2_bell": 57, "crash": 58, "crash_2": 59, "china": 60,
+    "tom_1": 61, "tom_2": 62, "tom_3": 63, "tom_floor": 64, "snare_soft": 65, "snare_soft_2": 66,
+}
+_CC_HONOURED = {1, 7, 11, 64, 120, 123}
 
 SURGE_PATCH_DIR = Path("/usr/share/surge-xt/patches_factory")
 # The patches install-synths.sh copies out of the pinned Surge package. Names include the factory category.
@@ -94,10 +138,99 @@ def _set(plugin, key, value):
     setattr(plugin, key, value)
 
 
+def _fluid():
+    import fluidsynth
+
+    return fluidsynth, fluidsynth._fl
+
+
+def _parse(event):
+    data = bytes(event.bytes()) if hasattr(event, "bytes") else bytes(event)
+    if not 2 <= len(data) <= 3:
+        raise ValueError(f"unsupported MIDI message {data!r}")
+    kind, channel = data[0] & 0xF0, data[0] & 0x0F
+    if kind in (0x80, 0x90) and len(data) == 3:
+        return ("off" if kind == 0x80 or data[2] == 0 else "on", data[1], data[2], channel)
+    if kind == 0xB0 and len(data) == 3 and data[1] in _CC_HONOURED:
+        return ("cc", data[1], data[2], channel)
+    if kind == 0xE0 and len(data) == 3:
+        return ("bend", (data[2] << 7) | data[1], 0, channel)
+    raise ValueError(f"unsupported MIDI message {data!r}: note on/off, CC 1/7/11/64/120/123 and pitch bend only")
+
+
+class _Sampled:
+    """Callable with the plugin call shape: stem = piano(events, duration=..., sample_rate=44100) -> float32 (2, n).
+
+    Holds no bank between calls: each call loads one soundfont, renders and frees it, so a song that uses
+    ten instruments never has more than one in memory."""
+
+    def __init__(self, name):
+        self.name = name
+        self.path = INSTRUMENT_DIR / SAMPLED[name][0] / SAMPLED[name][1]
+        if not self.path.is_file():
+            raise FileNotFoundError(f"{name}: bank {self.path} is not installed")
+
+    def __call__(self, events, duration, sample_rate=44100, **_ignored):
+        _, _, bank, program, trim = SAMPLED[self.name]
+        if not duration > 0:
+            raise ValueError("duration must be positive")
+        parsed = []
+        for index, (message, at) in enumerate(events):
+            if at < 0:
+                raise ValueError(f"negative event time {at!r}")
+            parsed.append((int(round(at * sample_rate)), index, _parse(message)))
+        parsed.sort(key=lambda e: (e[0], e[1]))
+        total = int(round(duration * sample_rate))
+        fluidsynth, lib = _fluid()
+        write = lib.fluid_synth_write_float
+        write.argtypes = [c_void_p, c_int, c_void_p, c_int, c_int, c_void_p, c_int, c_int]
+        out = np.zeros((2, total), dtype=np.float32)
+        synth = fluidsynth.Synth(gain=0.5, samplerate=sample_rate, **{
+            "synth.dynamic-sample-loading": 1, "synth.reverb.active": 0, "synth.chorus.active": 0,
+            "synth.polyphony": 256, "synth.midi-channels": 16, "synth.cpu-cores": 1})
+        try:
+            sfid = synth.sfload(str(self.path))
+            if sfid < 0:
+                raise RuntimeError(f"{self.name}: cannot load {self.path}")
+            # Every channel the events use gets the instrument, so channels keep independent volume, sustain and bend.
+            for channel in sorted({e[2][3] for e in parsed} | {0}):
+                if synth.program_select(channel, sfid, bank, program) != 0:
+                    raise RuntimeError(f"{self.name}: cannot select bank {bank}, program {program} from {self.path}")
+            pos = 0
+            for at, _, (kind, a, b, ch) in [*parsed, (total, 0, ("end", 0, 0, 0))]:
+                at = min(at, total)
+                if at > pos:
+                    left = np.zeros(at - pos, dtype=np.float32)
+                    right = np.zeros(at - pos, dtype=np.float32)
+                    write(synth.synth, at - pos, left.ctypes.data, 0, 1, right.ctypes.data, 0, 1)
+                    out[0, pos:at], out[1, pos:at] = left, right
+                    pos = at
+                if at >= total:
+                    break
+                if kind == "on":
+                    synth.noteon(ch, a, b)
+                elif kind == "off":
+                    synth.noteoff(ch, a)
+                elif kind == "cc":
+                    synth.cc(ch, a, b)
+                elif kind == "bend":
+                    fluidsynth.fluid_synth_pitch_bend(synth.synth, ch, a)
+        finally:
+            synth.delete()
+        out *= np.float32(trim)
+        return out
+
+
 def instrument(name, preset=None, sample_rate=44100, program=None, recipe=None, params=None):
     """Load a fresh instance. Surge patch names include the factory category."""
+    if name in SAMPLED or (isinstance(name, str) and name.casefold() in {n.casefold() for n in SAMPLED}):
+        if any(v is not None for v in (preset, program, recipe, params)):
+            raise ValueError(f"{name} takes no preset, program, recipe or params")
+        name = next(n for n in SAMPLED if n.casefold() == name.casefold())
+        print(f"dj_synth: {name}: sampled", file=sys.stderr)
+        return _Sampled(name)
     if name not in ("Surge XT", "Dexed"):
-        raise ValueError(name)
+        raise ValueError(f"unknown instrument {name!r}; choose from {sorted(SAMPLED) + ['Surge XT', 'Dexed']}")
     if name == "Dexed":
         if preset is not None or recipe or params:
             raise ValueError("Dexed takes program=0..31")

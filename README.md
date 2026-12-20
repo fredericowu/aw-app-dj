@@ -296,6 +296,17 @@ See `knowledge/cookbook/python.md` under **synths** for the isolated Python API.
 | [Surge XT 1.3.4](https://github.com/surge-synthesizer/releases-xt/releases/tag/1.3.4) | [GPLv3](https://github.com/surge-synthesizer/surge/tree/release_xt_1.3.4), /usr/share/doc/surge-xt/copyright | `a6e55064487f624147d515b9ae5fc79a568b69746675b2083abde628ca7bb151` |
 | [Dexed 1.1.1](https://github.com/asb2m10/dexed/releases/tag/v1.1.1) | [GPLv3](https://github.com/asb2m10/dexed/releases/download/v1.1.1/dexed-source-c314161.tar.gz), /usr/share/doc/dexed/copyright | `54127bb66a88e5dff23001d2c4141b47da233f71290b02be070e3f7326cb7ba6` |
 
+## Sampled real instruments
+
+`container/install-instruments.sh` (its own build stage, so p7zip never reaches the image) downloads eleven
+SoundFont banks, verifies every archive's SHA-256 and installs them under `/usr/share/dj-instruments` (about 0.5 GB
+unpacked; `/usr` is bound into every sandbox). `dj_synth.instrument("Grand Piano")` returns a callable with the plugin
+call shape and renders through the image's FluidSynth, one bank in memory at a time. 25 names: Grand Piano, Upright
+Piano, Nylon Guitar, Steel Guitar, Electric Guitar Clean, Electric Guitar Jazz, Electric Bass, Tenor Sax, Clarinet,
+Drum Kit, Violin, Viola, Cello, Contrabass, Strings, Pizzicato Strings, Trumpet, Trombone, French Horn, Brass Section,
+Alto Sax, Flute, Oboe, Bassoon, Upright Bass. Licences, URLs and checksums: `assets/ledger.json`; credits: `NOTICE`.
+The sound is sampled, not synthesised, but it is still a sound bank: see the cookbook for what stays synthetic.
+
 Vital Basic is excluded. Its [EULA](https://vital.audio/eula) does not grant blanket redistribution of the
 download and the [source licence notes](https://github.com/mtytel/vital#what-can-you-do-with-the-source)
 explicitly exclude redistribution of the free presets. Fetching the package during a build would still

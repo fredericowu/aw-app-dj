@@ -39,10 +39,22 @@ def test_skill_states_the_hard_rules():
         assert needle.lower() in t.lower(), needle
 
 
+def helper_names(source):
+    import re
+
+    block = source.split("SAMPLED = {", 1)[1].split("\n}\n", 1)[0]
+    names = re.findall(r'^    "([^"]+)": ', block, re.M)
+    assert len(names) == 25
+    return names
+
+
 def test_synth_section_is_not_stale():
     t = SKILL.read_text()
     assert "PR #39" not in t and "Dexed program 0 only" not in t
     helper = (ROOT / "dj" / "dj_synth.py").read_text()
     for name in ("bass", "pluck", "string_pad", "brass_lead", "soft_keys"):
         assert f'"{name}"' in helper and name in t
+    for name in helper_names(helper):
+        assert name in t, name
+        assert name in (ROOT / "knowledge" / "cookbook" / "python.md").read_text(), name
     assert "program=5" in t and "range(32)" in helper and "0-31" in t

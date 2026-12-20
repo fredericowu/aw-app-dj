@@ -86,6 +86,35 @@ stem = bass(events, duration=2.0, sample_rate=sr).T
 stem += 0.35 * keys(events, duration=2.0, sample_rate=sr).T
 ```
 
+**Sampled real instruments.** `instrument("Grand Piano")` (or any of the 25 names below) returns a callable with the
+same shape as a plugin: `stem = piano(events, duration=8.0, sample_rate=44100)` gives float32 (2, n). It is FluidSynth
+rendering real recorded samples (FreePats banks plus MuseScore General), not a VST. Names: Grand Piano, Upright Piano, Nylon Guitar, Steel Guitar, Electric Guitar Clean, Electric Guitar Jazz, Electric Bass, Tenor Sax, Clarinet, Drum Kit, Violin, Viola, Cello, Contrabass, Strings, Pizzicato Strings, Trumpet, Trombone, French Horn, Brass Section, Alto Sax, Flute, Oboe, Bassoon, Upright Bass.
+Each name takes no `preset`/`program`/`recipe`/`params`. Level is trimmed so a velocity-100 note peaks near -12 dBFS
+(measured band -15 to -8). Honoured MIDI: note on/off, CC 1/7/11/64 (and 120/123), pitch bend; anything else raises
+ValueError. Reverb and chorus are off.
+
+| name | sounding range (MIDI) | note |
+| --- | --- | --- |
+| Grand Piano, Upright Piano | 21-108 | CC64 pedal works; Upright is brighter and closer |
+| Nylon Guitar | 29-88 | single notes sound best |
+| Steel Guitar | 39-85 | |
+| Electric Guitar Clean, Electric Guitar Jazz | 35-86 | clean, no distortion |
+| Electric Bass | 26-45 | finger bass; silent above 45 |
+| Tenor Sax, Clarinet | 43-89, 45-91 | |
+| Violin, Viola, Cello, Contrabass, Strings, Pizzicato Strings | 21-108 (Viola to 96, Contrabass to 81) | |
+| Trumpet, Trombone, French Horn, Brass Section | 21-96 (Trumpet to 108) | |
+| Alto Sax, Flute, Oboe, Bassoon, Upright Bass | 21-87, 21-108, 21-96, 21-84, 21-108 | real instruments only play part of that range |
+| Drum Kit | 48-66 | `DRUMS`: kick 48, snare 50, hat_closed 52, hat_open 53, ride 54, crash 58, toms 61-64 |
+
+```python
+from dj_synth import instrument, DRUMS
+kit = instrument("Drum Kit")
+groove = kit([(bytes([153, DRUMS["kick"], 110]), 0.0), (bytes([153, DRUMS["hat_closed"], 80]), 0.25)], duration=2.0)
+```
+
+Still synthetic or weak: strummed chords (stagger note times by 10-30 ms yourself), fast repeated drum hits (no
+round-robin), exposed slow solo strings and brass (use them in a section), distorted guitar (add Pedalboard `Distortion`).
+
 **Dexed programs (0-31).** `instrument("Dexed", program=n)`. Names: 0 Say Again, 1 LAURIE, 2 Beatmehrdr, 3 PHAROH,
 4 Chroma 5, 5 Lavitar, 6 SloSwl, 7 OB Genviv, 8 SAW EM UP, 9 LFORez ++, 10 ENCOUNTERS, 11 Thunder 3, 12 EchoEcho 3,
 13 -ANALOG 1-, 14 P.ICE 25.1, 15 FLEXI 4, 16 ARP 2600, 17 Arp+BuzzRs, 18 TRW, 19 MIRIDOR 1, 20 DEVIL TACK,

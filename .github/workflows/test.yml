@@ -44,7 +44,7 @@ jobs:
           docker image inspect dj-image:ci --format 'image_bytes={{.Size}}' | tee -a build-time.txt
       - name: Headless factory synths
         run: |
-          docker run --rm -i --network none -e HOME=/tmp dj-image:ci sh -ec '
+          docker run --rm -i --network none -e HOME=/tmp -e DJ_REQUIRE_INSTRUMENTS=1 dj-image:ci sh -ec '
             test -d "/usr/lib/vst3/Surge XT.vst3"
             test -d /usr/lib/vst3/Dexed.vst3
             python -I -

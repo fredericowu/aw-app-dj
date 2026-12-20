@@ -30,3 +30,16 @@ licence text ships in the image at /opt/dj/assets/GeneralUser-GS-LICENSE.txt.
 The Linux image includes the Surge XT and Dexed VST3 instruments (GPLv3).
 See assets/ledger.json for versions, archive checksums, corresponding source
 and the location of each licence in the image.
+
+Sampled instruments
+-------------------
+The image also ships eleven SoundFont banks under /usr/share/dj-instruments (YDP Grand Piano, Upright Piano KW,
+Spanish Classical Guitar, FSS Steel-String Guitar, two FSBS electric guitars, Finger Bass YR, Tenor Saxophone,
+Clarinet and MuldjordKit from the FreePats project, plus MuseScore General). Their licence texts sit beside each
+bank in the image; versions, URLs, checksums and terms are in assets/ledger.json.
+
+Credits required by the licences:
+- Grand Piano: Yamaha Disklavier Pro samples by Zenph Studios, bank by roberto@zenvoid.org for FreePats (CC BY 3.0).
+- Drum Kit: Drum samples provided by DrumGizmo.org, MuldjordKit by Lars Muldjord (CC BY 4.0).
+- Steel Guitar: samples by FlameStudios, used under the FreePats GPL special exception.
+- MuseScore General (MIT): FluidR3 by Frank Wen, mono conversion by Michael Cowgill, adaptation by S. Christian Collins; the licence text ships beside the bank in the image.
