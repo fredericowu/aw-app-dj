@@ -532,11 +532,12 @@
 
   function playerHtml(d) {
     var rs = renderOf(d.summary), c = rs.checks || {};
-    if (!d.preview_available) {
+    if (!d.preview_available && !d.older_render) {
       return '<div class="fact"><strong class="' + (rs.state === "failed" ? "bad" : "warn") + '">' + esc(RENDER_LABEL[rs.state] || rs.state) + '</strong>' +
         '<p class="muted" id="render-state">' + esc(renderLine(rs)) + '</p></div><div class="zone" id="render-slot"></div>';
     }
-    return '<div class="player"><div class="wave" id="pv-wave" aria-hidden="true"></div><div class="row spread">' +
+    var older = !d.preview_available ? '<p class="muted" id="older-render">Rendered with an earlier toolchain. You can listen, but it needs a fresh render before it can be cleared or aired.</p>' : "";
+    return older + '<div class="player"><div class="wave" id="pv-wave" aria-hidden="true"></div><div class="row spread">' +
       '<button type="button" class="primary" id="pv-btn" data-action="preview">▶ Play sample</button><span class="time" id="pv-time"></span></div>' +
       '<input id="pv-seek" type="range" min="0" max="1" value="0" step="1" aria-label="Seek preview"></div>' +
       '<div class="facts">' + fact("Duration", fmt(c.duration_s)) + fact("Loudness", c.loudness_lufs == null ? null : Number(c.loudness_lufs).toFixed(1) + " LUFS") +
@@ -600,7 +601,7 @@
     var sm = d.summary, kk = S.sel.sid + "/" + S.sel.rev;
     var blocked = onStation(S.sel.sid);
     // rebuild only when something shown changed (polls run every 10 s); typing in the note survives a rebuild
-    var key = JSON.stringify([kk, S.section, sm, d.clearance, d.preview_available, S.msg, blocked, (songRow(S.sel.sid) || {}).revisions]);
+    var key = JSON.stringify([kk, S.section, sm, d.clearance, d.preview_available, d.older_render, S.msg, blocked, (songRow(S.sel.sid) || {}).revisions]);
     if (box.dataset.key === key) { updatePreview(); return; }
     var active = document.activeElement, focusId = active && box.contains(active) ? active.id : null, caret = focusId === "clr-note" ? active.selectionStart : null;
     var scroll = box.querySelector(".content") ? box.querySelector(".content").scrollTop : 0;

@@ -88,6 +88,31 @@ class RenderCache:
         report = json.loads((self.renders / row["path"] / f"{song_id}.render.json").read_text())
         return {"hit": True, "path": wav, "report": report}
 
+    def stale_lookup(self, song_id: str, revision: int) -> dict | None:
+        """PREVIEW ONLY: the newest cached render of this revision's current source under ANY toolchain fingerprint
+        (the audio is verified against its stored hash). Never use it for clearance, auto-clear or air: a render from
+        an older toolchain has not passed today's checks. Does not touch the LRU clock. None when nothing usable."""
+        try:
+            sha = libmod.dir_source_sha256(self.lib.revision_dir(song_id, revision))
+        except (libmod.LibraryError, OSError):
+            return None
+        rows = self.conn.execute("SELECT * FROM render_cache WHERE song_id=? AND revision=? AND source_sha256=? "
+                                 "ORDER BY created_at DESC", (song_id, int(revision), sha)).fetchall()
+        for row in rows:
+            wav = self.renders / row["path"] / f"{song_id}.wav"
+            if wav.is_file() and file_sha256(wav) == row["sha256"]:
+                return {"hit": True, "path": wav, "fingerprint": row["fingerprint"], "stale": row["fingerprint"] != self.fingerprint}
+        return None
+
+    def has_stale(self, song_id: str, revision: int) -> bool:
+        """Cheap index-only check (no hashing) that some render of the current source exists under another fingerprint."""
+        try:
+            sha = libmod.dir_source_sha256(self.lib.revision_dir(song_id, revision))
+        except (libmod.LibraryError, OSError):
+            return False
+        return self.conn.execute("SELECT 1 FROM render_cache WHERE song_id=? AND revision=? AND source_sha256=? AND fingerprint<>?",
+                                 (song_id, int(revision), sha, self.fingerprint)).fetchone() is not None
+
     def peek(self, song_id: str, revision: int) -> dict | None:
         """The index row for a revision's current source, without hashing the audio or touching the LRU clock
         (the library view polls this; lookup() is the integrity check). None when nothing is cached."""
