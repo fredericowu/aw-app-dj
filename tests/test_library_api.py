@@ -314,3 +314,19 @@ def test_revision_detail_reports_the_peak_of_the_cached_render(env):
     p.write_text(json.dumps(doc))
     d = json.loads(call(base + "/library/songs/a/revisions/1")[1])
     assert d["summary"]["render"]["checks"]["peak_dbfs"] == -3.0      # falls back to the cached render.json
+
+
+def test_preview_falls_back_to_an_older_toolchain_render_but_never_clears_on_it(env):
+    lib, rc, base = env
+    url = base + "/library/songs/a/revisions/1"
+    rc.get_or_render("a", 1)
+    rc.fingerprint = "f" * 16                                                     # a release changed the toolchain
+    assert rc.lookup("a", 1) is None and rc.peek("a", 1) is None                  # strict paths: no current render
+    d = json.loads(call(url)[1])
+    assert d["preview_available"] is False and d["older_render"] is True
+    code, body, h = call(url + "/preview")
+    assert code == 200 and len(body) == 4000 and h["X-Render-Older-Toolchain"] == "1"
+    code, _, _ = call(url + "/clear", "POST", {}, who())                          # clearance gate unchanged
+    assert code != 200 and not lib.is_cleared("a", 1)
+    assert call(base + "/library/songs/b/revisions/1/preview")[0] == 404          # never rendered: still 404
+    assert json.loads(call(base + "/library/songs/b/revisions/1")[1])["older_render"] is False

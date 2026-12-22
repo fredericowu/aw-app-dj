@@ -204,6 +204,8 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
                             "revision": lib.revision_info(sid, rev), "files": files_of(d),
                             "renders": lib.renders(sid, rev), "summary": summary,
                             "preview_available": cached is not None,
+                            # an older-toolchain render can be PLAYED but never counts for clearance or air
+                            "older_render": bool(cached is None and cache is not None and cache.has_stale(sid, rev)),
                             "clearance": [e for e in events if e["revision"] == rev]},
                       {"Cache-Control": "no-cache"})
 
@@ -214,6 +216,10 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         sid, rev, tail = got
         cache = rc()
         found = cache.lookup(sid, rev) if cache is not None else None
+        stale = False
+        if not found and cache is not None:     # preview only: fall back to the newest older-toolchain render
+            found = cache.stale_lookup(sid, rev)
+            stale = found is not None
         if not found or not found.get("path"):
             return req.send_json(404, {"error": "no cached render for this revision"})
         try:
@@ -223,6 +229,8 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         size = f.stat().st_size
         rng = previewmod.parse_range(req.h.headers.get("Range"), size)
         hdr = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=300"}
+        if stale:
+            hdr["X-Render-Older-Toolchain"] = "1"
         if rng == "bad":
             return req.send(416, b"", None, dict(hdr, **{"Content-Range": f"bytes */{size}"}))
         if rng is None:
