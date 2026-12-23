@@ -88,3 +88,14 @@ def test_result_player_never_plays_over_the_stream_or_a_preview():
     assert "RP.audio.pause(); var p = PV.audio.play();" in JS and "PV.audio.pause(); var p = RP.audio.play();" in JS
     play = JS[JS.index("function toggleResult"):JS.index("function openInLibrary")]
     assert "if (Player.wanted) { Player.stop();" in play                # a result never plays over the live stream
+
+
+def test_render_bar_counts_and_render_all_are_wired():
+    # Library shows rendered / not rendered / failed counts and a Render all missing/failed action (POST library/render-missing)
+    assert 'id="rb-counts"' in HTML and 'id="render-all"' in HTML and "Render all missing/failed" in HTML
+    assert 'api("library/render-missing", { method: "POST"' in JS and '$("render-all").addEventListener("click", renderAll)' in JS
+    assert "function whyShort(" in JS and '" (" + why + ")"' in JS            # the failure reason is on the status chip itself
+
+
+def test_a_failed_revision_with_an_older_render_still_offers_retry():
+    assert "older-render" in JS and JS.count('id="render-slot"') >= 2         # the render control is mounted in both layouts

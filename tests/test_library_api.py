@@ -22,6 +22,7 @@ FAKE_FFMPEG = "#!/bin/sh\nfor a; do last=$a; done\nhead -c 4000 /dev/zero > \"$l
 class Stub:
     def __init__(self, rc):
         self.rc = rc
+        self._db_path = rc.lib.data / "station.db"      # a real station has one: request threads get their own connection
 
 
 @pytest.fixture
@@ -244,6 +245,49 @@ def test_render_route_submits_a_job_and_reports_it(env):
     assert [j["id"] for j in json.loads(call(base + "/renders")[1])["jobs"]] == [job["id"]]
     assert call(base + "/renders/999")[0] == 404 and call(base + "/renders/x")[0] == 400
     assert call(base + "/library/songs/a/revisions/9/render", "POST", {})[0] == 404
+
+
+def test_render_missing_queues_every_unrendered_and_failed_revision(env):
+    lib, rc, base = env
+    code, body, _ = call(base + "/library/render-missing", "POST", {}, who("9"))
+    out = json.loads(body)
+    assert code == 201 and out["queued"] == 2 and {j["song_id"] for j in out["jobs"]} == {"a", "b"} and out["cap_warning"] is None
+    assert call(base + "/library/render-missing", "POST", {}, who("9"))[1] and json.loads(call(base + "/library/render-missing", "POST", {})[1])["queued"] == 0
+    bad = rendercache.RenderCache(rc.conn, lib, image_id=IMAGE_ID, render_fn=FakeRender(ok=False))
+    while rc.jobs.run_one(bad) is not None:
+        pass
+    again = json.loads(call(base + "/library/render-missing", "POST", {"retry_failed": True}, who("9"))[1])
+    assert again["queued"] == 2                                    # Render all missing/failed retries what failed
+    assert json.loads(call(base + "/library/render-missing", "POST", {"retry_failed": False})[1])["queued"] == 0
+
+
+def test_library_list_never_touches_the_stations_own_connection(env):
+    """GET /library/songs from request threads used the station's shared sqlite connection (sqlite3.InterfaceError, IndexError)."""
+    lib, rc, base = env
+    rc.get_or_render("a", 1)
+
+    class Boom:
+        def __getattr__(self, name):
+            raise AssertionError("the station's connection was used from a request thread")
+
+    rc.conn = Boom()
+    errors, stop = [], threading.Event()
+
+    def hammer():
+        while not stop.is_set():
+            code, body, _ = call(base + "/library/songs")
+            if code != 200:
+                errors.append((code, body[:200]))
+            elif not json.loads(body)["songs"][0]["revisions"][0]["rendered"]:
+                errors.append("a rendered revision showed as not rendered")
+
+    ts = [threading.Thread(target=hammer) for _ in range(4)]
+    [t.start() for t in ts]
+    for _ in range(20):
+        assert call(base + "/library/songs/a/revisions/1")[0] == 200
+    stop.set()
+    [t.join() for t in ts]
+    assert errors == []
 
 
 def test_failed_render_job_shows_its_reason(env):

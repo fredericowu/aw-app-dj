@@ -77,6 +77,13 @@
         </div>
         <div id="ac-msg" class="msg small"></div>
       </section>
+      <section class="box auto" id="render-bar" aria-label="Render status of the library">
+        <div class="row spread">
+          <span id="rb-counts" class="small" role="status" aria-live="polite">Loading renders…</span>
+          <button type="button" id="render-all" class="primary" title="Render every playable revision that has no render under this toolchain, and retry the failed ones">Render all missing/failed</button>
+        </div>
+        <div id="rb-msg" class="msg small" role="status"></div>
+      </section>
       <div class="split">
         <section class="box catalog" aria-label="Song list">
           <div class="listhead">

@@ -15,10 +15,12 @@ fingerprint it was made under, so auto-clear does not clear that revision again 
 from __future__ import annotations
 
 import json
+import threading
 
 from dj import autoclear
 from dj import library as libmod
 from dj import preview as previewmod
+from dj import rendercache, stationdb
 
 NOT_A_PERSON = ("", "unknown", "workspace-api-key")
 TEXT_LIMIT = 256 * 1024
@@ -88,10 +90,44 @@ def _auto_view(lib, rc, sid: str, rev: int, row: dict, cfg: dict) -> None:
     row["pending_manual"] = not v["eligible"]
 
 
+class _LockedCache:
+    """A RenderCache on a connection of its own for the HTTP threads, every call serialised. The station's connection belongs to
+    its step thread: using it from request threads at once raised sqlite3.InterfaceError / IndexError on GET /library/songs."""
+
+    def __init__(self, cache, base):
+        self._cache, self._base, self._lock = cache, base, threading.RLock()
+
+    def __getattr__(self, name):
+        if self._cache is not self._base:
+            self._cache.fingerprint = self._base.fingerprint      # one toolchain: the station's
+        attr = getattr(self._cache, name)
+        if not callable(attr):
+            return attr
+
+        def locked(*a, **kw):
+            with self._lock:
+                return attr(*a, **kw)
+        return locked
+
+
 def register(router, get_lib, get_station, get_jobs=None) -> None:
+    api_cache = {}
+
     def rc():
         st = get_station()
-        return st.rc if st is not None else None
+        if st is None:
+            return None
+        got = api_cache.get(id(st))
+        if got is None:
+            base, path = st.rc, getattr(st, "_db_path", None)
+            if path is None:
+                got = _LockedCache(base, base)             # a station without its own db path (offline drills): same connection, locked
+            else:
+                got = _LockedCache(rendercache.RenderCache(stationdb.open_db(path), base.lib, image_id=base.image_id,
+                                                           max_mb=base.max_bytes / 1048576, assets=base.assets, render_fn=base.render_fn), base)
+            api_cache.clear()
+            api_cache[id(st)] = got
+        return got
 
     def parse(req, tail: str = ""):
         """/library/songs/<id>/revisions/<n><tail> -> (sid, rev) or an error response already sent."""
@@ -277,6 +313,17 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
             return req.send_json(503, {"error": "render jobs not running"})
         req.send_json(201, jobs.submit(sid, rev, f"user:{req.identity}"))
 
+    def render_missing(req):
+        """POST /library/render-missing {retry_failed?: true}: queue every playable revision that has no render under this
+        toolchain (and, by default, every one whose last render failed). One serial worker renders them all."""
+        jobs = get_jobs() if get_jobs else None
+        if jobs is None:
+            return req.send_json(503, {"error": "render jobs not running"})
+        body = req.json() if req.method == "POST" else {}
+        retry = body.get("retry_failed", True) is not False if isinstance(body, dict) else True
+        out = jobs.render_missing(f"user:{req.identity}", retry_failed=retry, log=lambda t: None, explicit=True)
+        req.send_json(201, {"enabled": out["enabled"], "queued": len(out["queued"]), "jobs": out["queued"], "cap_warning": out["cap_warning"]})
+
     def auto_clear(req):
         """GET: the switch, its change history and the pending-for-manual count. POST {enabled, scope, note}: change it.
         Both need a signed-in person: an API key, a missing identity or an agent gets 403, like Clear."""
@@ -375,6 +422,7 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         req.send_json(404, {"error": "not found"})
 
     router.add("GET", "/library/songs", songs)
+    router.add("POST", "/library/render-missing", render_missing)
     router.add(("GET", "POST"), "/library/auto-clear", auto_clear)
     router.add(("GET", "HEAD"), "/library/songs/", get, prefix=True)
     router.add("POST", "/library/songs/", post, prefix=True)

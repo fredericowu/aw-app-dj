@@ -23,7 +23,7 @@ from dj import library as libmod
 from dj import render as render_mod
 
 DEFAULT_IMAGE_ID = Path("/opt/dj/assets/image-id.json")
-DEFAULT_MAX_MB = 2048
+DEFAULT_MAX_MB = 4096      # ~85 playable revisions at ~20 MB each is about 1.7 GB; 2048 left no room for revisions kept for air
 
 
 def load_image_id(path: Path = DEFAULT_IMAGE_ID) -> dict:
