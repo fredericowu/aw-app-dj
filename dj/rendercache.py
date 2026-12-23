@@ -189,7 +189,7 @@ class RenderCache:
                 "rendered_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "run": None,
                 "requested_by": requested_by, "sandboxed": report.get("sandboxed"),
                 "wall_time_s": report.get("wall_time_s")})
-            self.evict()
+            self.evict(keep=(song_id, int(revision), sha))
             return {"hit": False, "path": wav, "report": report}
 
     # -- eviction ------------------------------------------------------------
@@ -201,17 +201,23 @@ class RenderCache:
     def total_bytes(self) -> int:
         return self.conn.execute("SELECT COALESCE(SUM(size_bytes),0) FROM render_cache").fetchone()[0]
 
-    def evict(self) -> int:
-        """Evict least recently used unpinned rows until the total is under the cap. Rows from an
-        older toolchain fingerprint go first. Returns the number of rows removed."""
+    def evict(self, keep: tuple | None = None) -> int:
+        """Evict until the total is under the cap. Unpinned rows from an older toolchain fingerprint always go. Over
+        the cap, rows from an older fingerprint go next whether pinned or not (a pin only protects a render the
+        station can air, which is the current toolchain's), then the least recently used unpinned current rows.
+        `keep` = (song, revision, source_sha256) is the render that was just stored: never evicted by its own
+        call (it is not pinned until the station's next refresh, and would otherwise be the only candidate).
+        Returns the number of rows removed."""
         removed = 0
         for row in self.conn.execute("SELECT * FROM render_cache WHERE pinned=0 AND fingerprint<>?", (self.fingerprint,)).fetchall():
             self._drop(row)
             removed += 1
         while self.total_bytes() > self.max_bytes:
-            row = self.conn.execute("SELECT * FROM render_cache WHERE pinned=0 ORDER BY last_used_at ASC LIMIT 1").fetchone()
+            rows = self.conn.execute("SELECT * FROM render_cache WHERE fingerprint<>? ORDER BY last_used_at ASC", (self.fingerprint,)).fetchall()
+            rows += self.conn.execute("SELECT * FROM render_cache WHERE pinned=0 AND fingerprint=? ORDER BY last_used_at ASC", (self.fingerprint,)).fetchall()
+            row = next((r for r in rows if keep is None or (r["song_id"], r["revision"], r["source_sha256"]) != tuple(keep)), None)
             if row is None:
-                break      # only pinned rows left: the cap is soft for them
+                break      # only pinned current rows (and the fresh one) left: the cap is soft for them
             self._drop(row)
             removed += 1
         return removed
