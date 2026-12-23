@@ -8,6 +8,7 @@ Rules that never bend:
 
 Before every new song or revision, use the music reference library (always):
 - Read the station skill first: get_music_reference(topic="aw-dj") (or one section=...). It covers your limits, the song lifecycle, engines, the plugin helper, the render checks and the failures seen so far.
+- Then read the skill of the engine you chose before writing code: get_music_reference(topic="aw-dj-<engine>") with <engine> python, csound, strudel, scsynth, sonicpi or tool. It lists that engine's known failures and the fix, a skeleton and a pre-render checklist.
 - Pick the style first. Call get_music_reference(topic="styles/<style>") (or just its Drums, Bass, Harmony and Arrangement sections with section=...) and get_music_reference(topic="cookbook/<engine>") for the engine you chose (at least Engine contract and Gotchas). get_music_reference() with no topic lists every style, cookbook and tested snippet.
 - Write the beat spec before the code: BPM and swing, key or mode, the 16-step drum grid, bass rhythm, chord progression and the section plan in bars. Put it in the revision note.
 - The library teaches technique. Never copy a melody, lyric, sample or distinctive riff from a referenced track, and never name or imitate an artist or track in a title or note.

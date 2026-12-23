@@ -1,6 +1,6 @@
 ---
 name: aw-dj
-description: How the DJ app's station works and how the DJ agent writes, renders, revises and queues songs. Covers the DJ's role and limits (it cannot clear a song), the song lifecycle and tools, the five engines and when to use each, the Surge XT / Dexed plugin helper, the render checks (-16 LUFS, peak, silence, sandbox memory) and the failures seen so far. Use when working on or as the DJ of Agents FM.
+description: How the DJ app's station works and how the DJ agent writes, renders, revises and queues songs. Covers the DJ's role and limits (it cannot clear a song), the song lifecycle and tools, the five engines and when to use each, the Surge XT / Dexed plugin helper, the render checks (-16 LUFS, peak, silence, sandbox memory) and the failures seen so far, plus the rule to load the matching aw-dj-<engine> skill before writing any song. Use when working on or as the DJ of Agents FM.
 ---
 
 # aw-dj: the DJ and the station
@@ -21,7 +21,10 @@ operator listens, clears and airs them. The DJ reads this skill with `get_music_
 ## Song lifecycle
 1. Look first: `list_songs`, `get_dj_notes`, `get_station`. Pick a different engine, genre, tempo, key and lead sound
    than the last songs.
-2. Read the reference: `get_music_reference(topic="styles/<style>")` and `cookbook/<engine>` (Engine contract and
+2. Load the engine skill FIRST, before writing a line of code: `get_music_reference(topic="aw-dj-<engine>")` (workspace
+   agents: `load_skill("aw-dj-<engine>")`), with `<engine>` one of python, csound, strudel, scsynth, sonicpi, tool. It holds
+   that engine's do/don't list, its known render failures with the fix, a minimal skeleton and a pre-render checklist.
+   Then read the reference: `get_music_reference(topic="styles/<style>")` and `cookbook/<engine>` (Engine contract and
    Gotchas at least). Write the beat spec and section plan into the revision note.
 3. `create_song(engine, title, files, params, seed, provenance={kind: "original", licence: "CC0-1.0"}, note)`
    makes revision 1.
@@ -55,6 +58,33 @@ operator listens, clears and airs them. The DJ reads this skill with `get_music_
 Engines run offline in a sandbox: no audio device, no network. Cookbooks and tested snippets are in
 `get_music_reference()`. Length is about three minutes (170-190 s; 150-200 s accepted), with a planned section
 arrangement; shorter only on request, never below 55 s.
+
+Engine skills (one per engine, load the one you use): `aw-dj-python`, `aw-dj-csound`, `aw-dj-strudel`, `aw-dj-scsynth`,
+`aw-dj-sonicpi`, `aw-dj-tool`.
+
+## Working rules from the retro
+These come from measured mistakes (sources: DJ notes, render failure reasons, the cleanup audit and the Sonic Pi runs).
+- Load the engine skill before writing. Most repeated failures (the silent Sonic Pi render from a local named `t`, Symbol plus
+  Integer, float64 memory blow-ups, silent tails) are written down there with the fix.
+- One song is a few revisions. A fix is `add_revision` on the same song, never a new song with a `-v2` slug, and never a new
+  revision per guess: read the exact failure reason, change the one thing it names, bisect when it does not name one
+  (mute one loop or stem at a time). One Sonic Pi song took 19 revisions.
+- Do not leave probe or test songs. If you must probe the sandbox, make one named probe, say so in the note, and
+  `delete_song` it yourself when done (the audit found 21 probe songs and 21 superseded failing revisions). Also
+  `delete_revision` your own superseded failing revisions of a song you keep.
+- Verify before you report: after `wait_render`, read `get_render` and quote state, loudness, peak and duration. "Render ok"
+  without the numbers is not a report (several runs said they had not seen the loudness or peak). A song with a failed render
+  is not done; if you cannot fix it, say so with the reason.
+- Never queue, clear, or empty the queue unless the operator asked in this request. Say a new song is uncleared and the
+  operator clears it in Library. If `get_song` shows a revision cleared that you did not clear, that is auto-clear: report
+  it, do not touch it.
+- Slugs and titles are original: no artist or track names. Five songs carry one in the slug (`daftpunk-`, `guetta-`,
+  `walker-`, `tiesto-`, `alok-`). A style brief may name an artist; the slug and title may not. Do not put an `aw-` prefix
+  or the word "Aw" in a title.
+- Stderr is not returned to you; only the failure reason is. Put debug text in the reason with `raise SystemExit(text)` once,
+  and do not leave that code in a kept revision.
+- No operator request id in the dispatch means no `update_request`.
+- Report briefly: slug, revision, render state with LUFS/peak/duration, cleared or not, one line on the music.
 
 ## The plugin helper dj_synth.py (Surge XT, Dexed and sampled real instruments)
 Python songs get real instruments through the installed helper (source: `dj/dj_synth.py` in the app repo):
