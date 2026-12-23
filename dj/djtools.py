@@ -156,7 +156,8 @@ class DjTools:
         if cleared and not force:
             return {"error": "cleared", "cleared_revisions": cleared,
                     "message": "that song has cleared revisions an operator approved for air; pass force=true to delete it anyway"}
-        code, body = self.station.delete_song(song_id, caller.tag, note[:500])
+        note = ("forced over clearance: " + note) if cleared else note
+        code, body = self.station.delete_song(song_id, caller.tag, note[:500], forced=bool(cleared))
         return body if code == 200 else {**body, "status": code}
 
     def delete_revision(self, caller: Caller, song_id: str, revision: int, force: bool = False, note: str = "") -> dict:
@@ -167,12 +168,17 @@ class DjTools:
             return {"error": "station_not_running"}
         if self.lib.meta(song_id) is None:
             return {"error": "no_such_song"}
-        rev = int(revision)
+        try:
+            rev = int(revision)
+        except (TypeError, ValueError):
+            return {"error": "no_such_revision"}
         if rev not in self.lib.revisions(song_id):
             return {"error": "no_such_revision"}
-        if self.lib.is_cleared(song_id, rev) and not force:
+        cleared = self.lib.is_cleared(song_id, rev)
+        if cleared and not force:
             return {"error": "cleared", "message": "that revision is cleared for air; pass force=true to delete it anyway"}
-        code, body = self.station.delete_revision(song_id, rev, caller.tag, note[:500])
+        note = ("forced over clearance: " + note) if cleared else note
+        code, body = self.station.delete_revision(song_id, rev, caller.tag, note[:500], forced=cleared)
         return body if code == 200 else {**body, "status": code}
 
     def get_song(self, caller: Caller, song_id: str, revision: int | None = None, include_deleted: bool = False) -> dict:

@@ -425,7 +425,7 @@ class Station:
             return "it is in the queue (item %s): remove it from the queue first" % ", ".join("#%d" % r["id"] for r in rows)
         return None
 
-    def delete_song(self, song_id: str, by: str, note: str = "") -> tuple[int, dict]:
+    def delete_song(self, song_id: str, by: str, note: str = "", forced: bool = False) -> tuple[int, dict]:
         """Soft delete, refused with 409 while the song is queued or on air (it is never pulled off the queue
         or off air behind the operator's back). Under api_lock, so no enqueue can slip in between."""
         with self.api_lock:
@@ -440,11 +440,11 @@ class Station:
             c = self._api()
             stationdb.index_deleted(c, song_id, meta)
             c.execute("INSERT INTO activity(at,kind,song_id,detail) VALUES (?,?,?,?)",
-                      (time.time(), "song_deleted", song_id, json.dumps({"by": by}, sort_keys=True)))
+                      (time.time(), "song_deleted", song_id, json.dumps({"by": by, **({"forced": True} if forced else {})}, sort_keys=True)))
         self._next_refresh = 0.0                    # out of rotation and unpinned on the next step
         return 200, {"song_id": song_id, "deleted_at": meta["deleted_at"], "deleted_by": meta["deleted_by"]}
 
-    def delete_revision(self, song_id: str, revision: int, by: str, note: str = "") -> tuple[int, dict]:
+    def delete_revision(self, song_id: str, revision: int, by: str, note: str = "", forced: bool = False) -> tuple[int, dict]:
         """Soft delete of one revision, refused with 409 while that revision is queued or on air, or is the song's last one."""
         with self.api_lock:
             if self.lib.meta(song_id) is None:
@@ -465,7 +465,8 @@ class Station:
             c = self._api()
             stationdb.index_deleted(c, song_id, meta)
             c.execute("INSERT INTO activity(at,kind,song_id,revision,detail) VALUES (?,?,?,?,?)",
-                      (time.time(), "revision_deleted", song_id, revision, json.dumps({"by": by}, sort_keys=True)))
+                      (time.time(), "revision_deleted", song_id, revision, json.dumps({"by": by, **({"forced": True} if forced else {})}, sort_keys=True)))
+            c.execute("DELETE FROM revisions WHERE song_id=? AND revision=?", (song_id, revision))
         self._next_refresh = 0.0
         return 200, {"song_id": song_id, "revision": revision, "deleted": True, "current_revision": meta["current_revision"]}
 

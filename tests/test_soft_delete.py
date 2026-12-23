@@ -384,6 +384,7 @@ def test_delete_revision_hides_it_everywhere_but_keeps_files_and_clearance(env):
     assert lib.meta("a")["current_revision"] == 1 and lib.meta("a")["deleted_revisions"]["2"]["by"] == "user:7"
     assert sorted(p.relative_to(lib.song_dir("a")).as_posix() for p in lib.song_dir("a").rglob("*") if p.is_file()) == files
     assert conn.execute("SELECT current_revision FROM songs WHERE id='a'").fetchone()[0] == 1
+    assert conn.execute("SELECT revision FROM revisions WHERE song_id='a'").fetchall()[0][0] == 1 and conn.execute("SELECT count(*) FROM revisions WHERE song_id='a'").fetchone()[0] == 1
     assert any(e["kind"] == "revision_deleted" and e["revision"] == 2 for e in st.activity_since(0))
     assert st.delete_revision("a", 2, "user:7")[0] == 409 and st.delete_revision("a", 9, "user:7")[0] == 404
     assert lib.add_revision("a", song_json("a"), {"song.py": b"v3"}, AUTHOR, PROV)["revision"] == 3   # numbers never reused
@@ -438,6 +439,9 @@ def test_dj_delete_tools_refuse_cleared_unless_force_and_never_queued(env):
     assert out["status"] == 409 and out["error"] == "in_use" and not lib.is_deleted("c")
     st.remove(qid)
     assert t.delete_song(c, "a", force=True)["deleted_by"] == "dj:r9" and lib.is_deleted("a")
+    assert lib.meta("a")["deletion_log"][-1]["note"].startswith("forced over clearance")
+    assert any(e["kind"] == "song_deleted" and e["detail"].get("forced") for e in st.activity_since(0))
+    assert t.delete_revision(c, "b", "latest")["error"] == "no_such_revision" and t.delete_revision(c, "b", None)["error"] == "no_such_revision"
     assert t.delete_song(c, "a", force=True)["status"] == 409
     assert t.delete_song(c, "nope")["error"] == "no_such_song"
     assert [s["id"] for s in t.list_songs(c)["songs"]] == ["b", "c"]
