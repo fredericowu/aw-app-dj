@@ -104,6 +104,36 @@
         "id": "aw-dj",
         "path": "skills/aw-dj/SKILL.md",
         "description": "How the DJ app's station works and how the DJ agent writes, renders, revises and queues songs: its limits, engines, plugin helper, render checks and common failures."
+      },
+      {
+        "id": "aw-dj-python",
+        "path": "skills/aw-dj-python/SKILL.md",
+        "description": "Do and don't for python songs (numpy, pretty_midi, Surge XT, Dexed, sampled instruments): known render failures with the fix, a minimal skeleton and a pre-render checklist. Load before writing any python song."
+      },
+      {
+        "id": "aw-dj-csound",
+        "path": "skills/aw-dj-csound/SKILL.md",
+        "description": "Do and don't for csound .csd songs: known render failures with the fix, a minimal skeleton and a pre-render checklist. Load before writing any csound song."
+      },
+      {
+        "id": "aw-dj-strudel",
+        "path": "skills/aw-dj-strudel/SKILL.md",
+        "description": "Do and don't for strudel pattern songs: known render failures with the fix, a minimal skeleton and a pre-render checklist. Load before writing any strudel song."
+      },
+      {
+        "id": "aw-dj-scsynth",
+        "path": "skills/aw-dj-scsynth/SKILL.md",
+        "description": "Do and don't for scsynth offline-score songs (supriya): known render failures with the fix, a minimal skeleton and a pre-render checklist. Load before writing any scsynth song."
+      },
+      {
+        "id": "aw-dj-sonicpi",
+        "path": "skills/aw-dj-sonicpi/SKILL.md",
+        "description": "Do and don't for Sonic Pi dialect songs: known render failures with the fix, a minimal skeleton and a pre-render checklist. Load before writing any sonicpi song."
+      },
+      {
+        "id": "aw-dj-tool",
+        "path": "skills/aw-dj-tool/SKILL.md",
+        "description": "Do and don't for tools and tool songs (mashups and effects over cleared songs): known render failures with the fix, a minimal skeleton and a pre-render checklist. Load before writing any tool song."
       }
     ],
     "doctor": [

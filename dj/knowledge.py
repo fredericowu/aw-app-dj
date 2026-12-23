@@ -15,6 +15,8 @@ ROOT = Path(os.environ.get("DJ_KNOWLEDGE_DIR") or Path(__file__).resolve().paren
 # access) reads the same text through get_music_reference(topic="aw-dj").
 SKILL = Path(os.environ.get("DJ_SKILL_FILE") or Path(__file__).resolve().parent.parent / "skills" / "aw-dj" / "SKILL.md")
 SKILL_TOPICS = ("aw-dj", "skill", "skills/aw-dj")
+# One engine skill per engine, skills/aw-dj-<engine>/SKILL.md, read as topic "aw-dj-<engine>".
+ENGINES = ("python", "csound", "strudel", "scsynth", "sonicpi", "tool")
 SUFFIXES = (".md", ".js", ".py", ".csd")
 _TOPIC = re.compile(r"^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9.-]*){0,2}$")
 
@@ -23,10 +25,19 @@ class KnowledgeError(ValueError):
     pass
 
 
+def engine_skill(topic: str) -> Path | None:
+    """skills/aw-dj-<engine>/SKILL.md for a topic like "aw-dj-sonicpi", else None."""
+    if topic.startswith("aw-dj-") and topic[6:] in ENGINES:
+        p = SKILL.parent.parent / topic / "SKILL.md"
+        return p if p.is_file() else None
+    return None
+
+
 def topics(root: Path | None = None) -> list[str]:
     """Every readable topic, as the path to pass back (notes without .md)."""
     root = root or ROOT
     out = ["aw-dj"] if SKILL.is_file() else []
+    out += [f"aw-dj-{e}" for e in ENGINES if engine_skill(f"aw-dj-{e}")]
     for p in sorted(root.rglob("*")):
         if p.is_file() and p.suffix in SUFFIXES:
             rel = p.relative_to(root).as_posix()
@@ -39,6 +50,8 @@ def resolve(topic: str | None, root: Path | None = None) -> Path:
     t = (topic or "index").strip().strip("/").lower()
     if t in SKILL_TOPICS and SKILL.is_file():
         return SKILL
+    if engine_skill(t):
+        return engine_skill(t)
     if t in ("index", "index.md"):
         t = "INDEX.md"
     elif len(t) > 120 or not _TOPIC.match(t) or ".." in t:
@@ -75,7 +88,12 @@ def read(topic: str | None = None, section: str | None = None, root: Path | None
     except FileNotFoundError:
         return {"error": "no_such_topic", "message": f"no reference named {topic!r}; see topics", "topics": topics(root)}
     text = p.read_text()
-    rel = "aw-dj.md" if p == SKILL else p.relative_to(Path(root).resolve()).as_posix()
+    if p == SKILL:
+        rel = "aw-dj.md"
+    elif p.name == "SKILL.md" and p.parent.name.startswith("aw-dj-"):
+        rel = p.parent.name + ".md"
+    else:
+        rel = p.relative_to(Path(root).resolve()).as_posix()
     out = {"topic": rel[:-3] if rel.endswith(".md") else rel, "sections": sections(text) if p.suffix == ".md" else []}
     if section:
         s = section_text(text, section)

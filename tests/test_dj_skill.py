@@ -58,3 +58,39 @@ def test_synth_section_is_not_stale():
         assert name in t, name
         assert name in (ROOT / "knowledge" / "cookbook" / "python.md").read_text(), name
     assert "program=5" in t and "range(32)" in helper and "0-31" in t
+
+
+ENGINE_SKILLS = ("python", "csound", "strudel", "scsynth", "sonicpi", "tool")
+
+
+def test_every_engine_has_a_contributed_skill():
+    m = json.loads((ROOT / "aw-app.json").read_text())
+    s = {x["id"]: x for x in m["contributes"]["skills"]}
+    for e in ENGINE_SKILLS:
+        path = ROOT / "skills" / f"aw-dj-{e}" / "SKILL.md"
+        assert s[f"aw-dj-{e}"]["path"] == f"skills/aw-dj-{e}/SKILL.md" and path.is_file(), e
+        text = path.read_text()
+        assert text.startswith(f"---\nname: aw-dj-{e}\ndescription: "), e
+        for section in ("## Do", "## Don't", "## Pre-render checklist"):
+            assert section in text, (e, section)
+        assert len(text.splitlines()) <= 120, e
+
+
+def test_the_dj_can_read_each_engine_skill_and_aw_dj_points_at_them():
+    tools = DjTools(None, None, None, None)
+    for e in ENGINE_SKILLS:
+        r = tools.get_music_reference(Caller(), f"aw-dj-{e}")
+        assert r["topic"] == f"aw-dj-{e}" and "Pre-render checklist" in r["sections"], e
+        assert f"aw-dj-{e}" in knowledge.topics()
+    main = SKILL.read_text()
+    assert "FIRST" in main and 'get_music_reference(topic="aw-dj-<engine>")' in main
+    for e in ENGINE_SKILLS:
+        assert f"`aw-dj-{e}`" in main, e
+    assert "aw-dj-<engine>" in (ROOT / "prompts/dj.md").read_text()
+    assert "no_such_topic" == tools.get_music_reference(Caller(), "aw-dj-cobol").get("error")
+
+
+def test_sonicpi_skill_keeps_the_measured_traps():
+    t = (ROOT / "skills" / "aw-dj-sonicpi" / "SKILL.md").read_text()
+    for needle in (":prophet", "note(:c4) + 12", "use_synth :bnoise", "sync", "Bisect"):
+        assert needle in t, needle
