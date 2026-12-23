@@ -128,7 +128,7 @@ if __name__ == "__main__":
                                           assets=STATE["station"].rc.assets)
     autoclear.attach(STATE["jobs"], STATE["lib"], log=lambda t: print(t, flush=True))   # off unless the operator turned it on
     STATE["jobs"].start()
-    # Autorender backfill: current revisions with no render, capped per boot (renderjobs.BACKFILL_MAX).
+    # Autorender backfill: current revisions with no render, all of them, serially.
     threading.Thread(target=lambda: STATE["jobs"].backfill(log=lambda t: print(t, flush=True)), daemon=True).start()
     # The DJ agent: requests and chat are rows, one dispatcher sends them to the agent; its tools are served on
     # port 8081, which the edge proxy (8080 only) never forwards.

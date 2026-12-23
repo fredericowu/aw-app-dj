@@ -192,14 +192,14 @@
       },
       "render_cache_max_mb": {
         "type": "integer",
-        "default": 2048,
+        "default": 4096,
         "minimum": 64,
-        "description": "Cap of the regenerable render cache, in MB."
+        "description": "Cap of the regenerable render cache, in MB. The whole library (about 85 playable revisions at roughly 20 MB each) needs about 1.7 GB; the backfill logs the numbers when it cannot fit."
       },
       "autorender": {
         "type": "boolean",
         "default": true,
-        "description": "Render every new song and revision automatically (as requested_by auto), and on start queue up to 10 current revisions that have no render. A failed render is never retried automatically. Off: renders start only from the Render button or the DJ's render tool."
+        "description": "Render every new song and revision automatically (as requested_by auto), and on start queue every playable revision that has no render under the current toolchain (a revision whose last render failed is tried once more per boot). A failed render is otherwise never retried automatically; the panel has Retry render and Render all missing. Off: renders start only from the Render button or the DJ's render tool."
       },
       "agents_platform_base": {
         "type": "string",

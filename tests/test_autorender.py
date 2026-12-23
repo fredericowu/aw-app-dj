@@ -88,7 +88,7 @@ def test_toggle_off_submits_nothing_but_a_click_still_renders(made, jobs, tools,
         assert renderjobs.autorender_enabled() is False
     r = tools.create_song(CALLER, "python", "Quiet", {"song.py": "1"})
     assert r["render"] == {"submitted": False, "skipped": "autorender is off"} and "render(song_id, revision)" in r["next"]
-    assert jobs.backfill() == {"enabled": False, "queued": [], "deferred": []} and rows(jobs) == []
+    assert jobs.backfill() == {"enabled": False, "queued": [], "cap_warning": None} and rows(jobs) == []
     assert jobs.submit("s1", 1, "user:7")["state"] == "queued"
     monkeypatch.setenv("DJ_AUTORENDER", "True")
     assert renderjobs.autorender_enabled() is True
@@ -100,12 +100,13 @@ def test_a_failed_auto_render_stays_failed(made):
     done = jobs.run_one(cache(made, ok=False))
     assert done["state"] == "failed" and done["reason"] == "boom"
     assert jobs.auto_submit("s1", 1)["skipped"].startswith("failed before")
-    assert jobs.backfill()["queued"] == [] and jobs.run_one(cache(made, ok=False)) is None and len(rows(jobs)) == 1
+    assert jobs.render_missing("auto:backfill", retry_failed=False, log=lambda t: None)["queued"] == []
+    assert jobs.run_one(cache(made, ok=False)) is None and len(rows(jobs)) == 1
     retry = jobs.submit("s1", 1, "user:7")                   # Retry stays an explicit click
     assert retry["state"] == "queued" and len(rows(jobs)) == 2
 
 
-def test_backfill_is_capped_and_skips_rendered_deleted_and_archived(lib, jobs):
+def test_backfill_queues_every_playable_revision_and_skips_rendered_deleted_and_archived(lib, jobs):
     for i in range(13):
         lib.create_song(song_json(f"s{i:02d}"), {"song.py": b"%d" % i}, AUTHOR, PROV)
     lib.add_revision("s00", song_json("s00"), {"song.py": b"r2"}, AUTHOR, PROV)          # only the current revision
@@ -114,16 +115,62 @@ def test_backfill_is_capped_and_skips_rendered_deleted_and_archived(lib, jobs):
         p = lib.song_dir(sid) / "meta.json"
         p.write_text(json.dumps({**json.loads(p.read_text()), key: "2026-12-11T00:00:00Z" if key == "deleted_at" else True}))
     logged = []
-    out = jobs.backfill(limit=5, log=logged.append)
-    assert [(q["song_id"], q["revision"]) for q in out["queued"]] == [("s00", 2), ("s04", 1), ("s05", 1), ("s06", 1), ("s07", 1)]
-    assert [d["song_id"] for d in out["deferred"]] == ["s08", "s09", "s10", "s11", "s12"]
-    assert {j["requested_by"] for j in rows(jobs)} == {"auto:backfill"} and len(rows(jobs)) == 5
-    assert "queued 5" in logged[0] and "s12 r1" in logged[0]
+    out = jobs.backfill(log=logged.append)
+    assert [(q["song_id"], q["revision"]) for q in out["queued"]] == [("s00", 2)] + [(f"s{i:02d}", 1) for i in range(4, 13)]
+    assert {j["requested_by"] for j in rows(jobs)} == {"auto:backfill"} and len(rows(jobs)) == 10     # no per-boot cap
+    assert "queued 10" in logged[0]
     feed = jobs._conn.execute("SELECT kind, detail FROM activity").fetchall()
     assert [f["kind"] for f in feed] == ["autorender_backfill"]
-    second = jobs.backfill(limit=5, log=logged.append)      # queued ones are not queued again; the rest move up
-    assert [q["song_id"] for q in second["queued"]] == ["s08", "s09", "s10", "s11", "s12"] and len(rows(jobs)) == 10
-    assert renderjobs.BACKFILL_MAX == 10
+    assert jobs.backfill(log=logged.append)["queued"] == [] and len(rows(jobs)) == 10     # queued ones are not queued twice
+
+
+def test_backfill_works_through_the_whole_library_serially(lib, jobs):
+    for i in range(14):
+        lib.create_song(song_json(f"s{i:02d}"), {"song.py": b"%d" % i}, AUTHOR, PROV)
+    jobs.backfill(log=lambda t: None)
+    c = cache(lib)
+    while jobs.run_one(c) is not None:
+        pass
+    assert [j["state"] for j in rows(jobs)] == ["done"] * 14
+    assert jobs.missing() == [] and jobs.backfill(log=lambda t: None)["queued"] == []
+
+
+def test_backfill_retries_a_failed_revision_once_per_boot_but_auto_submit_never_does(made):
+    jobs = renderjobs.RenderJobs(made, made.data / "station.db", image_id=IMAGE_ID, render_fn=FakeRender(ok=False))
+    jobs.auto_submit("s1", 1)
+    assert jobs.run_one(cache(made, ok=False))["state"] == "failed"
+    assert jobs.auto_submit("s1", 1)["skipped"].startswith("failed before")
+    assert jobs.missing() == [] and jobs.missing(retry_failed=True) == [("s1", 1)]
+    out = jobs.render_missing("user:7", retry_failed=True, log=lambda t: None)       # Render all missing/failed
+    assert [q["song_id"] for q in out["queued"]] == ["s1"] and len(rows(jobs)) == 2
+    assert jobs.render_missing("user:7", log=lambda t: None)["queued"] == []           # already queued
+
+
+def test_backfill_queues_only_what_fits_and_names_the_numbers_when_the_library_cannot(lib, jobs):
+    for i in range(6):
+        lib.create_song(song_json(f"s{i}"), {"song.py": b"%d" % i}, AUTHOR, PROV)
+    c = cache(lib)
+    c.get_or_render("s0", 1)
+    size = c.total_bytes()
+    jobs._peek_cache = rendercache.RenderCache(jobs._conn, lib, image_id=IMAGE_ID, max_mb=(size * 3.5) / 1048576, render_fn=FakeRender())
+    logged = []
+    out = jobs.backfill(log=logged.append)
+    assert len(out["queued"]) == 2 and "5 more" in out["cap_warning"] and "cap is" in out["cap_warning"] and "Only 2 are queued" in out["cap_warning"]
+    assert any("render cache too small" in t for t in logged)
+    assert jobs.render_missing("user:1", explicit=True, log=lambda t: None)["queued"] == []      # the same two are already queued
+
+
+def test_boot_backfill_retries_failures_once_per_toolchain_not_every_boot(made):
+    bad = renderjobs.RenderJobs(made, made.data / "station.db", image_id=IMAGE_ID, render_fn=FakeRender(ok=False))
+    bad.auto_submit("s1", 1)
+    assert bad.run_one(cache(made, ok=False))["state"] == "failed"
+    first = bad.backfill(log=lambda t: None)                          # first boot under this toolchain: tried again
+    assert [q["song_id"] for q in first["queued"]] == ["s1"]
+    assert bad.run_one(cache(made, ok=False))["state"] == "failed"
+    reboot = renderjobs.RenderJobs(made, made.data / "station.db", image_id=IMAGE_ID, render_fn=FakeRender(ok=False))
+    assert reboot.backfill(log=lambda t: None)["queued"] == []        # same toolchain: a deterministic failure is not looped
+    other = renderjobs.RenderJobs(made, made.data / "station.db", image_id={**IMAGE_ID, "fingerprint": "ef" * 8}, render_fn=FakeRender(ok=False))
+    assert [q["song_id"] for q in other.backfill(log=lambda t: None)["queued"]] == ["s1"]     # new toolchain: once more
 
 
 def test_library_rows_show_render_state(made, jobs):
@@ -162,14 +209,14 @@ def test_manifest_declares_the_autorender_setting():
 def test_a_failure_recorded_after_the_backfill_scan_is_not_retried(made, jobs, monkeypatch):
     real = jobs._why_not
 
-    def scan_then_operator_render_fails(sid, rev):
-        why = real(sid, rev)                                  # eligible at scan time
+    def scan_then_operator_render_fails(sid, rev, *a):
+        why = real(sid, rev, *a)                                  # eligible at scan time
         manual = jobs.submit(sid, rev, "user:7")              # meanwhile an operator renders it and it fails
         jobs._next()
         jobs._conn.execute("UPDATE render_jobs SET state='failed', reason='boom' WHERE id=?", (manual["id"],))
         return why
     monkeypatch.setattr(jobs, "_why_not", scan_then_operator_render_fails)
-    out = jobs.backfill()
+    out = jobs.render_missing("auto:backfill", retry_failed=False, log=lambda t: None)     # without the boot-time retry
     assert out["queued"] == [] and [(j["requested_by"], j["state"]) for j in rows(jobs)] == [("user:7", "failed")]
     assert jobs.submit("s1", 1, "auto", unless_failed=True) is None and jobs.submit("s1", 1, "user:7")["state"] == "queued"
 
@@ -212,7 +259,7 @@ def test_backfill_orders_queued_songs_then_rotation_first(lib, jobs):
     lib.set_rotation("s0", False, "test")
     jobs._conn.execute("INSERT INTO queue(song_id,revision,state,sort_key,crossfade_s,requested_by,created_at,updated_at) "
                        "VALUES ('s3',1,'queued',1,4,'user:1',0,0)")
-    out = jobs.backfill(limit=10, log=lambda t: None)
+    out = jobs.backfill(log=lambda t: None)
     assert [q["song_id"] for q in out["queued"]] == ["s3", "s1", "s2", "s0"]
 
 

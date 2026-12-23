@@ -393,10 +393,16 @@
   function renderOf(r) { return r.render || { state: r.rendered ? "rendered" : "none" }; }
   var RENDER_LABEL = { queued: "Render queued", running: "Rendering", rendered: "Rendered", failed: "Render failed", none: "Not rendered" };
   function clearLabel(r) { return r.cleared ? (r.auto_cleared ? "Auto-cleared" : "Cleared") : r.revoked ? "Revoked" : "Not cleared"; }
+  /* the part of a failure that says what went wrong: the limit that stopped it, else the last line (a traceback ends with the error) */
+  function whyShort(x) {
+    if (x.limit_hit) return x.limit_hit;
+    var parts = String(x.reason || "unknown").split(/[\n|]/).map(function (t) { return t.trim(); }).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : "unknown";
+  }
   function statusOf(r) {
     var rs = renderOf(r).state;
-    var why = rs === "failed" ? (renderOf(r).limit_hit || renderOf(r).reason || "").split(/[\n|]/)[0].trim() : "";
-    if (why.length > 40) why = why.slice(0, 39) + "…";
+    var why = rs === "failed" ? whyShort(renderOf(r)) : "";
+    if (why.length > 48) why = why.slice(0, 47) + "…";
     return [clearLabel(r) + " · " + (RENDER_LABEL[rs] || rs) + (why ? " (" + why + ")" : ""), rs === "failed" ? "bad" : r.cleared ? "good" : "warn"];
   }
   function statusHtml(r) { var s = statusOf(r); return '<span class="status ' + s[1] + '">' + esc(s[0]) + "</span>"; }
@@ -457,6 +463,29 @@
     }).join("");
     box.scrollTop = scroll;
     if (focused) { var f = box.querySelector('[data-key="' + focused.replace(/"/g, "") + '"]'); if (f) f.focus({ preventScroll: true }); }
+  }
+  /* library-wide render counts (one number per current revision of each live song) and the Render all action */
+  function renderBar() {
+    var n = { rendered: 0, none: 0, failed: 0, rendering: 0 }, bad = [];
+    S.songs.forEach(function (s) {
+      var r = s.revisions.filter(function (v) { return v.revision === s.current_revision; })[0]; if (!r || s.archived) return;
+      var st = renderOf(r).state; st = st === "queued" || st === "running" ? "rendering" : st;
+      n[st] = (n[st] || 0) + 1;
+      if (st === "failed") bad.push(s.id + " r" + r.revision + ": " + whyShort(renderOf(r)));
+    });
+    $("rb-counts").textContent = n.rendered + " rendered · " + n.none + " not rendered · " + n.failed + " failed" + (n.rendering ? " · " + n.rendering + " rendering" : "");
+    $("rb-counts").title = bad.join("\n");
+    $("render-all").disabled = !!S.renderAllBusy;
+  }
+  function renderAll() {
+    S.renderAllBusy = true; renderBar(); $("rb-msg").textContent = "Queueing renders…";
+    return api("library/render-missing", { method: "POST", body: {} }).then(function (r) {
+      S.renderAllBusy = false;
+      if (!r.ok) { $("rb-msg").textContent = "Could not queue renders (" + r.status + ")"; renderBar(); return; }
+      $("rb-msg").textContent = (r.data.queued ? "Queued " + r.data.queued + " render" + (r.data.queued === 1 ? "" : "s") + ". They run one after another."
+        : "Nothing to render: every playable revision is rendered or already queued.") + (r.data.cap_warning ? " Warning: " + r.data.cap_warning + "." : "");
+      toast(r.data.queued ? "Render all started" : "Nothing to render"); return pollLibrary();
+    }, function () { S.renderAllBusy = false; $("rb-msg").textContent = "Connection lost"; renderBar(); });
   }
   /* auto-clear: an operator switch, off by default; turning it on asks first */
   function renderAutoClear() {
@@ -538,7 +567,8 @@
       return '<div class="fact"><strong class="' + (rs.state === "failed" ? "bad" : "warn") + '">' + esc(RENDER_LABEL[rs.state] || rs.state) + '</strong>' +
         '<p class="muted" id="render-state">' + esc(renderLine(rs)) + '</p></div><div class="zone" id="render-slot"></div>';
     }
-    var older = !d.preview_available ? '<p class="muted" id="older-render">Rendered with an earlier toolchain. You can listen, but it needs a fresh render before it can be cleared or aired.</p>' : "";
+    var older = !d.preview_available ? '<p class="muted" id="older-render">Rendered with an earlier toolchain. You can listen, but it needs a fresh render before it can be cleared or aired.</p>' +
+      '<div class="fact"><strong class="' + (rs.state === "failed" ? "bad" : "warn") + '">' + esc(RENDER_LABEL[rs.state] || rs.state) + '</strong><p class="muted" id="render-state">' + esc(renderLine(rs)) + '</p></div><div class="zone" id="render-slot"></div>' : "";
     return older + '<div class="player"><div class="wave" id="pv-wave" aria-hidden="true"></div><div class="row spread">' +
       '<button type="button" class="primary" id="pv-btn" data-action="preview">▶ Play sample</button><span class="time" id="pv-time"></span></div>' +
       '<input id="pv-seek" type="range" min="0" max="1" value="0" step="1" aria-label="Seek preview"></div>' +
@@ -702,6 +732,9 @@
   }
   function pollJobs() {
     var open = Object.keys(S.jobs).filter(function (k) { var j = S.jobs[k]; return j.state === "queued" || j.state === "running"; });
+    // a whole-library render queues dozens of jobs: follow the open revision and a few more here, the rest through the 10 s list refresh
+    var selk = S.sel ? jobKey(S.sel.sid, S.sel.rev) : null;
+    open = open.filter(function (k) { return k === selk; }).concat(open.filter(function (k) { return k !== selk; }).slice(0, 5));
     return Promise.all(open.map(function (k) {
       return api("renders/" + S.jobs[k].id).then(function (r) {
         if (!r.ok) return;
@@ -922,7 +955,7 @@
       if (S.sel && !S.songs.some(function (x) { return x.id === S.sel.sid; })) { stopPreview(); S.sel = null; S.detail = null; $("detail").dataset.key = ""; renderDetail(); }
       // first load on a wide screen: open the first revision, as the design shows (a read-only GET)
       if (!S.loaded && rs[0].ok) { S.loaded = true; if (!S.sel && innerWidth > 700 && S.songs.length && S.songs[0].revisions.length) { S.sel = { sid: S.songs[0].id, rev: S.songs[0].revisions[S.songs[0].revisions.length - 1].revision }; } }
-      renderSongs(); renderPick(); renderMirror(); renderAutoClear(); renderTools(); renderNotes(); renderRqPick(); renderRequests(); renderDeleted(); renderActivity();
+      renderSongs(); renderBar(); renderPick(); renderMirror(); renderAutoClear(); renderTools(); renderNotes(); renderRqPick(); renderRequests(); renderDeleted(); renderActivity();
       if (S.sel) loadDetail(); else renderDetail();
     }, function () {});
   }
@@ -958,6 +991,7 @@
     renderNow();
   });
   $("lineups").addEventListener("change", renderLineups);
+  $("render-all").addEventListener("click", renderAll);
   $("lineup-queue").addEventListener("click", queueLineup);
   $("lineup-save").addEventListener("click", saveLineup);
   $("rq-form").addEventListener("submit", function (e) { e.preventDefault(); sendRequest(); });

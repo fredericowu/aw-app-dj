@@ -7,9 +7,11 @@ the process died is marked failed on the next start, never left running. Cards 0
 submit/get/list_jobs in process; no HTTP route is added here.
 
 Autorender: every new song or revision is submitted here as requested_by "auto" right after it is written
-(auto_submit), and on boot backfill() queues the current revision of songs that have no render (queued songs first, then rotation), at most
-BACKFILL_MAX per boot. Both skip a revision that already has a queued/running job, a valid cached render for
-this toolchain, or a failed job (a failure stays failed until someone presses Retry: autorender never loops).
+(auto_submit), and on boot backfill() queues EVERY revision that should be playable and has no render under this toolchain (queued songs first, then
+rotation, then the rest) and the single serial worker works through all of them; a revision whose last job failed is tried once
+more per boot (a failure under an older toolchain may pass now). auto_submit skips a revision that already has a queued/running
+job, a valid cached render for this toolchain, or a failed job (a failure stays failed until someone presses Retry: autorender
+never loops). The panel's "Render all missing" does the same as the boot backfill on demand (render_missing()).
 DJ_AUTORENDER=false (app setting `autorender`) turns both off; explicit Render clicks and DJ render calls still work.
 
 on_done(job, cache), when set, is called after every finished job (container/server.py wires auto-clear there). This module never
@@ -28,7 +30,6 @@ from dj import rendercache, stationdb
 
 AUTO = "auto"
 AUTO_BACKFILL = "auto:backfill"
-BACKFILL_MAX = 10
 OPEN = ("queued", "running")
 
 
@@ -110,6 +111,11 @@ class RenderJobs:
                                       "GROUP BY song_id, revision) m ON j.id=m.id").fetchall()
         return {(r["song_id"], r["revision"]): dict(r) for r in rows}
 
+    def _pc(self):
+        if self._peek_cache is None:
+            self._peek_cache = rendercache.RenderCache(self._conn, self.lib, **self._kw)
+        return self._peek_cache
+
     def _cached(self, song_id: str, revision: int) -> bool:
         """A valid cached render: lookup() checks the file and its hash (and drops a row whose audio is gone),
         the same check the preview route makes, so a lost WAV is rendered again rather than skipped."""
@@ -118,16 +124,16 @@ class RenderJobs:
                 self._peek_cache = rendercache.RenderCache(self._conn, self.lib, **self._kw)
             return self._peek_cache.lookup(song_id, revision) is not None
 
-    def _why_not(self, song_id: str, revision: int) -> str | None:
-        """Why autorender should leave this revision alone, or None when it should render."""
-        if not autorender_enabled():
+    def _why_not(self, song_id: str, revision: int, retry_failed: bool = False, explicit: bool = False) -> str | None:
+        """Why autorender should leave this revision alone, or None when it should render. An explicit (operator) request ignores the autorender switch."""
+        if not explicit and not autorender_enabled():
             return "autorender is off"
         last = self.latest(song_id, revision)
         if last and last["state"] in OPEN:
             return "already " + last["state"]
         if self._cached(song_id, revision):
             return "already rendered"
-        if last and last["state"] == "failed":
+        if last and last["state"] == "failed" and not retry_failed:
             return "failed before: press Retry to render it again"
         try:
             song = json.loads((self.lib.revision_dir(song_id, revision) / "song.json").read_text())
@@ -147,32 +153,80 @@ class RenderJobs:
             return {"submitted": False, "skipped": "failed before: press Retry to render it again"}
         return {"submitted": True, "job": job}
 
-    def backfill(self, limit: int = BACKFILL_MAX, log=print) -> dict:
-        """On boot: queue the current revision of every live song with no render, at most `limit` of them."""
-        if not autorender_enabled():
-            return {"enabled": False, "queued": [], "deferred": []}
-        todo = []
+    def wanted(self) -> list[tuple[str, int]]:
+        """Every revision that should be playable: the current revision of each live, unarchived song, plus any
+        other revision that is cleared or waiting in the queue (those can air)."""
+        with self._lock:
+            queued = {(r["song_id"], r["revision"]) for r in self._conn.execute("SELECT song_id, revision FROM queue WHERE state='queued'")}
+        out = []
         for sid in self.lib.song_ids():
             meta = self.lib.meta(sid) or {}
-            if meta.get("deleted_at") or meta.get("archived") or not meta.get("current_revision"):
+            if meta.get("deleted_at") or not meta.get("current_revision"):
                 continue
-            rev = int(meta["current_revision"])
-            if self._why_not(sid, rev) is None:
-                todo.append((sid, rev))
+            cur = int(meta["current_revision"])
+            for rev in self.lib.revisions(sid):
+                if (rev == cur and not meta.get("archived")) or (sid, rev) in queued or (not meta.get("archived") and self.lib.is_cleared(sid, rev)):
+                    out.append((sid, rev))
+        return out
+
+    def missing(self, retry_failed: bool = False, explicit: bool = False) -> list[tuple[str, int]]:
+        """wanted() revisions with no render under this toolchain and no open job, queued songs first, then rotation, then the rest."""
+        todo = [k for k in self.wanted() if self._why_not(k[0], k[1], retry_failed, explicit) is None]
         with self._lock:
             waiting = {r["song_id"] for r in self._conn.execute("SELECT song_id FROM queue WHERE state='queued'")}
-        todo.sort(key=lambda k: 0 if k[0] in waiting else 1 if self.lib.in_rotation(k[0]) else 2)   # stable: queued songs, rotation, rest
+        todo.sort(key=lambda k: 0 if k[0] in waiting else 1 if self.lib.in_rotation(k[0]) else 2)   # stable
+        return todo
+
+    def _fit(self, todo):
+        """(how many of `todo` fit the render cache, numbers when not all of them do). A new render's size is estimated from
+        the average of the renders already stored; None when everything fits (or there is nothing to judge from)."""
+        cache = self._pc()
+        if not todo:
+            return len(todo), None
+        with self._lock:
+            n, tot = self._conn.execute("SELECT COUNT(*), COALESCE(SUM(size_bytes),0) FROM render_cache WHERE fingerprint=?",
+                                        (cache.fingerprint,)).fetchone()
+            avg = self._conn.execute("SELECT COALESCE(AVG(size_bytes),0) FROM render_cache").fetchone()[0] or 20 * 1048576
+            pending = self._conn.execute("SELECT COUNT(*) FROM render_jobs WHERE state IN ('queued','running')").fetchone()[0]
+        tot += avg * pending                                    # renders already queued will take their share
+        if tot + avg * len(todo) <= cache.max_bytes:
+            return len(todo), None
+        fit = max(0, int((cache.max_bytes - tot) // avg))
+        mb = lambda b: round(b / 1048576)
+        return fit, (f"render cache too small for the whole library: {n} renders use {mb(tot)} MB, {len(todo)} more at about {mb(avg)} MB "
+                     f"each need about {mb(tot + avg * len(todo))} MB, the cap is {mb(cache.max_bytes)} MB (DJ_RENDER_CACHE_MAX_MB). "
+                     f"Only {fit} are queued so renders just made are not evicted again: raise the cap")
+
+    def render_missing(self, requested_by: str, retry_failed: bool = True, log=print, explicit: bool = False) -> dict:
+        """Queue a render for every missing revision (and, with retry_failed, every failed one). Serial worker, all of them,
+        in priority order, as many as the render cache can hold (the numbers come back as cap_warning when that is fewer).
+        explicit=True is an operator's click: it works with autorender switched off, like the Render button."""
+        if not explicit and not autorender_enabled():
+            return {"enabled": False, "queued": [], "cap_warning": None}
+        todo = self.missing(retry_failed, explicit)
+        fit, warn = self._fit(todo)
         queued = []
-        for s, r in todo[:limit]:
-            job = self.submit(s, r, AUTO_BACKFILL, unless_failed=True)     # rechecked under the insert's lock
+        for s, r in todo[:fit]:
+            job = self.submit(s, r, requested_by, unless_failed=not retry_failed)
             if job is not None:
                 queued.append({"song_id": s, "revision": r, "job_id": job["id"]})
-        deferred = [{"song_id": s, "revision": r} for s, r in todo[limit:]]
-        out = {"enabled": True, "queued": queued, "deferred": deferred}
-        if queued or deferred:
-            text = (f"autorender backfill: queued {len(queued)} unrendered revision(s)"
-                    + (f"; {len(deferred)} more left for the next boot: " + ", ".join(f"{d['song_id']} r{d['revision']}" for d in deferred)
-                       if deferred else ""))
+        if warn:
+            log(warn)
+        return {"enabled": True, "queued": queued, "cap_warning": warn}
+
+    def backfill(self, log=print) -> dict:
+        """On boot: queue every playable revision with no render under this toolchain, as many as the cache holds. Revisions
+        whose last render failed are tried again once per toolchain (not on every boot: a deterministic failure would loop)."""
+        with self._lock:
+            fp = self._pc().fingerprint
+            seen = stationdb.kv_get(self._conn, "backfill_retry_fingerprint")
+        retry = fp != seen
+        out = self.render_missing(AUTO_BACKFILL, retry_failed=retry, log=log)
+        if retry:
+            with self._lock:
+                stationdb.kv_set(self._conn, "backfill_retry_fingerprint", fp)
+        if out["queued"] or out.get("cap_warning"):
+            text = f"autorender backfill: queued {len(out['queued'])} revision(s) for rendering" + (f"; WARNING {out['cap_warning']}" if out.get("cap_warning") else "")
             log(text)
             with self._lock:
                 self._conn.execute("INSERT INTO activity(at,kind,song_id,revision,detail) VALUES (?,?,?,?,?)",

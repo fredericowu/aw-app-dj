@@ -1,0 +1,11 @@
+# Operator panel browser tests
+
+`panel_flow.js` drives the real panel (Library list, render status chips with the failure reason, Play sample, Retry
+render, Render all missing/failed) against `fixture_server.py`, which serves the real panel files and Library routes on a
+throwaway library with a stand-in renderer (no music engine needed).
+
+    python -m tests.e2e.fixture_server --port 8765          # fresh library each run: 3 rendered, 5 not, 1 flaky, 1 broken
+    # Kali Playwright MCP: copy panel_flow.js under /opt/aw-workspace/.tmp/playwright/ (its allowed root), set BASE to
+    # the fixture's host:port, then browser_run_code_unsafe(filename=...). Plain Playwright: call the function with a page.
+
+The fixture must be restarted between runs (the flow renders the library). Last run: 15/15 steps passed (2026-12-23, Kali Chromium).
