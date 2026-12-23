@@ -92,5 +92,5 @@ def test_the_dj_can_read_each_engine_skill_and_aw_dj_points_at_them():
 
 def test_sonicpi_skill_keeps_the_measured_traps():
     t = (ROOT / "skills" / "aw-dj-sonicpi" / "SKILL.md").read_text()
-    for needle in ("`t`", "note(:c4) + 12", "use_synth :bnoise", "sync"):
+    for needle in (":prophet", "note(:c4) + 12", "use_synth :bnoise", "sync", "Bisect"):
         assert needle in t, needle

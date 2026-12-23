@@ -64,13 +64,15 @@ Engine skills (one per engine, load the one you use): `aw-dj-python`, `aw-dj-cso
 
 ## Working rules from the retro
 These come from measured mistakes (sources: DJ notes, render failure reasons, the cleanup audit and the Sonic Pi runs).
-- Load the engine skill before writing. Most repeated failures (the silent Sonic Pi render from a local named `t`, Symbol plus
-  Integer, float64 memory blow-ups, silent tails) are written down there with the fix.
+- Load the engine skill before writing. Most repeated failures (a silent Sonic Pi render, Symbol plus Integer, float64 memory
+  blow-ups, silent tails) are written down there with the fix.
 - One song is a few revisions. A fix is `add_revision` on the same song, never a new song with a `-v2` slug, and never a new
   revision per guess: read the exact failure reason, change the one thing it names, bisect when it does not name one
-  (mute one loop or stem at a time). One Sonic Pi song took 19 revisions.
+  (mute one loop or stem at a time). One Sonic Pi song took 19 revisions; three others 4 to 8 chasing a silent render.
 - Do not leave probe or test songs. If you must probe the sandbox, make one named probe, say so in the note, and
-  `delete_song` it yourself when done (the audit found 21 probe songs and 21 superseded failing revisions). Also
+  `delete_song` it yourself when done. Auto-clear can mark a probe cleared, and then you cannot delete it without `force`
+  (two `aw-scratch-probe-*` songs are stuck this way), so prefer a short diagnostic revision of your own song to a probe song,
+  and delete that revision with `delete_revision` (the audit found 21 probe songs and 21 superseded failing revisions). Also
   `delete_revision` your own superseded failing revisions of a song you keep.
 - Verify before you report: after `wait_render`, read `get_render` and quote state, loudness, peak and duration. "Render ok"
   without the numbers is not a report (several runs said they had not seen the loudness or peak). A song with a failed render
