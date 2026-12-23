@@ -9,6 +9,7 @@ a fixed minimal environment, never the caller's, and run inside dj.sandbox.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -20,6 +21,8 @@ SONICPI_HARNESS = ROOT / "sonicpi-harness"
 SONICPI_SAMPLES = "/usr/share/sonic-pi/samples"   # sonic-pi-samples (CC0), read through the sandbox's /usr bind
 SC_PLUGINS = "/usr/lib/SuperCollider/plugins"
 ENGINE_TIMEOUT_S = 900
+SC_MEM_KB_DEFAULT = 262144         # scsynth -m: realtime memory pool in KB; its own default is 8192 (8 MB), which Sonic Pi
+SC_MEM_KB_MAX = 2097152            # songs that build effects inside loops exhaust ("out of real time memory"); cap 2 GB
 DEFAULT_STRUDEL_SECONDS = 180      # create_song stores this on a new strudel or sonicpi song that omits params.seconds;
                                    # the 60 s render fallback stays so stored (maybe cleared) revisions keep their length
 
@@ -142,9 +145,21 @@ def scsynth(song: dict, song_dir: Path, work: Path, assets: Path) -> Path:
     return _nrt(score, raw, work, assets)
 
 
+def sc_mem_kb() -> int:
+    """scsynth realtime memory in KB from DJ_SCSYNTH_MEM_KB (read in the parent: children get no caller environment).
+    Anything but a positive integer up to SC_MEM_KB_MAX falls back to the default. The pool only decides whether a
+    render fails, never what a successful one sounds like, so it is not part of the toolchain fingerprint."""
+    raw = os.environ.get("DJ_SCSYNTH_MEM_KB", "").strip()
+    try:
+        v = int(raw)
+    except ValueError:
+        return SC_MEM_KB_DEFAULT
+    return v if 0 < v <= SC_MEM_KB_MAX else SC_MEM_KB_DEFAULT
+
+
 def _nrt(score: Path, raw: Path, work: Path, assets: Path) -> Path:
     """The offline scsynth stage both score engines share, and its error scan."""
-    log = _run(["scsynth", "-U", SC_PLUGINS, "-o", "2", "-N", str(score), "_", str(raw), "44100", "WAV", "float"],
+    log = _run(["scsynth", "-U", SC_PLUGINS, "-m", str(sc_mem_kb()), "-o", "2", "-N", str(score), "_", str(raw), "44100", "WAV", "float"],
                work, "scsynth", assets)
     bad = [l for l in log.splitlines() if re.search(r"ERROR|FAILURE|not installed|Command not found", l)]
     if bad:
