@@ -151,8 +151,9 @@ def reindex(conn: sqlite3.Connection, lib) -> dict:
 
 
 def index_deleted(conn: sqlite3.Connection, song_id: str, meta: dict) -> None:
-    """Mirror a soft delete or restore (meta.json is the truth) into the songs index."""
-    conn.execute("UPDATE songs SET deleted_at=?, deleted_by=? WHERE id=?", (meta.get("deleted_at"), meta.get("deleted_by"), song_id))
+    """Mirror a soft delete or restore, or a revision delete moving current_revision (meta.json is the truth) into the songs index."""
+    conn.execute("UPDATE songs SET deleted_at=?, deleted_by=?, current_revision=? WHERE id=?",
+                 (meta.get("deleted_at"), meta.get("deleted_by"), meta.get("current_revision"), song_id))
 
 
 def dump(conn: sqlite3.Connection, tables=INDEX_TABLES) -> dict:

@@ -404,25 +404,28 @@ class Station:
         return 200, {"song_id": song_id, "rotation": include}
 
     # -- soft delete (HTTP threads) ---------------------------------------------
-    def song_in_use(self, song_id: str) -> str | None:
-        """Why this song cannot be deleted now, or None. Queued, locked or on air (current or committed next)."""
+    def song_in_use(self, song_id: str, revision: int | None = None) -> str | None:
+        """Why this song (or just this revision) cannot be deleted now, or None. Queued, locked or on air (current or committed next)."""
         cur = self.mixer.cursor
         with self.lock:
-            airing = [e for e in self.entries if e["song_id"] == song_id and e["placed"].end > cur]
+            airing = [e for e in self.entries if e["song_id"] == song_id and e["placed"].end > cur
+                      and (revision is None or e["revision"] == revision)]
         if any(e["placed"].start <= cur for e in airing):
             return "it is on air now: delete it after it has played"
         if airing:
             return "it is committed to air next: delete it after it has played"
+        q, args = "SELECT id, state FROM queue WHERE song_id=? AND state IN ('queued','locked')", [song_id]
+        if revision is not None:
+            q, args = q + " AND revision=?", args + [revision]
         with self.api_lock:
-            rows = self._api().execute("SELECT id, state FROM queue WHERE song_id=? AND state IN ('queued','locked') "
-                                       "ORDER BY id", (song_id,)).fetchall()
+            rows = self._api().execute(q + " ORDER BY id", args).fetchall()
         if any(r["state"] == "locked" for r in rows):
             return "it is locked as next on air: delete it after it has played"
         if rows:
             return "it is in the queue (item %s): remove it from the queue first" % ", ".join("#%d" % r["id"] for r in rows)
         return None
 
-    def delete_song(self, song_id: str, by: str, note: str = "") -> tuple[int, dict]:
+    def delete_song(self, song_id: str, by: str, note: str = "", forced: bool = False) -> tuple[int, dict]:
         """Soft delete, refused with 409 while the song is queued or on air (it is never pulled off the queue
         or off air behind the operator's back). Under api_lock, so no enqueue can slip in between."""
         with self.api_lock:
@@ -437,9 +440,35 @@ class Station:
             c = self._api()
             stationdb.index_deleted(c, song_id, meta)
             c.execute("INSERT INTO activity(at,kind,song_id,detail) VALUES (?,?,?,?)",
-                      (time.time(), "song_deleted", song_id, json.dumps({"by": by}, sort_keys=True)))
+                      (time.time(), "song_deleted", song_id, json.dumps({"by": by, **({"forced": True} if forced else {})}, sort_keys=True)))
         self._next_refresh = 0.0                    # out of rotation and unpinned on the next step
         return 200, {"song_id": song_id, "deleted_at": meta["deleted_at"], "deleted_by": meta["deleted_by"]}
+
+    def delete_revision(self, song_id: str, revision: int, by: str, note: str = "", forced: bool = False) -> tuple[int, dict]:
+        """Soft delete of one revision, refused with 409 while that revision is queued or on air, or is the song's last one."""
+        with self.api_lock:
+            if self.lib.meta(song_id) is None:
+                return 404, {"error": "no such song"}
+            if self.lib.is_deleted(song_id):
+                return 409, {"error": "deleted", "detail": f"{song_id} is deleted"}
+            if revision not in self.lib.all_revisions(song_id):
+                return 404, {"error": "no such revision"}
+            if self.lib.is_revision_deleted(song_id, revision):
+                return 409, {"error": "already_deleted"}
+            why = self.song_in_use(song_id, revision)
+            if why:
+                return 409, {"error": "in_use", "detail": f"{song_id} r{revision} cannot be deleted: {why}"}
+            try:
+                meta = self.lib.soft_delete_revision(song_id, revision, by, note)
+            except libmod.LibraryError as e:
+                return 409, {"error": "last_revision" if "last live" in str(e) else "refused", "detail": str(e)}
+            c = self._api()
+            stationdb.index_deleted(c, song_id, meta)
+            c.execute("INSERT INTO activity(at,kind,song_id,revision,detail) VALUES (?,?,?,?,?)",
+                      (time.time(), "revision_deleted", song_id, revision, json.dumps({"by": by, **({"forced": True} if forced else {})}, sort_keys=True)))
+            c.execute("DELETE FROM revisions WHERE song_id=? AND revision=?", (song_id, revision))
+        self._next_refresh = 0.0
+        return 200, {"song_id": song_id, "revision": revision, "deleted": True, "current_revision": meta["current_revision"]}
 
     def restore_song(self, song_id: str, by: str, note: str = "") -> tuple[int, dict]:
         with self.api_lock:

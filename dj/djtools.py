@@ -1,7 +1,8 @@
 """The DJ agent's tools: thin wrappers over the same in-process functions the UI routes use.
 
-Deliberately absent: anything that clears or revokes a revision, deletes or restores a song, touches the mirror credential or
-runs code outside a render job. Clearance is an operator click in the UI. Port 8081 is reachable from
+Deliberately absent: anything that clears or revokes a revision, restores a song, touches the mirror credential or
+runs code outside a render job. delete_song / delete_revision exist because an unplayable or test song must be able to go;
+they are soft (an operator restores), refuse anything queued or on air, and refuse cleared items unless force=true. Clearance is an operator click in the UI. Port 8081 is reachable from
 the app network and the caller headers can be forged there, so a tool must never be something only an
 operator should do. Each public method takes a Caller first (set from the gateway's x-aw-caller-*
 headers); mcp_server.py exposes every method listed in TOOLS without that argument.
@@ -144,6 +145,42 @@ class DjTools:
             out.append(row)
         return {"songs": out}
 
+    def delete_song(self, caller: Caller, song_id: str, force: bool = False, note: str = "") -> dict:
+        """Soft delete a whole song: hidden from Library, rotation, renders and the DJ's lists; an operator can restore it.
+        Refused while any revision is queued or on air. Refused when any revision is cleared for air unless force=true."""
+        if self.station is None:
+            return {"error": "station_not_running"}
+        if self.lib.meta(song_id) is None:
+            return {"error": "no_such_song"}
+        cleared = [r for r in self.lib.revisions(song_id) if self.lib.is_cleared(song_id, r)]
+        if cleared and not force:
+            return {"error": "cleared", "cleared_revisions": cleared,
+                    "message": "that song has cleared revisions an operator approved for air; pass force=true to delete it anyway"}
+        note = ("forced over clearance: " + note) if cleared else note
+        code, body = self.station.delete_song(song_id, caller.tag, note[:500], forced=bool(cleared))
+        return body if code == 200 else {**body, "status": code}
+
+    def delete_revision(self, caller: Caller, song_id: str, revision: int, force: bool = False, note: str = "") -> dict:
+        """Soft delete one revision (a superseded or failing take): hidden everywhere, an operator can see it was deleted.
+        Refused while that revision is queued or on air, when it is the song's last revision (use delete_song), and when it
+        is cleared for air unless force=true."""
+        if self.station is None:
+            return {"error": "station_not_running"}
+        if self.lib.meta(song_id) is None:
+            return {"error": "no_such_song"}
+        try:
+            rev = int(revision)
+        except (TypeError, ValueError):
+            return {"error": "no_such_revision"}
+        if rev not in self.lib.revisions(song_id):
+            return {"error": "no_such_revision"}
+        cleared = self.lib.is_cleared(song_id, rev)
+        if cleared and not force:
+            return {"error": "cleared", "message": "that revision is cleared for air; pass force=true to delete it anyway"}
+        note = ("forced over clearance: " + note) if cleared else note
+        code, body = self.station.delete_revision(song_id, rev, caller.tag, note[:500], forced=cleared)
+        return body if code == 200 else {**body, "status": code}
+
     def get_song(self, caller: Caller, song_id: str, revision: int | None = None, include_deleted: bool = False) -> dict:
         """A revision's source files, provenance, author and clearance. A deleted song answers error=deleted
         unless include_deleted is true."""
@@ -154,7 +191,7 @@ class DjTools:
             return {"error": DELETED, "message": DELETED_MSG}
         rev = int(m["current_revision"] if revision is None else revision)
         info = self.lib.revision_info(song_id, rev)
-        if info is None:
+        if info is None or (self.lib.is_revision_deleted(song_id, rev) and not include_deleted):
             return {"error": "no_such_revision"}
         d, files = self.lib.revision_dir(song_id, rev), {}
         for p in sorted(d.rglob("*")):
@@ -331,6 +368,6 @@ class DjTools:
 
 
 TOOLS = ("get_station", "get_activity", "queue_song", "queue_lineup", "save_lineup", "remove_from_queue", "list_songs",
-         "get_song", "create_song", "add_revision", "list_tools", "get_tool", "create_tool", "add_tool_revision", "render",
+         "get_song", "delete_song", "delete_revision", "create_song", "add_revision", "list_tools", "get_tool", "create_tool", "add_tool_revision", "render",
          "wait_render", "get_render", "post_activity", "update_request", "save_dj_note", "get_dj_notes",
          "get_music_reference")

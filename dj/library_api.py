@@ -5,6 +5,7 @@ revoke are an operator's click, stricter than everything else: they need the ide
 from the verified session, refuse an API key (automation, not a person), and a clear is refused with 409 when no
 passing cached render exists, because nobody can have heard the revision.
 
+Delete of a single revision (POST .../revisions/<n>/delete) is an operator action too, with the same soft delete and queue guard.
 Delete and restore of a song are operator actions in the same way. Delete is soft (see Library.soft_delete) and is
 refused with 409 while the song is queued or on air. GET /library/songs hides deleted songs; ?deleted=1 lists only them.
 
@@ -206,6 +207,25 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
                 code, out = 200, {"song_id": sid, "restored": True}
         req.send_json(code, out)
 
+    def revision_delete(req):
+        """POST /library/songs/<id>/revisions/<n>/delete, body {note}."""
+        who = operator(req)
+        if who is None:
+            return req.send_json(403, {"error": "delete is an operator action: it needs a signed-in person, not an API key"})
+        got = parse(req)
+        if got is None:
+            return
+        sid, rev, _ = got
+        body = req.json()
+        note = body.get("note", "") if isinstance(body, dict) else ""
+        if not isinstance(note, str):
+            raise ValueError("note must be a string")
+        st = get_station()
+        if st is None:
+            return req.send_json(503, {"error": "station not running: cannot check the queue, try again shortly"})
+        code, out = st.delete_revision(sid, rev, who, note[:500])
+        req.send_json(code, out)
+
     def files_of(d) -> list[dict]:
         out = []
         for p in sorted(d.rglob("*")):
@@ -359,6 +379,8 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         got = req.rest.strip("/").split("/")
         if len(got) == 2 and got[1] in ("delete", "restore"):
             return song_state(req, got[1], got[0])
+        if len(got) == 4 and got[3] == "delete":
+            return revision_delete(req)
         if len(got) == 4 and got[3] in ("clear", "revoke"):
             return clearance(req, got[3])
         if len(got) == 4 and got[3] == "render":

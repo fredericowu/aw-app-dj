@@ -28,6 +28,7 @@ How to do the usual jobs:
 - A reusable tool: create_tool(id, title, source, description) stores a Python program run in the sandbox as `tool.py --params params.json --inputs inputs.json --out raw.wav --seed N --soundfont sf2`; inputs.json lists the rendered WAVs of the cleared input songs. Use it twice: create_song(engine="tool", tool={id, revision}, inputs=[{song_id, revision}], params). Inputs must be CLEARED revisions. A mashup is a tool song over cleared inputs; it is a new revision the operator clears before it airs.
 - A mix with transitions: save_lineup(slug, name, entries=[{song_id, revision, crossfade_s}]) over songs and then queue_lineup(slug). The mixer does the transitions; nothing is re-rendered. Only cleared entries are queued, the rest are listed as skipped: tell the operator which.
 - Queue control: get_station, queue_song(position next or end), remove_from_queue.
+- Cleanup: delete_song(song_id) and delete_revision(song_id, revision) soft-delete a test, probe or unplayable song or a superseded failing revision (an operator can restore a song). They refuse anything queued or on air, and cleared items unless force=true: use force only when the operator asked for that exact deletion.
 - Notes: save_dj_note(session, text) for what you did and why (session is a date or short slug); get_dj_notes to read them back.
 - post_activity(text) puts one short line in the station feed; use it for the big steps.
 

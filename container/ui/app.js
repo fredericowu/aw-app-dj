@@ -649,8 +649,9 @@
       }).join("") + '</div>' +
       '<div class="content" aria-label="' + S.section + '" data-section="' + S.section + '">' + sectionHtml(d) + '</div>' +
       '<div class="detailfooter"><details class="zone" id="danger"' + (S.dangerOpen ? " open" : "") + '><summary>Danger zone</summary>' +
-      '<p class="small muted">Delete hides the whole song (every revision) from Library, the DJ, the queue and rotation. Nothing is removed: restore it from Deleted songs. Refused while the song is queued or on air.</p>' +
-      '<button type="button" id="del-btn" class="dangerbtn" data-action="delete"' + (blocked ? ' disabled title="Queued or on air"' : "") + '>Delete song</button><div id="del-msg" class="msg"></div></details></div>';
+      '<p class="small muted">Delete song hides the whole song (every revision) from Library, the DJ, the queue and rotation. Nothing is removed: restore it from Deleted songs. Delete revision hides only this one (never the last one). Both are refused while queued or on air.</p>' +
+      '<button type="button" id="del-btn" class="dangerbtn" data-action="delete"' + (blocked ? ' disabled title="Queued or on air"' : "") + '>Delete song</button> ' +
+      '<button type="button" id="delrev-btn" class="dangerbtn" data-action="delete-rev"' + (blocked ? ' disabled title="Queued or on air"' : "") + '>Delete revision ' + sm.revision + '</button><div id="del-msg" class="msg"></div></details></div>';
     var slot = $("render-slot");
     if (slot) slot.appendChild(renderControl(S.sel.sid, S.sel.rev, renderOf(sm)));
     var note = $("clr-note");
@@ -686,6 +687,21 @@
       renderDetail("Deleted " + sid + ". Restore it from Deleted songs below.");
       $("deleted-box").open = true;
       toast("Song moved to Deleted songs");
+      pollLibrary();
+    });
+  }
+  function delRevision(sid, rev) {
+    api("library/songs/" + encodeURIComponent(sid) + "/revisions/" + rev + "/delete", { method: "POST", body: {} }).then(function (r) {
+      if (!r.ok) {
+        var msg = $("del-msg");
+        if (msg) { msg.className = "msg bad"; msg.textContent = "Refused (" + r.status + "): " + errText(r); }
+        toast("Delete refused: " + errText(r));
+        return;
+      }
+      stopPreview();
+      S.detail = null; S.msg = null; $("detail").dataset.key = "";
+      S.sel = { sid: sid, rev: r.data.current_revision || null };
+      toast("Revision " + rev + " deleted");
       pollLibrary();
     });
   }
@@ -1035,6 +1051,12 @@
       var sid = S.sel.sid;
       ask("Delete " + songTitle(sid) + "?", "Every revision is hidden from Library, the DJ, the queue and rotation. You can restore the song from Deleted songs.",
         "Delete song", function () { delSong(sid); });
+      return;
+    }
+    if (a === "delete-rev") {
+      var dsid = S.sel.sid, drev = S.sel.rev;
+      ask("Delete revision " + drev + " of " + songTitle(dsid) + "?", "This revision is hidden from Library, the DJ, the queue and rotation. The song and its other revisions stay. It cannot be the last revision.",
+        "Delete revision", function () { delRevision(dsid, drev); });
       return;
     }
     if (a === "copy") {

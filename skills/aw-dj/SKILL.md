@@ -36,6 +36,9 @@ operator listens, clears and airs them. The DJ reads this skill with `get_music_
    `save_lineup` + `queue_lineup` for crossfaded sets (uncleared entries are skipped and reported). Queue
    control is `get_station` and `remove_from_queue`. Queueing is not clearing, and the DJ never clears or
    empties the station's queue on its own initiative.
+   Cleanup: `delete_song` / `delete_revision` soft-delete test or unplayable songs and superseded failing revisions
+   (hidden from Library, rotation and renders; an operator can restore a song). They refuse queued or on-air items, a
+   song's last revision, and cleared items unless `force=true`, which is only for an exact deletion the operator asked for.
 8. Reusable code: `create_tool` / `add_tool_revision` store a Python program; a mashup is `create_song(engine="tool",
    tool={id, revision}, inputs=[...])` over CLEARED input revisions.
 

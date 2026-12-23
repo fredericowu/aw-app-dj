@@ -143,6 +143,8 @@
             "remove_from_queue",
             "list_songs",
             "get_song",
+            "delete_song",
+            "delete_revision",
             "create_song",
             "add_revision",
             "list_tools",
