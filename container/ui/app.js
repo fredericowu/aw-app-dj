@@ -395,7 +395,9 @@
   function clearLabel(r) { return r.cleared ? (r.auto_cleared ? "Auto-cleared" : "Cleared") : r.revoked ? "Revoked" : "Not cleared"; }
   function statusOf(r) {
     var rs = renderOf(r).state;
-    return [clearLabel(r) + " · " + (RENDER_LABEL[rs] || rs), rs === "failed" ? "bad" : r.cleared ? "good" : "warn"];
+    var why = rs === "failed" ? (renderOf(r).limit_hit || renderOf(r).reason || "").split(/[\n|]/)[0].trim() : "";
+    if (why.length > 40) why = why.slice(0, 39) + "…";
+    return [clearLabel(r) + " · " + (RENDER_LABEL[rs] || rs) + (why ? " (" + why + ")" : ""), rs === "failed" ? "bad" : r.cleared ? "good" : "warn"];
   }
   function statusHtml(r) { var s = statusOf(r); return '<span class="status ' + s[1] + '">' + esc(s[0]) + "</span>"; }
   function renderLine(x) {

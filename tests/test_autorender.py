@@ -214,3 +214,12 @@ def test_backfill_orders_queued_songs_then_rotation_first(lib, jobs):
                        "VALUES ('s3',1,'queued',1,4,'user:1',0,0)")
     out = jobs.backfill(limit=10, log=lambda t: None)
     assert [q["song_id"] for q in out["queued"]] == ["s3", "s1", "s2", "s0"]
+
+
+def test_get_song_shows_why_the_render_failed(tools, jobs, lib):
+    tools.create_song(CALLER, "python", "Bad", {"song.py": "1"})
+    job = rows(jobs)[0]
+    jobs.run_one(cache(lib, ok=False))
+    got = tools.get_song(CALLER, "bad")
+    assert got["renders"] == {} and got["render"]["state"] == "failed"
+    assert got["render"]["reason"] and got["render"]["job_id"] == job["id"]

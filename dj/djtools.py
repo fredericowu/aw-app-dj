@@ -161,7 +161,18 @@ class DjTools:
             if p.is_file() and p.name not in ("revision.json",) and p.stat().st_size <= MAX_SOURCE_BYTES:
                 files[str(p.relative_to(d))] = p.read_text(errors="replace")
         return {"song_id": song_id, "revision": rev, "meta": m, "revision_info": info, "files": files,
-                "cleared": self.lib.is_cleared(song_id, rev), "renders": self.lib.renders(song_id, rev)}
+                "cleared": self.lib.is_cleared(song_id, rev), "renders": self.lib.renders(song_id, rev),
+                "render": self._render_status(song_id, rev)}
+
+    def _render_status(self, song_id: str, rev: int) -> dict:
+        """The newest render job of this revision: state and, when it failed, why (renders is empty then)."""
+        job = self.jobs.latest(song_id, rev) if hasattr(self.jobs, "latest") else None
+        if job is None:
+            return {"state": "none"}
+        out = {"state": job["state"], "job_id": job["id"], "requested_by": job["requested_by"]}
+        if job["state"] == "failed":
+            out.update(reason=job["reason"], limit_hit=job["limit_hit"])
+        return out
 
     def _song_doc(self, engine: str, song_id: str, title: str, entry: str, params, seed, extra=None) -> dict:
         doc = {"id": song_id, "title": str(title)[:120], "engine": engine, "entry": entry,

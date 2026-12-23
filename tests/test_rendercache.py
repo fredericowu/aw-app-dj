@@ -87,3 +87,26 @@ def test_image_id_missing_file(tmp_path):
     p = tmp_path / "id.json"
     p.write_text('{"git_sha":"g","toolchain_sha256":"%s"}' % ("f" * 64))
     assert rendercache.load_image_id(p)["fingerprint"] == "f" * 16
+
+
+def test_fresh_render_survives_when_stale_pinned_rows_fill_the_cap(made):
+    """Stale-toolchain pinned rows used to fill the cap, so each new render was evicted the moment it landed."""
+    old = {**IMAGE_ID, "fingerprint": "cd" * 8}
+    conn = stationdb.open_db(made.data / "station.db")
+    oc = rendercache.RenderCache(conn, made, image_id=old, render_fn=FakeRender())
+    oc.get_or_render("s1", 1)
+    oc.pin("s1", 1)
+    c = rendercache.RenderCache(conn, made, image_id=IMAGE_ID, render_fn=FakeRender())
+    c.max_bytes = oc.total_bytes() + 1          # stale row alone is just under the cap; any new file pushes it over
+    made.create_song(song_json("s2"), {"song.py": b"print(2)"}, AUTHOR, PROV)
+    got = c.get_or_render("s2", 1)
+    assert got["path"] is not None and got["path"].is_file()
+    assert c.lookup("s2", 1) is not None                       # still cached: the next station lookup hits
+    assert [r["song_id"] for r in conn.execute("SELECT song_id FROM render_cache")] == ["s2"]   # the stale pinned row made room
+
+
+def test_evict_keeps_the_fresh_row_even_when_nothing_else_can_go(cache):
+    c, _ = cache
+    c.max_bytes = 1                              # smaller than any render
+    c.get_or_render("s1", 1)
+    assert c.lookup("s1", 1) is not None
