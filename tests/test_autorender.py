@@ -146,16 +146,31 @@ def test_backfill_retries_a_failed_revision_once_per_boot_but_auto_submit_never_
     assert jobs.render_missing("user:7", log=lambda t: None)["queued"] == []           # already queued
 
 
-def test_cap_warning_names_the_numbers_when_the_library_cannot_fit(lib, jobs):
+def test_backfill_queues_only_what_fits_and_names_the_numbers_when_the_library_cannot(lib, jobs):
     for i in range(6):
         lib.create_song(song_json(f"s{i}"), {"song.py": b"%d" % i}, AUTHOR, PROV)
     c = cache(lib)
     c.get_or_render("s0", 1)
-    jobs._peek_cache = rendercache.RenderCache(jobs._conn, lib, image_id=IMAGE_ID, max_mb=0.003, render_fn=FakeRender())
+    size = c.total_bytes()
+    jobs._peek_cache = rendercache.RenderCache(jobs._conn, lib, image_id=IMAGE_ID, max_mb=(size * 3.5) / 1048576, render_fn=FakeRender())
     logged = []
     out = jobs.backfill(log=logged.append)
-    assert out["cap_warning"] and "5 more" in out["cap_warning"] and "cap is" in out["cap_warning"]
+    assert len(out["queued"]) == 2 and "5 more" in out["cap_warning"] and "cap is" in out["cap_warning"] and "Only 2 are queued" in out["cap_warning"]
     assert any("render cache too small" in t for t in logged)
+    assert jobs.render_missing("user:1", explicit=True, log=lambda t: None)["queued"] == []      # the same two are already queued
+
+
+def test_boot_backfill_retries_failures_once_per_toolchain_not_every_boot(made):
+    bad = renderjobs.RenderJobs(made, made.data / "station.db", image_id=IMAGE_ID, render_fn=FakeRender(ok=False))
+    bad.auto_submit("s1", 1)
+    assert bad.run_one(cache(made, ok=False))["state"] == "failed"
+    first = bad.backfill(log=lambda t: None)                          # first boot under this toolchain: tried again
+    assert [q["song_id"] for q in first["queued"]] == ["s1"]
+    assert bad.run_one(cache(made, ok=False))["state"] == "failed"
+    reboot = renderjobs.RenderJobs(made, made.data / "station.db", image_id=IMAGE_ID, render_fn=FakeRender(ok=False))
+    assert reboot.backfill(log=lambda t: None)["queued"] == []        # same toolchain: a deterministic failure is not looped
+    other = renderjobs.RenderJobs(made, made.data / "station.db", image_id={**IMAGE_ID, "fingerprint": "ef" * 8}, render_fn=FakeRender(ok=False))
+    assert [q["song_id"] for q in other.backfill(log=lambda t: None)["queued"]] == ["s1"]     # new toolchain: once more
 
 
 def test_library_rows_show_render_state(made, jobs):

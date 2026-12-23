@@ -88,7 +88,8 @@ def build(data: Path):
         cache.get_or_render(sid, 1)
     jobs.start()
     router = httpapi.Router()
-    library_api.register(router, lambda: lib, lambda: Station(rc), lambda: jobs)
+    station = Station(rc)
+    library_api.register(router, lambda: lib, lambda: station, lambda: jobs)
     ui.register(router)
     return router
 

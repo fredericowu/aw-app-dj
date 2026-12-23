@@ -111,6 +111,11 @@ class RenderJobs:
                                       "GROUP BY song_id, revision) m ON j.id=m.id").fetchall()
         return {(r["song_id"], r["revision"]): dict(r) for r in rows}
 
+    def _pc(self):
+        if self._peek_cache is None:
+            self._peek_cache = rendercache.RenderCache(self._conn, self.lib, **self._kw)
+        return self._peek_cache
+
     def _cached(self, song_id: str, revision: int) -> bool:
         """A valid cached render: lookup() checks the file and its hash (and drops a row whose audio is gone),
         the same check the preview route makes, so a lost WAV is rendered again rather than skipped."""
@@ -172,43 +177,54 @@ class RenderJobs:
         todo.sort(key=lambda k: 0 if k[0] in waiting else 1 if self.lib.in_rotation(k[0]) else 2)   # stable
         return todo
 
-    def _cap_note(self, todo) -> str | None:
-        """Numbers for the operator when the full library cannot fit the render cache (None when it fits).
-        A new render's size is estimated from the average of the renders already stored."""
-        cache = self._peek_cache
-        if cache is None or not todo:
-            return None
+    def _fit(self, todo):
+        """(how many of `todo` fit the render cache, numbers when not all of them do). A new render's size is estimated from
+        the average of the renders already stored; None when everything fits (or there is nothing to judge from)."""
+        cache = self._pc()
+        if not todo:
+            return len(todo), None
         with self._lock:
             n, tot = self._conn.execute("SELECT COUNT(*), COALESCE(SUM(size_bytes),0) FROM render_cache WHERE fingerprint=?",
                                         (cache.fingerprint,)).fetchone()
             avg = self._conn.execute("SELECT COALESCE(AVG(size_bytes),0) FROM render_cache").fetchone()[0] or 20 * 1048576
-        need = tot + avg * len(todo)
-        if need <= cache.max_bytes:
-            return None
+            pending = self._conn.execute("SELECT COUNT(*) FROM render_jobs WHERE state IN ('queued','running')").fetchone()[0]
+        tot += avg * pending                                    # renders already queued will take their share
+        if tot + avg * len(todo) <= cache.max_bytes:
+            return len(todo), None
+        fit = max(0, int((cache.max_bytes - tot) // avg))
         mb = lambda b: round(b / 1048576)
-        return (f"render cache too small for the whole library: {n} renders use {mb(tot)} MB, {len(todo)} more at about {mb(avg)} MB "
-                f"each need about {mb(need)} MB, the cap is {mb(cache.max_bytes)} MB (DJ_RENDER_CACHE_MAX_MB). Least recently used "
-                f"unpinned renders would be evicted: raise the cap")
+        return fit, (f"render cache too small for the whole library: {n} renders use {mb(tot)} MB, {len(todo)} more at about {mb(avg)} MB "
+                     f"each need about {mb(tot + avg * len(todo))} MB, the cap is {mb(cache.max_bytes)} MB (DJ_RENDER_CACHE_MAX_MB). "
+                     f"Only {fit} are queued so renders just made are not evicted again: raise the cap")
 
     def render_missing(self, requested_by: str, retry_failed: bool = True, log=print, explicit: bool = False) -> dict:
-        """Queue a render for every missing revision (and, with retry_failed, every failed one). Serial worker, all of them.
+        """Queue a render for every missing revision (and, with retry_failed, every failed one). Serial worker, all of them,
+        in priority order, as many as the render cache can hold (the numbers come back as cap_warning when that is fewer).
         explicit=True is an operator's click: it works with autorender switched off, like the Render button."""
         if not explicit and not autorender_enabled():
             return {"enabled": False, "queued": [], "cap_warning": None}
         todo = self.missing(retry_failed, explicit)
+        fit, warn = self._fit(todo)
         queued = []
-        for s, r in todo:
+        for s, r in todo[:fit]:
             job = self.submit(s, r, requested_by, unless_failed=not retry_failed)
             if job is not None:
                 queued.append({"song_id": s, "revision": r, "job_id": job["id"]})
-        warn = self._cap_note(todo)
         if warn:
             log(warn)
         return {"enabled": True, "queued": queued, "cap_warning": warn}
 
     def backfill(self, log=print) -> dict:
-        """On boot: queue every playable revision with no render under this toolchain (failed ones are tried once more)."""
-        out = self.render_missing(AUTO_BACKFILL, retry_failed=True, log=log)
+        """On boot: queue every playable revision with no render under this toolchain, as many as the cache holds. Revisions
+        whose last render failed are tried again once per toolchain (not on every boot: a deterministic failure would loop)."""
+        with self._lock:
+            fp = self._pc().fingerprint
+            seen = stationdb.kv_get(self._conn, "backfill_retry_fingerprint")
+        retry = fp != seen
+        out = self.render_missing(AUTO_BACKFILL, retry_failed=retry, log=log)
+        if retry:
+            with self._lock:
+                stationdb.kv_set(self._conn, "backfill_retry_fingerprint", fp)
         if out["queued"] or out.get("cap_warning"):
             text = f"autorender backfill: queued {len(out['queued'])} revision(s) for rendering" + (f"; WARNING {out['cap_warning']}" if out.get("cap_warning") else "")
             log(text)

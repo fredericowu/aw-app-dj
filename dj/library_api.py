@@ -111,22 +111,25 @@ class _LockedCache:
 
 
 def register(router, get_lib, get_station, get_jobs=None) -> None:
-    api_cache = {}
+    api_cache, api_lock = {}, threading.Lock()
 
     def rc():
         st = get_station()
         if st is None:
             return None
-        got = api_cache.get(id(st))
-        if got is None:
-            base, path = st.rc, getattr(st, "_db_path", None)
-            if path is None:
-                got = _LockedCache(base, base)             # a station without its own db path (offline drills): same connection, locked
-            else:
-                got = _LockedCache(rendercache.RenderCache(stationdb.open_db(path), base.lib, image_id=base.image_id,
-                                                           max_mb=base.max_bytes / 1048576, assets=base.assets, render_fn=base.render_fn), base)
-            api_cache.clear()
-            api_cache[id(st)] = got
+        with api_lock:
+            got = api_cache.get("cache") if api_cache.get("base") is st.rc else None
+            if got is None:
+                base, path = st.rc, getattr(st, "_db_path", None)
+                if path is None:
+                    got = _LockedCache(base, base)       # a station without its own db path (offline drills): same connection, locked
+                else:
+                    got = _LockedCache(rendercache.RenderCache(stationdb.open_db(path), base.lib, image_id=base.image_id,
+                                                               max_mb=base.max_bytes / 1048576, assets=base.assets, render_fn=base.render_fn), base)
+                old = api_cache.get("cache")
+                api_cache.update(base=st.rc, cache=got)
+                if old is not None and old._cache is not old._base:
+                    old._cache.conn.close()
         return got
 
     def parse(req, tail: str = ""):
