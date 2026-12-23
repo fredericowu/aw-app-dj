@@ -9,6 +9,7 @@ Layout under <data>/library (a git worktree, see dj.mirror):
     songs/<id>/revisions/<NNNN>/renders.json    latest render per toolchain fingerprint
     songs/<id>/clearance.jsonl               append-only clear / revoke events
     songs/<id>/meta.json deleted_at/deleted_by   soft delete (whole song): hidden everywhere, files kept until a purge
+    songs/<id>/meta.json deleted_revisions       soft delete of single revisions {"<n>": {at, by, note}}: revisions() skips them
     auto-clear.jsonl                         append-only operator switch for auto-clear (dj.autoclear), off when absent
     tools/<id>/meta.json                     music tools: sandboxed Python programs, same shape as songs
     tools/<id>/revisions/<NNNN>/tool.json + tool.py + revision.json   immutable, hashed like a song revision
@@ -216,9 +217,45 @@ class Library:
             self._touch()
             return meta
 
-    def revisions(self, song_id: str) -> list[int]:
+    def all_revisions(self, song_id: str) -> list[int]:
+        """Every revision on disk, soft-deleted ones included (numbering and integrity checks)."""
         d = self.song_dir(song_id) / "revisions"
         return sorted(int(p.name) for p in d.iterdir() if p.name.isdigit() and (p / "revision.json").is_file()) if d.is_dir() else []
+
+    def deleted_revisions(self, song_id: str) -> dict:
+        return (self.meta(song_id) or {}).get("deleted_revisions") or {}
+
+    def revisions(self, song_id: str) -> list[int]:
+        """The revisions that are not soft-deleted: what every list, render backfill and rotation works from."""
+        gone = self.deleted_revisions(song_id)
+        return [r for r in self.all_revisions(song_id) if str(r) not in gone]
+
+    def is_revision_deleted(self, song_id: str, revision: int) -> bool:
+        return str(int(revision)) in self.deleted_revisions(song_id)
+
+    def soft_delete_revision(self, song_id: str, revision: int, by: str, note: str = "") -> dict:
+        """Hide one revision everywhere. Files, renders and clearance.jsonl stay. The last live revision cannot go
+        (delete the song instead); when the current revision goes, current_revision moves to the newest live one."""
+        with self.lock():
+            meta = self.meta(song_id)
+            if meta is None:
+                raise LibraryError(f"no such song {song_id}")
+            rev = int(revision)
+            if rev not in self.all_revisions(song_id):
+                raise LibraryError(f"no revision {rev} of {song_id}")
+            if self.is_revision_deleted(song_id, rev):
+                raise LibraryError(f"revision {rev} of {song_id} is already deleted")
+            live = [r for r in self.revisions(song_id) if r != rev]
+            if not live:
+                raise LibraryError(f"revision {rev} is the last live revision of {song_id}: delete the song instead")
+            at = _iso()
+            meta.setdefault("deleted_revisions", {})[str(rev)] = {"at": at, "by": by, "note": note[:500]}
+            if meta.get("current_revision") == rev:
+                meta["current_revision"] = live[-1]
+            meta.setdefault("deletion_log", []).append({"action": "delete_revision", "revision": rev, "by": by, "at": at, "note": note[:500]})
+            _write_json(self.song_dir(song_id) / "meta.json", meta)
+            self._touch()
+            return meta
 
     def revision_info(self, song_id: str, revision: int) -> dict | None:
         return _read_json(self.revision_dir(song_id, revision) / "revision.json")
@@ -280,7 +317,7 @@ class Library:
                 raise LibraryError(f"no such song {song_id}")
             if meta.get("deleted_at"):
                 raise LibraryError(f"song {song_id} is deleted: restore it before adding a revision")
-            parent = self.revisions(song_id)[-1]
+            parent = self.all_revisions(song_id)[-1]
             info = self._write_revision(song_id, parent + 1, song_json, files, author, provenance,
                                         params, seed, note, parent)
             meta.update({"current_revision": info["revision"], "title": song_json["title"], "engine": song_json["engine"]})
@@ -355,7 +392,7 @@ class Library:
         """The only answer the mixer may use: the last clearance event for this revision
         is 'clear' and the source hash it recorded equals the hash of the files on disk, and the song is not
         soft-deleted (a restore brings the clearance back untouched: the log is never edited)."""
-        if self.is_deleted(song_id):
+        if self.is_deleted(song_id) or self.is_revision_deleted(song_id, revision):
             return False
         try:
             d = self.revision_dir(song_id, revision)
@@ -569,7 +606,7 @@ class Library:
         """Recompute every revision's source_sha256 and compare with revision.json."""
         out = []
         for sid in self.song_ids():
-            for rev in self.revisions(sid):
+            for rev in self.all_revisions(sid):
                 expected = (self.revision_info(sid, rev) or {}).get("source_sha256")
                 actual = dir_source_sha256(self.revision_dir(sid, rev))
                 out.append({"song_id": sid, "revision": rev, "expected": expected, "actual": actual,

@@ -46,7 +46,7 @@ def dependents(lib: libmod.Library, song_id: str) -> list[str]:
     for sid in lib.song_ids():
         if (lib.meta(sid) or {}).get("engine") != "tool":
             continue
-        for rev in lib.revisions(sid):
+        for rev in lib.all_revisions(sid):
             try:
                 doc = json.loads((lib.revision_dir(sid, rev) / "song.json").read_text())
             except (OSError, ValueError):

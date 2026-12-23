@@ -367,3 +367,91 @@ def test_render_of_a_deleted_song_is_refused_on_submit_and_when_the_job_starts(e
         assert done["state"] == "failed" and "deleted" in done["reason"]
     finally:
         httpd.shutdown()
+
+
+# -- revision delete + the DJ's delete tools (card 43f5bf3b) -------------------------------------------
+def _rev2(lib, sid="a"):
+    lib.add_revision(sid, song_json(sid), {"song.py": b"v2"}, AUTHOR, PROV)
+
+
+def test_delete_revision_hides_it_everywhere_but_keeps_files_and_clearance(env):
+    lib, conn, rc, st = env
+    _rev2(lib)
+    files = sorted(p.relative_to(lib.song_dir("a")).as_posix() for p in lib.song_dir("a").rglob("*") if p.is_file())
+    code, out = st.delete_revision("a", 2, "user:7", "bad take")
+    assert code == 200 and out["current_revision"] == 1
+    assert lib.revisions("a") == [1] and lib.all_revisions("a") == [1, 2] and lib.is_revision_deleted("a", 2)
+    assert lib.meta("a")["current_revision"] == 1 and lib.meta("a")["deleted_revisions"]["2"]["by"] == "user:7"
+    assert sorted(p.relative_to(lib.song_dir("a")).as_posix() for p in lib.song_dir("a").rglob("*") if p.is_file()) == files
+    assert conn.execute("SELECT current_revision FROM songs WHERE id='a'").fetchone()[0] == 1
+    assert any(e["kind"] == "revision_deleted" and e["revision"] == 2 for e in st.activity_since(0))
+    assert st.delete_revision("a", 2, "user:7")[0] == 409 and st.delete_revision("a", 9, "user:7")[0] == 404
+    assert lib.add_revision("a", song_json("a"), {"song.py": b"v3"}, AUTHOR, PROV)["revision"] == 3   # numbers never reused
+
+
+def test_a_deleted_revision_is_not_cleared_queued_or_in_the_render_backfill(env):
+    lib, conn, rc, st = env
+    _rev2(lib)
+    lib.clear("a", 2, "user:7")
+    assert lib.is_cleared("a", 2)
+    from dj import renderjobs
+    jobs = renderjobs.RenderJobs(lib, lib.data / "station.db", image_id=IMAGE_ID, render_fn=WavRender(25))
+    assert ("a", 2) in jobs.wanted()
+    st.delete_revision("a", 2, "user:7")
+    assert not lib.is_cleared("a", 2)
+    assert st.enqueue("a", 2, "end", 3, "user:u") == {"error": "no_such_revision"}
+    assert ("a", 2) not in jobs.wanted() and ("a", 1) in jobs.wanted()
+
+
+def test_delete_current_revision_moves_current_and_last_revision_is_refused(env):
+    lib, conn, rc, st = env
+    _rev2(lib)
+    assert lib.meta("a")["current_revision"] == 2
+    assert st.delete_revision("a", 2, "user:7")[0] == 200 and lib.meta("a")["current_revision"] == 1
+    code, out = st.delete_revision("a", 1, "user:7")
+    assert code == 409 and out["error"] == "last_revision" and lib.revisions("a") == [1]
+
+
+def test_delete_revision_is_refused_while_that_revision_is_queued_only(env):
+    lib, conn, rc, st = env
+    _rev2(lib)
+    lib.clear("a", 2, "user:7")
+    assert rc.get_or_render("a", 2)["path"]
+    qid = st.enqueue("a", 2, "end", 3, "user:u")["id"]
+    code, out = st.delete_revision("a", 2, "user:7")
+    assert code == 409 and out["error"] == "in_use" and f"#{qid}" in out["detail"]
+    assert st.delete_revision("a", 1, "user:7")[0] == 200            # r1 is not queued: only r2 is protected
+
+
+def test_dj_delete_tools_refuse_cleared_unless_force_and_never_queued(env):
+    lib, conn, rc, st = env
+    from dj.djtools import Caller
+    t, c = DjTools(lib, st, None, None), Caller("dj", "r9")
+    _rev2(lib, "b")
+    out = t.delete_revision(c, "b", 2)                                # r2 uncleared: allowed
+    assert out["deleted"] and lib.meta("b")["deleted_revisions"]["2"]["by"] == "dj:r9"
+    out = t.delete_song(c, "a")                                       # cleared: refused without force
+    assert out["error"] == "cleared" and out["cleared_revisions"] == [1] and not lib.is_deleted("a")
+    assert t.delete_revision(c, "b", 1)["error"] == "cleared"
+    qid = st.enqueue("c", None, "end", 3, "user:u")["id"]
+    out = t.delete_song(c, "c", force=True)                           # force never beats the queue
+    assert out["status"] == 409 and out["error"] == "in_use" and not lib.is_deleted("c")
+    st.remove(qid)
+    assert t.delete_song(c, "a", force=True)["deleted_by"] == "dj:r9" and lib.is_deleted("a")
+    assert t.delete_song(c, "a", force=True)["status"] == 409
+    assert t.delete_song(c, "nope")["error"] == "no_such_song"
+    assert [s["id"] for s in t.list_songs(c)["songs"]] == ["b", "c"]
+    assert t.get_song(c, "b", 2)["error"] == "no_such_revision"
+
+
+def test_http_revision_delete_is_operator_only_and_hides_the_revision(http):
+    lib, st, holder, base = http
+    _rev2(lib)
+    u = base + "/library/songs/a/revisions/2/delete"
+    assert call(u, "POST")[0] == 403 and call(u, "POST", sub="workspace-api-key")[0] == 403
+    code, out = call(u, "POST", {"note": "n"}, sub="7")
+    assert code == 200 and out["deleted"] and out["current_revision"] == 1
+    row = [s for s in call(base + "/library/songs")[1]["songs"] if s["id"] == "a"][0]
+    assert [r["revision"] for r in row["revisions"]] == [1]
+    assert call(u, "POST", sub="7")[0] == 404                                     # gone from the revision list
+    assert call(base + "/library/songs/a/revisions/1/delete", "POST", sub="7")[0] == 409   # the last one
