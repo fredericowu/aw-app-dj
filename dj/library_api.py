@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import threading
 
-from dj import autoclear
+from dj import autoclear, scorecard
 from dj import library as libmod
 from dj import preview as previewmod
 from dj import rendercache, stationdb
@@ -53,7 +53,25 @@ def render_state(cached: dict | None, job: dict | None) -> dict:
     return out
 
 
-def _revision_row(lib, rc, sid: str, rev: int, events: list, job: dict | None = None) -> dict:
+def scorecard_of(rc, sid: str, cached: dict | None) -> dict | None:
+    """The scorecard stored with the cached render (render.json), or None when the render has none yet (backfill pending)."""
+    if rc is None or cached is None:
+        return None
+    try:
+        sc = json.loads((rc.renders / cached["path"] / f"{sid}.render.json").read_text()).get("scorecard")
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return sc if isinstance(sc, dict) else None
+
+
+def scorecard_summary(sc: dict | None) -> dict | None:
+    if sc is None:
+        return None
+    return {"score": sc.get("score"), "gates_pass": sc.get("gates_pass"), "failing": sc.get("failing", []),
+            "analyzer_version": sc.get("analyzer_version"), "outdated": sc.get("analyzer_version") != scorecard.ANALYZER_VERSION}
+
+
+def _revision_row(lib, rc, sid: str, rev: int, events: list, job: dict | None = None, ratings: dict | None = None, who: str | None = None) -> dict:
     info = lib.revision_info(sid, rev) or {}
     cached = rc.peek(sid, rev) if rc is not None else None
     evs = [e for e in events if e["revision"] == rev]
@@ -67,7 +85,8 @@ def _revision_row(lib, rc, sid: str, rev: int, events: list, job: dict | None = 
             "revoked": bool(last and last["action"] == "revoke"),
             "auto_cleared": auto, "auto_clear_rule": last.get("rule") if auto else None,
             "rendered": cached is not None, "duration_s": cached.get("duration_s") if cached else None,
-            "render": render_state(cached, job)}
+            "render": render_state(cached, job), "scorecard": scorecard_summary(scorecard_of(rc, sid, cached)),
+            "rating": lib.rating_summary(sid, rev, who, doc=ratings)}
 
 
 def _peak(lib, rc, sid: str, rev: int, cached: dict) -> float | None:
@@ -159,7 +178,8 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         for sid in (lib.deleted_song_ids() if deleted else lib.live_song_ids()):
             meta = lib.meta(sid) or {}
             events = lib.clearance_events(sid)
-            rows = [_revision_row(lib, cache, sid, r, events, latest.get((sid, r))) for r in lib.revisions(sid)]
+            rdoc = lib.ratings_doc(sid)
+            rows = [_revision_row(lib, cache, sid, r, events, latest.get((sid, r)), rdoc, operator(req)) for r in lib.revisions(sid)]
             if cfg is not None:
                 for row in rows:
                     _auto_view(lib, cache, sid, row["revision"], row, cfg)
@@ -167,7 +187,7 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
             row = {"id": sid, "title": meta.get("title"), "engine": meta.get("engine"),
                    "archived": bool(meta.get("archived")), "current_revision": meta.get("current_revision"),
                    "rotation": meta.get("rotation", True) is not False,
-                   "revisions": rows}
+                   "rating": lib.song_rating(sid, rdoc), "revisions": rows}
             if deleted:
                 row.update(deleted_at=meta.get("deleted_at"), deleted_by=meta.get("deleted_by"))
             out.append(row)
@@ -254,7 +274,7 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         cached = cache.peek(sid, rev) if cache is not None else None
         jobs = get_jobs() if get_jobs else None
         job = jobs.latest(sid, rev) if jobs is not None else None
-        summary = _revision_row(lib, cache, sid, rev, events, job)
+        summary = _revision_row(lib, cache, sid, rev, events, job, who=operator(req))
         if cached is not None and "checks" in summary["render"]:
             summary["render"]["checks"]["peak_dbfs"] = _peak(lib, cache, sid, rev, cached)
         if operator(req):
@@ -262,6 +282,7 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         req.send_json(200, {"song": json.loads((d / "song.json").read_text()),
                             "revision": lib.revision_info(sid, rev), "files": files_of(d),
                             "renders": lib.renders(sid, rev), "summary": summary,
+                            "scorecard": scorecard_of(cache, sid, cached),
                             "preview_available": cached is not None,
                             # an older-toolchain render can be PLAYED but never counts for clearance or air
                             "older_render": bool(cached is None and cache is not None and cache.has_stale(sid, rev)),
@@ -315,14 +336,37 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         lib = get_lib()
         if action == "clear":
             cache = rc()
-            if cache is None or cache.lookup(sid, rev) is None:
+            found = cache.lookup(sid, rev) if cache is not None else None
+            if found is None:
                 return req.send_json(409, {"error": "no_render", "detail": "this revision has no passing cached render: "
                                            "render and listen to it before clearing it"})
+            sc = (found.get("report") or {}).get("scorecard")
+            if isinstance(sc, dict) and sc.get("gates_pass") is False:
+                return req.send_json(409, {"error": "scorecard_gates", "failing": [f for f in sc.get("failing", []) if f.startswith("gate:")],
+                                           "detail": "this revision fails the scorecard's hard gates: fix the song and render a new revision"})
             ev = lib.clear(sid, rev, who, note[:500])
         else:
             cache = rc()
             ev = lib.revoke(sid, rev, who, note[:500], extra={"fingerprint": cache.fingerprint} if cache is not None else None)
         req.send_json(200, {"event": ev, "cleared": lib.is_cleared(sid, rev)})
+
+    def rating(req):
+        """POST /library/songs/<id>/revisions/<n>/rating {stars: 1-5 | null}: the signed-in person's own rating of this revision."""
+        who = operator(req)
+        if who is None:
+            return req.send_json(403, {"error": "rating is an operator action: it needs a signed-in person, not an API key"})
+        got = parse(req)
+        if got is None:
+            return
+        sid, rev, _ = got
+        body = req.json()
+        if not isinstance(body, dict) or "stars" not in body:
+            return req.send_json(400, {"error": "body must be {\"stars\": 1-5 or null}"})
+        try:
+            out = get_lib().rate(sid, rev, who, body["stars"])
+        except libmod.LibraryError as e:
+            return req.send_json(400, {"error": str(e)})
+        req.send_json(200, {"song_id": sid, "revision": rev, "rating": out, "song_rating": get_lib().song_rating(sid)})
 
     def render(req):
         got = parse(req)
@@ -385,6 +429,8 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
             return clearance(req, got[3])
         if len(got) == 4 and got[3] == "render":
             return render(req)
+        if len(got) == 4 and got[3] == "rating":
+            return rating(req)
         req.send_json(404, {"error": "not found"})
 
     def job_view(j: dict) -> dict:

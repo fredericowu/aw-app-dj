@@ -63,6 +63,7 @@ class RenderJobs:
         self._kw = {k: v for k, v in dict(image_id=image_id, assets=assets, render_fn=render_fn, max_mb=max_mb).items() if v is not None}
         self._wake = threading.Event()
         self._stop = threading.Event()
+        self._rescore_all = threading.Event()      # set by render_missing: re-list the scorecards that need recomputing
         self._thread: threading.Thread | None = None
         self._conn = stationdb.open_db(db_path)
         self._lock = threading.Lock()
@@ -200,7 +201,10 @@ class RenderJobs:
     def render_missing(self, requested_by: str, retry_failed: bool = True, log=print, explicit: bool = False) -> dict:
         """Queue a render for every missing revision (and, with retry_failed, every failed one). Serial worker, all of them,
         in priority order, as many as the render cache can hold (the numbers come back as cap_warning when that is fewer).
-        explicit=True is an operator's click: it works with autorender switched off, like the Render button."""
+        explicit=True is an operator's click: it works with autorender switched off, like the Render button.
+        Also asks the worker to backfill any scorecard that is missing or from an older analyzer (audio is not re-rendered)."""
+        self._rescore_all.set()
+        self._wake.set()
         if not explicit and not autorender_enabled():
             return {"enabled": False, "queued": [], "cap_warning": None}
         todo = self.missing(retry_failed, explicit)
@@ -309,7 +313,25 @@ class RenderJobs:
             pass
         conn = stationdb.open_db(self.db_path)
         cache = rendercache.RenderCache(conn, self.lib, **self._kw)
+        todo: list | None = None
         while not self._stop.is_set():
             if self.run_one(cache) is None:
+                # Idle: bring older or missing scorecards up to the current analyzer, one revision at a time, so a job never waits behind it.
+                if self._rescore_all.is_set():
+                    self._rescore_all.clear()
+                    todo = None
+                if todo is None:
+                    try:
+                        todo = cache.outdated_scorecards()
+                    except Exception as e:
+                        print(f"scorecard backfill: listing failed: {type(e).__name__}: {e}")
+                        todo = []
+                if todo:
+                    sid, rev = todo.pop(0)
+                    try:
+                        cache.rescore(sid, rev)
+                    except Exception as e:
+                        print(f"scorecard backfill: {sid} r{rev}: {type(e).__name__}: {e}")
+                    continue
                 self._wake.wait(1.0)
                 self._wake.clear()

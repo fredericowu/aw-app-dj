@@ -21,6 +21,7 @@ from pathlib import Path
 
 from dj import library as libmod
 from dj import render as render_mod
+from dj import scorecard as scorecard_mod
 
 DEFAULT_IMAGE_ID = Path("/opt/dj/assets/image-id.json")
 DEFAULT_MAX_MB = 4096      # ~85 playable revisions at ~20 MB each is about 1.7 GB; 2048 left no room for revisions kept for air
@@ -188,9 +189,48 @@ class RenderCache:
                 "peak_dbfs": report.get("peak_dbfs"), "duration_s": report.get("duration_s"),
                 "rendered_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "run": None,
                 "requested_by": requested_by, "sandboxed": report.get("sandboxed"),
-                "wall_time_s": report.get("wall_time_s")})
+                "wall_time_s": report.get("wall_time_s"), "scorecard": report.get("scorecard")})
             self.evict(keep=(song_id, int(revision), sha))
             return {"hit": False, "path": wav, "report": report}
+
+    # -- scorecard backfill ---------------------------------------------------
+    def outdated_scorecards(self) -> list[tuple[str, int]]:
+        """(song, revision) of every cached render of the current toolchain whose scorecard is missing or from an older analyzer."""
+        out = []
+        for row in self.conn.execute("SELECT * FROM render_cache WHERE fingerprint=?", (self.fingerprint,)).fetchall():
+            try:
+                rep = json.loads((self.renders / row["path"] / f"{row['song_id']}.render.json").read_text())
+            except (OSError, ValueError):
+                continue
+            if not scorecard_mod.current(rep):
+                out.append((row["song_id"], row["revision"]))
+        return out
+
+    def rescore(self, song_id: str, revision: int) -> dict | None:
+        """Recompute the scorecard of an existing cached render from its audio and store it beside the render (render.json and
+        the revision's renders.json). The audio is never touched. None when there is no intact render to score."""
+        import soundfile as sf
+        with exclusive(self.lib.locks):
+            sha = libmod.dir_source_sha256(self.lib.revision_dir(song_id, revision))
+            row = self._row(song_id, revision, sha)
+            if row is None:
+                return None
+            d = self.renders / row["path"]
+            wav = d / f"{song_id}.wav"
+            if not wav.is_file() or file_sha256(wav) != row["sha256"]:
+                return None
+            rep_path = d / f"{song_id}.render.json"
+            rep = json.loads(rep_path.read_text())
+            pcm, sr = sf.read(str(wav), dtype="int16", always_2d=True)
+            song = json.loads((self.lib.revision_dir(song_id, revision) / "song.json").read_text())
+            rep["scorecard"] = scorecard_mod.analyse(pcm, sr, scorecard_mod.declared_of(song))
+            tmp = rep_path.with_name(rep_path.name + ".tmp")
+            tmp.write_text(json.dumps(rep, indent=2) + "\n")
+            os.replace(tmp, rep_path)
+            rec = self.lib.renders(song_id, revision).get(self.fingerprint)
+            if rec is not None:
+                self.lib.record_render(song_id, revision, self.fingerprint, dict(rec, scorecard=rep["scorecard"]))
+            return rep["scorecard"]
 
     # -- eviction ------------------------------------------------------------
     def _drop(self, row) -> None:

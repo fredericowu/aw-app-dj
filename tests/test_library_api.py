@@ -374,3 +374,47 @@ def test_preview_falls_back_to_an_older_toolchain_render_but_never_clears_on_it(
     assert code != 200 and not lib.is_cleared("a", 1)
     assert call(base + "/library/songs/b/revisions/1/preview")[0] == 404          # never rendered: still 404
     assert json.loads(call(base + "/library/songs/b/revisions/1")[1])["older_render"] is False
+
+
+def _stamp_scorecard(rc, sid, rev, **sc):
+    row = rc.peek(sid, rev)
+    p = rc.renders / row["path"] / f"{sid}.render.json"
+    rep = json.loads(p.read_text())
+    rep["scorecard"] = {"analyzer_version": 1, "score": 30, "gates_pass": True, "failing": [], **sc}
+    p.write_text(json.dumps(rep))
+
+
+def test_failing_scorecard_gate_blocks_clearance_and_shows_in_library(env):
+    lib, rc, base = env
+    rc.get_or_render("a", 1)
+    _stamp_scorecard(rc, "a", 1, gates_pass=False, failing=["gate:duration", "metric:exact_loop"])
+    row = json.loads(call(base + "/library/songs")[1])["songs"][0]["revisions"][0]
+    assert row["scorecard"]["score"] == 30 and row["scorecard"]["gates_pass"] is False
+    d = json.loads(call(base + "/library/songs/a/revisions/1")[1])
+    assert d["scorecard"]["failing"] == ["gate:duration", "metric:exact_loop"]
+    code, body, _ = call(base + "/library/songs/a/revisions/1/clear", "POST", {}, who())
+    assert code == 409 and json.loads(body)["error"] == "scorecard_gates" and json.loads(body)["failing"] == ["gate:duration"]
+    assert not lib.is_cleared("a", 1)
+    _stamp_scorecard(rc, "a", 1)                                    # gates pass: the same click now clears
+    assert call(base + "/library/songs/a/revisions/1/clear", "POST", {}, who())[0] == 200
+
+
+def test_rating_is_per_person_persisted_and_aggregated(env):
+    lib, rc, base = env
+    url = base + "/library/songs/a/revisions/1/rating"
+    assert call(url, "POST", {"stars": 4})[0] == 403                          # needs a person
+    assert call(url, "POST", {"stars": 4}, who("workspace-api-key"))[0] == 403
+    for bad in (0, 6, 3.5, "5", True, [1]):
+        assert call(url, "POST", {"stars": bad}, who("1"))[0] == 400
+    assert call(url, "POST", {}, who("1"))[0] == 400
+    code, body, _ = call(url, "POST", {"stars": 4}, who("1"))
+    assert code == 200 and json.loads(body)["rating"] == {"avg": 4.0, "count": 1, "mine": 4}
+    call(url, "POST", {"stars": 5}, who("2"))
+    call(url, "POST", {"stars": 2}, who("1"))                                  # replaces person 1's rating
+    row = json.loads(call(base + "/library/songs", headers=who("2"))[1])["songs"][0]
+    assert row["revisions"][0]["rating"] == {"avg": 3.5, "count": 2, "mine": 5} and row["rating"]["avg"] == 3.5
+    # persisted in the library files, so it survives a restart of the service
+    assert library.Library(lib.data).rating_summary("a", 1, "user:1")["mine"] == 2
+    code, body, _ = call(url, "POST", {"stars": None}, who("1"))
+    assert json.loads(body)["rating"]["count"] == 1
+    assert call(base + "/library/songs/a/revisions/9/rating", "POST", {"stars": 3}, who("1"))[0] == 404

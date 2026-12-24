@@ -353,6 +353,44 @@ class Library:
     def renders(self, song_id: str, revision: int) -> dict:
         return _read_json(self.revision_dir(song_id, revision) / "renders.json", {})
 
+    # -- human ratings (songs/<id>/ratings.json: {"<rev>": {"<rater>": {"stars", "at"}}}) ------
+    def ratings_doc(self, song_id: str) -> dict:
+        return _read_json(self.song_dir(song_id) / "ratings.json", {})
+
+    def rate(self, song_id: str, revision: int, rater: str, stars: int | None) -> dict:
+        """One 1-5 rating per person per revision; setting it again replaces it, stars=None removes it."""
+        if stars is not None and (isinstance(stars, bool) or not isinstance(stars, int) or not 1 <= stars <= 5):
+            raise LibraryError("stars must be an integer from 1 to 5 (or null to clear)")
+        if int(revision) not in self.all_revisions(song_id):
+            raise LibraryError(f"no revision {revision} of {song_id}")
+        with self.lock():
+            p = self.song_dir(song_id) / "ratings.json"
+            doc = _read_json(p, {})
+            mine = doc.setdefault(str(int(revision)), {})
+            if stars is None:
+                mine.pop(rater, None)
+            else:
+                mine[rater] = {"stars": stars, "at": _iso()}
+            if not mine:
+                doc.pop(str(int(revision)), None)
+            _write_json(p, doc)
+            self._touch()
+        return self.rating_summary(song_id, revision, rater)
+
+    @staticmethod
+    def _summarise(votes: list[int], mine: int | None) -> dict:
+        return {"avg": round(sum(votes) / len(votes), 2) if votes else None, "count": len(votes), "mine": mine}
+
+    def rating_summary(self, song_id: str, revision: int, rater: str | None = None, doc: dict | None = None) -> dict:
+        doc = self.ratings_doc(song_id) if doc is None else doc
+        rows = doc.get(str(int(revision)), {})
+        return self._summarise([v["stars"] for v in rows.values()], (rows.get(rater) or {}).get("stars") if rater else None)
+
+    def song_rating(self, song_id: str, doc: dict | None = None) -> dict:
+        """Aggregate over every rating of every revision of the song."""
+        doc = self.ratings_doc(song_id) if doc is None else doc
+        return self._summarise([v["stars"] for rows in doc.values() for v in rows.values()], None)
+
     # -- clearance ---------------------------------------------------------
     def _clearance_path(self, song_id: str) -> Path:
         return self.song_dir(song_id) / "clearance.jsonl"

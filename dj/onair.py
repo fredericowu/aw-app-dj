@@ -99,6 +99,12 @@ class OnAir:
     def _track(self, sid, rev, title, engine) -> dict:
         d = {"title": _clip(title or "Untitled", TITLE_MAX), "engine": _clip(engine or "", 24)}
         d.update(self._details_of(sid, rev))
+        try:
+            r = self.lib.rating_summary(sid, int(rev))
+            if r["count"]:
+                d["rating"] = {"avg": r["avg"], "count": r["count"]}
+        except Exception:
+            pass
         return d
 
     # -- the state ---------------------------------------------------------

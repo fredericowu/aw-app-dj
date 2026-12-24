@@ -459,7 +459,8 @@
       return '<button type="button" class="track" data-song="' + esc(s.id) + '" data-rev="' + r.revision + '" data-key="' + esc(s.id + "/" + r.revision) + '" aria-current="' + on + '"' + fail + '>' +
         '<span><strong>' + esc(s.title || s.id) + '</strong><small><span class="engine">' + esc(s.engine || "?") + '</span> · r' + r.revision +
         (s.archived ? " · archived" : "") + (r.pending_manual && S.autoClear && S.autoClear.enabled ? " · needs manual clear" : "") + '</small></span>' +
-        '<span>' + statusHtml(r) + '</span><span class="time">' + fmt(r.duration_s != null ? r.duration_s : c.duration_s) + '</span></button>';
+        '<span>' + statusHtml(r) + (r.scorecard ? ' <small class="' + (r.scorecard.gates_pass ? "" : "bad") + '" title="Scorecard score">' + r.scorecard.score + '</small>' : "") +
+        (r.rating && r.rating.count ? ' <small title="Average rating">★' + Number(r.rating.avg).toFixed(1) + '</small>' : "") + '</span><span class="time">' + fmt(r.duration_s != null ? r.duration_s : c.duration_s) + '</span></button>';
     }).join("");
     box.scrollTop = scroll;
     if (focused) { var f = box.querySelector('[data-key="' + focused.replace(/"/g, "") + '"]'); if (f) f.focus({ preventScroll: true }); }
@@ -576,6 +577,50 @@
       fact("Peak", c.peak_dbfs == null ? null : Number(c.peak_dbfs).toFixed(1) + " dBFS") + fact("Checks", "Passed") + '</div><span class="status good">Duration, loudness and peak checks passed</span>';
   }
 
+  var GATE_LABEL = { renders: "Renders", not_silent: "Not silent", peak: "Peak and clipping", loudness: "Loudness", no_dead_air: "No dead air", no_long_tail: "No long silent tail", duration: "Duration 2-4 min" };
+  function gateValue(k, g) {
+    if (k === "loudness") return g.value == null ? "n/a" : Number(g.value).toFixed(1) + " LUFS (target " + g.target + " +/- " + g.tolerance + ")";
+    if (k === "peak") return (g.value == null ? "n/a" : Number(g.value).toFixed(1) + " dBFS") + ", " + (g.clipped_samples || 0) + " clipped";
+    if (k === "duration") return Number(g.value).toFixed(0) + " s";
+    if (k === "no_dead_air" || k === "no_long_tail") return Number(g.value).toFixed(1) + " s (max " + g.limit + ")";
+    if (k === "not_silent") return Math.round(g.value * 100) + "% of frames audible";
+    return g.pass ? "ok" : "failed";
+  }
+  function scorecardHtml(sc, sm) {
+    if (!sc) return '<div class="zone" id="scorecard"><h3>Scorecard</h3><p class="muted small">' + (sm && sm.rendered ? "Not scored yet. Render all (or an idle moment) computes it for existing renders." : "Render this revision to score it.") + '</p></div>';
+    var m = sc.metrics || {}, st = sc.style || {}, gates = sc.gates || {}, c = m.energy_contrast || {}, b = m.spectral_balance || {}, l = m.layers || {}, lp = m.exact_loop || {}, h = m.hook || {};
+    var rows = Object.keys(gates).map(function (k) {
+      var g = gates[k];
+      return '<li><span class="status ' + (g.pass ? "good" : "bad") + '">' + esc((GATE_LABEL[k] || k) + ": " + (g.pass ? "pass" : "FAIL")) + '</span> <small>' + esc(gateValue(k, g)) + '</small></li>';
+    }).join("");
+    var fit = function (v) { return v == null ? "not declared" : v === 1 ? "match" : v === 0.5 ? "relative key" : "mismatch"; };
+    return '<div class="zone" id="scorecard"><h3>Scorecard</h3><div class="facts">' +
+      fact("Score", sc.score + " / 100") + fact("Hard gates", sc.gates_pass ? "All pass" : "FAILED (cannot be cleared)") + fact("Analyzer", "v" + sc.analyzer_version) + '</div>' +
+      '<ul class="plain" id="sc-gates">' + rows + '</ul>' +
+      '<div class="facts">' + fact("Energy contrast", (c.spread_db != null ? c.spread_db + " dB across sections" : null)) +
+      fact("Spectral balance", b.low != null ? "low " + Math.round(b.low * 100) + "% · mid " + Math.round(b.mid * 100) + "% · high " + Math.round(b.high * 100) + "%" : null) +
+      fact("Active layers", l.active_bands_mean) + fact("Exact loop", lp.is_loop ? "Yes (" + lp.lag_s + " s)" : "No") +
+      fact("Repetition / hook", h.present ? "Yes (every " + h.lag_s + " s)" : "Weak") +
+      fact("Tempo", (st.tempo && st.tempo.measured_bpm != null ? st.tempo.measured_bpm + " BPM" : "n/a") + " · " + fit(st.tempo && st.tempo.fit)) +
+      fact("Key", ((st.key && st.key.measured) || "n/a") + " · " + fit(st.key && st.key.fit)) + '</div>' +
+      (sc.failing && sc.failing.length ? '<p class="small bad" id="sc-failing">Failing: ' + esc(sc.failing.join(", ")) + '</p>' : '') + '</div>';
+  }
+  function starsHtml(sm) {
+    var r = sm.rating || {}, mine = r.mine || 0, out = '<div class="row" id="rating" role="group" aria-label="Rating">';
+    for (var i = 1; i <= 5; i++) {
+      out += '<button type="button" data-action="rate" data-value="' + i + '" aria-pressed="' + (mine === i) + '" aria-label="' + i + ' star' + (i > 1 ? "s" : "") + '">' + (i <= mine ? "★" : "☆") + ' ' + i + '</button>';
+    }
+    if (mine) out += '<button type="button" data-action="rate" data-value="0">Clear my rating</button>';
+    return out + '<small id="rating-summary">' + (r.count ? Number(r.avg).toFixed(1) + " average from " + r.count + " rating" + (r.count > 1 ? "s" : "") : "No ratings yet") + '</small></div>';
+  }
+  function rateRev(stars) {
+    var sel = S.sel;
+    api("library/songs/" + encodeURIComponent(sel.sid) + "/revisions/" + sel.rev + "/rating", { method: "POST", body: { stars: stars || null } }).then(function (r) {
+      if (!r.ok) { toast("Rating refused (" + r.status + "): " + errText(r)); return; }
+      pollLibrary(); S.detail = null; $("detail").dataset.key = ""; loadDetail();
+    });
+  }
+
   var SECTIONS = ["Overview", "Preview", "Clearance", "Revisions", "Source"];
   function sectionHtml(d) {
     var sm = d.summary, rv = d.revision || {}, pv = rv.provenance || {}, sid = S.sel.sid, evs = d.clearance || [], last = evs[evs.length - 1];
@@ -583,10 +628,11 @@
       var inRot = (songRow(sid) || {}).rotation !== false;
       return '<h3>Track information</h3><div class="facts">' + fact("Engine", d.song.engine) + fact("Author", who(rv.author)) + fact("Created", (rv.created_at || "").slice(0, 10)) +
         fact("Rotation", inRot ? "In rotation (when cleared)" : "Out of rotation") + '</div>' +
+        '<h3>Your rating</h3>' + starsHtml(sm) + scorecardHtml(d.scorecard, sm) +
         '<p class="muted">' + esc(pv.notes || "No provenance notes recorded.") + '</p>' + (pv.source_url ? '<p class="small"><code>' + esc(pv.source_url) + '</code></p>' : "") +
         (rv.note ? '<p class="small">Revision note: ' + esc(rv.note) + '</p>' : "") + '<div class="zone"><h3>Preview</h3>' + playerHtml(d) + '</div>';
     }
-    if (S.section === "Preview") return '<h3>Preview checks</h3>' + playerHtml(d);
+    if (S.section === "Preview") return '<h3>Preview checks</h3>' + playerHtml(d) + scorecardHtml(d.scorecard, sm);
     if (S.section === "Clearance") {
       var sha = String(sm.source_sha256 || ""), canClear = d.preview_available && !sm.cleared;
       var help = sm.cleared ? "This revision is already cleared." : !d.preview_available ? "Render this revision before clearing." : "Allows this revision to go on air.";
@@ -1042,6 +1088,7 @@
     if (a === "revision") { select(S.sel.sid, parseInt(b.dataset.value, 10), "Revisions"); return; }
     if (a === "preview") { togglePreview(); return; }
     if (a === "clear-rev") { act("clear"); return; }
+    if (a === "rate") { rateRev(parseInt(b.dataset.value, 10)); return; }
     if (a === "revoke") {
       ask("Revoke clearance for r" + S.sel.rev + "?", "This revision stops being selected for future airplay. You can clear it again later.",
         "Revoke clearance", function () { act("revoke"); });
