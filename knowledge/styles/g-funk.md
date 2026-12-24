@@ -113,7 +113,7 @@ Instrumental template at 94 BPM: one bar = 4 x 60/94 = 2.553 s.
 | Hook out | 8 | 20.4 | Everything in, lead an octave up at the end |
 | Outro | 4 | 10.2 | Drums out, pad and lead tail, final slide |
 
-Total: 72 bars x 4 x 60/94 = 72 x 2.553 = 183.8 s (inside 170-190 s).
+Total: 72 bars x 4 x 60/94 = 72 x 2.553 = 183.8 s (inside the 60-300 s range, near the 180 s target).
 
 ## Mix notes
 

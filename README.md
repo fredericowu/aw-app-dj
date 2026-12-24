@@ -17,11 +17,11 @@ five seed songs. No mixer, DJ agent or streaming yet.
 - **Songs** (`songs/<id>/song.json` + source): Neon Rain (Csound, the reference)
   and four originals: Dotted Lanterns (Python), Glass Tide (Strudel), Copper
   Wire (scsynth), Amber Static (Sonic Pi). All 96 BPM, A minor, uncleared (clearance lives in the library, not the song).
-- **DJ default length** (`prompts/dj.md`): songs the DJ writes default to about three minutes (170-190 s, 150-200 s
-  accepted) with a planned section arrangement and variety from recent songs; shorter only on request. The seed
+- **DJ default length** (`prompts/dj.md`): songs the DJ writes may be 1-5 minutes (60-300 s) with a 3 minute target (about 180 s; the scorecard adds
+  up to 5 points near it) with a planned section arrangement and variety from recent songs; shorter only on request. The seed
   songs stay at 60 s (Glass Tide pins `seconds: 60`); a new Strudel or Sonic Pi song created without a `seconds` param is stored with
   `seconds: 180` (existing revisions keep the 60 s render fallback).
-- **Checks** (`dj/checks.py`): 55-200 s (one to about three minutes), not silent, zero clipped samples, peak at
+- **Checks** (`dj/checks.py`): 60-300 s (one to five minutes, target three), not silent, zero clipped samples, peak at
   or below -1 dBFS, integrated loudness -16 LUFS +/- 1 LU for every track.
 - **Image**: `docker build -f container/Dockerfile .` (context = repo root). The
   last build stage renders every song with the network disabled and runs the
@@ -45,16 +45,16 @@ five seed songs. No mixer, DJ agent or streaming yet.
 Every engine child process runs inside bubblewrap (`dj/sandbox.py`): new user, mount, PID, network, IPC
 and UTS namespaces, no `/proc`, no `/data`, an empty environment, a read-only root with only `/usr`, `/etc`,
 `/opt/venv`, the assets and the Strudel and Sonic Pi harnesses bound in, and one writable directory, the render scratch.
-The song is copied into the scratch first, so an engine never sees the library. Limits: 720 s wall time,
-900 s CPU, 1 GB memory for the process tree (watchdog), 256 MB of output, 64 processes. A boot self-test
+The song is copied into the scratch first, so an engine never sees the library. Limits: 1100 s wall time,
+1200 s CPU, 1 GB memory for the process tree (watchdog), 256 MB of output, 64 processes. A boot self-test
 (`GET /sandbox/check`, the "DJ sandbox" doctor entry) runs hostile canaries through the same path; if it
 fails, only the image's seed songs may render (unsandboxed, as before) and everything else is refused with
 `sandbox unavailable`. `DJ_SANDBOX=off` exists for unit tests only.
 
 - `dj/renderjobs.py`: one sequential low-priority worker; a failed job keeps its reason and the limit hit; a
   job running at restart is marked failed. A (song, revision) with a queued or running job is never queued twice.
-  The wall limit leaves room for a 200 s track: the slowest engine measured (Python, pretty_midi + FluidSynth +
-  Pedalboard) took 110.7 s for a 64 s song, about 1.7x real time, so a 200 s track needs about 350 s.
+  The wall limit leaves room for a 300 s track: the slowest engine measured (Python, pretty_midi + FluidSynth +
+  Pedalboard) took 110.7 s for a 64 s song, about 1.7x real time, so a 300 s track needs about 520 s of the 1100 s wall (a 2x margin).
 - Autorender (app setting `autorender`, env `DJ_AUTORENDER`, default on): every song or revision the DJ writes
   (`create_song`, including tool songs, and `add_revision`) is queued as `requested_by: auto` right after the write.
   On start, the current revision of every live song with no render is queued as `auto:backfill`, at most 10 per
@@ -124,7 +124,7 @@ you accept that, and audit the Library.
 - When on, after each render job a revision is auto-cleared only when **all** of these hold:
   1. the job finished and a valid cached render exists for the current source under the **current toolchain
      fingerprint** (which hashes `dj/checks.py`, so a render from before the checks changed never counts), and its
-     report re-passes duration 55-200 s, loudness -16 +/- 1 LUFS and peak <= -1 dBFS;
+     report re-passes duration 60-300 s, loudness -16 +/- 1 LUFS and peak <= -1 dBFS;
   2. the song is not deleted, it is not already cleared, and it was never revoked under the current fingerprint (a revoke records the
      fingerprint; a revoke from before this feature blocks auto-clear for good);
   3. it is in scope;

@@ -12,7 +12,7 @@ samples are in `cookbook/sonicpi`. This is the dialect subset on our harness, no
 - Keep time with `use_bpm`, one `live_loop` per part, each looping the same bar length (sleep the same total per pass).
   Drive sections from a shared bar counter: `b = tick(:bar)` at the top of every loop, then `sec(b)` from a `define`d function.
   There is no `sync`, `cue`, `set`/`get`, `time_warp` or `at`.
-- Set `params.seconds` to 170-190 and plan bars to match: `bars = seconds * BPM / 240`. 128 BPM x 96 bars = 180 s.
+- Set `params.seconds` to 60-300 (target about 180) and plan bars to match: `bars = seconds * BPM / 240`. 128 BPM x 96 bars = 180 s.
 - Wrap note symbols in `note()` before arithmetic: `note(:c4) + 12`, `note(n) + k`. Notes inside a ring or array of symbols too.
 - Pick the synth with `use_synth :name` and then `play 60, ...`. Only the 38 playable synths in the cookbook exist.
 - Release short notes (`release: 0.3`) and wrap a whole loop body in one `with_fx`, not one per note (limits: 800 voices, ~490 fx).
@@ -71,7 +71,7 @@ end
 Every loop ticks `:bar` once per pass and sleeps 4 beats in total. Add parts the same way.
 
 ## Limits
-Length 170-190 s (`params.seconds`, at most 199). Loudness -16 LUFS +/- 1 (gain is adjusted by the worker). Peak at or
+Length 60-300 s, target about 180 (`params.seconds`, at most 299). Loudness -16 LUFS +/- 1 (gain is adjusted by the worker). Peak at or
 below -1 dBFS. No window below -60 dBFS RMS after the first 0.5 s and before the last 2 s. A typo fails in under a second,
 so test small before writing 96 bars.
 

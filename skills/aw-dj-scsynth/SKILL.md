@@ -46,7 +46,7 @@ def kick(amp=0.9):
 ```
 
 ## Limits
-170-190 s of score; -16 LUFS +/- 1; peak at or below -1 dBFS; the offline render is `scsynth -N`.
+Valid 60-300 s of score (target about 180 s); -16 LUFS +/- 1; peak at or below -1 dBFS; the offline render is `scsynth -N`.
 
 ## Pre-render checklist
 1. Every source synth frees itself; effects sit in group 2.

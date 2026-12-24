@@ -16,11 +16,14 @@ import numpy as np
 
 from dj import checks
 
-ANALYZER_VERSION = 1
+ANALYZER_VERSION = 2
 
 # -- hard gates ---------------------------------------------------------------------------------------------
-GATE_MIN_DURATION_S = checks.MIN_DURATION_S    # aligned with the render contract (55-200 s) so no revision the station
-GATE_MAX_DURATION_S = checks.MAX_DURATION_S    # could air before becomes uncleareable; the card's 2-4 min is a product call
+GATE_MIN_DURATION_S = checks.MIN_DURATION_S    # aligned with the render contract (60-300 s) so no revision the station
+GATE_MAX_DURATION_S = checks.MAX_DURATION_S    # could air before becomes uncleareable; 1-5 min valid, 3 min is the target
+TARGET_DURATION_S = 180.0         # soft target: a bonus, never a gate
+DURATION_BONUS_MAX = 5.0          # points added at exactly the target
+DURATION_BONUS_SPAN_S = 120.0     # the bonus fades linearly to 0 this far from the target (60 s and 300 s get none)
 GATE_LUFS_TOLERANCE = 2.0         # around the station target (checks.TARGET_LUFS), looser than the render contract
 GATE_PEAK_CEILING_DBFS = -0.1     # strictly below full scale
 QUIET_DBFS = -50.0                # a 0.5 s frame below this RMS is "quiet"
@@ -301,6 +304,11 @@ def _tempo_fit(measured: float | None, declared) -> float | None:
     return 0.0
 
 
+def duration_bonus(d: float) -> float:
+    """Soft score bonus, 0..DURATION_BONUS_MAX points, for a length near TARGET_DURATION_S."""
+    return round(DURATION_BONUS_MAX * _clip01(1.0 - abs(d - TARGET_DURATION_S) / DURATION_BONUS_SPAN_S), 2)
+
+
 def analyse(pcm16: np.ndarray, sr: int, declared: dict | None = None, stats: dict | None = None) -> dict:
     """Scorecard of a published 16-bit track. `declared` = {"bpm", "key"} from song.json; `stats` = checks.analyse()."""
     declared = declared or {}
@@ -318,6 +326,8 @@ def analyse(pcm16: np.ndarray, sr: int, declared: dict | None = None, stats: dic
              "not_loop": 0.0 if loop["is_loop"] else 1.0, "tempo": tfit, "key": kfit}
     used = {k: v for k, v in parts.items() if v is not None}
     raw = 100.0 * sum(WEIGHTS[k] * v for k, v in used.items()) / sum(WEIGHTS[k] for k in used)
+    bonus = duration_bonus(stats["duration_s"])
+    raw = min(100.0, raw + bonus)
     failing = [f"gate:{k}" for k, v in gates.items() if not v["pass"]]
     gates_pass = not failing
     if loop["is_loop"]:
@@ -336,7 +346,7 @@ def analyse(pcm16: np.ndarray, sr: int, declared: dict | None = None, stats: dic
     if not gates_pass:
         score = min(score, SCORE_CAP_ON_GATE_FAIL)
     return {
-        "analyzer_version": ANALYZER_VERSION, "score": score, "gates_pass": gates_pass, "failing": failing, "gates": gates,
+        "analyzer_version": ANALYZER_VERSION, "duration_bonus": bonus, "score": score, "gates_pass": gates_pass, "failing": failing, "gates": gates,
         "metrics": {"energy_contrast": contrast, "spectral_balance": balance, "layers": layers, "exact_loop": loop, "hook": hook},
         "style": {"tempo": {"declared_bpm": declared.get("bpm"), "measured_bpm": None if bpm is None else round(bpm, 1), "fit": tfit},
                   "key": {"declared": declared.get("key"), "measured": key, "fit": kfit}},

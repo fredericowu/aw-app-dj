@@ -64,7 +64,7 @@ e
 ```
 
 ## Limits
-170-190 s; -16 LUFS +/- 1; peak at or below -1 dBFS; no silent window after the first 0.5 s.
+Valid 60-300 s (target about 180 s); -16 LUFS +/- 1; peak at or below -1 dBFS; no silent window after the first 0.5 s.
 
 ## Pre-render checklist
 1. The reverb/master instrument starts at 0 and runs past the last note.

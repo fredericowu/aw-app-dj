@@ -23,8 +23,8 @@ Existing tools: `blend-two`, `tape-slow`.
   `-085-v2`, `glass-tide-x-neon-rain` and `-v2`, plus `slow-rain-study-tape-mashup`: eight near duplicates of three sources.
   Use `add_revision` on one tool song (a changed `params` is a new revision), and `delete_song` any test one you made.
 - Do not use an uncleared input; the render refuses it.
-- Do not assume a short cap: the old 62 s cap of `tape-slow` came from an older 65 s sandbox limit. Songs are now 55-200 s;
-  pass `max_s` (about 180) for a station-length result, and never let output fall under 55 s.
+- Do not assume a short cap: the old 62 s cap of `tape-slow` came from an older 65 s sandbox limit. Songs are now 60-300 s (1-5 min, target 3 min);
+  pass `max_s` (about 180) for a station-length result, and never let output fall under 60 s or exceed 300 s.
 - Do not use more memory than the sandbox gives (1024 MB, float32, one input at a time).
 - Do not queue, clear or air a tool song yourself.
 
@@ -51,6 +51,6 @@ sf.write(a.out, x * min(1.0, 0.98 / peak), sr, subtype="FLOAT")
 ## Pre-render checklist
 1. Tool reused if one fits; otherwise a new id, with `list_tools` checked.
 2. Every input is cleared and rendered.
-3. Output is float32, under the sandbox limits and 55-200 s.
+3. Output is float32, under the sandbox limits and 60-300 s.
 4. One tool song per source pair, revisions for tweaks.
 5. After the render: state `done`, loudness and peak quoted from `get_render`.
