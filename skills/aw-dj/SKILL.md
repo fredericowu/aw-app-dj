@@ -43,7 +43,7 @@ operator listens, clears and airs them. The DJ reads this skill with `get_music_
    (hidden from Library, rotation and renders; an operator can restore a song). They refuse queued or on-air items, a
    song's last revision, and cleared items unless `force=true`, which is only for an exact deletion the operator asked for.
 8. Reusable code: `create_tool` / `add_tool_revision` store a Python program; a mashup is `create_song(engine="tool",
-   tool={id, revision}, inputs=[...])` over CLEARED input revisions.
+   tool={id, revision}, inputs=[...])` over CLEARED input revisions; a generator tool needs no `inputs`.
 
 ## Engines and when to use each
 | Engine | Files | Reach for it when |
@@ -53,7 +53,7 @@ operator listens, clears and airs them. The DJ reads this skill with `get_music_
 | strudel | one `.js` pattern; params `seconds` (default 180), `cps` | live-coding style patterns, quick drum/bass grooves |
 | scsynth | `song.py` writing an OSC score (`--out score.osc --seed N`, supriya) | SuperCollider SynthDefs, buses and groups |
 | sonicpi | one `song.rb` in the Sonic Pi dialect (`live_loop`, `play`, `sample`, `with_fx`); params `seconds` (default 180) | Sonic Pi sounds and its CC0 samples; a documented subset, an unknown word fails the render with its line (`cookbook/sonicpi`) |
-| tool | `tool={id, revision}` + `inputs` | mixes and mashups over cleared songs |
+| tool | `tool={id, revision}` + optional `inputs` | mixes and mashups over cleared songs, or an original song from a generator tool (no inputs) |
 
 Engines run offline in a sandbox: no audio device, no network. Cookbooks and tested snippets are in
 `get_music_reference()`. Any length from 1 to 5 minutes (60-300 s) is valid and the target is 3 minutes (about 180 s), with a planned section

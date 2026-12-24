@@ -9,9 +9,14 @@ Read with `get_music_reference(topic="aw-dj-tool")`. A tool is a Python program 
 a tool song is `create_song(engine="tool", tool={id, revision}, inputs=[{song_id, revision}], params=...)`.
 Existing tools: `blend-two`, `tape-slow`.
 
+**Original tool song from scratch (generator tool):** `inputs` is optional. Write a tool that synthesises the whole song
+(numpy, `--seed`, 60-300 s), then `create_tool_song`: `create_song(engine="tool", tool={id, revision}, params=...)` with
+`inputs` omitted or `[]`. In the tool, an empty `inputs.json` list is normal. A song with no inputs is never auto-cleared;
+an operator clears it in Library.
+
 ## Do
 - Use `list_tools` and `get_tool` first: reuse a tool (`tape-slow`, `blend-two`) before writing a new one.
-- Inputs must be CLEARED, rendered revisions. If one is not cleared, say "ask the operator to clear it in Library" and stop.
+- Inputs, when you pass any, must be CLEARED, rendered revisions. If one is not cleared, say "ask the operator to clear it in Library" and stop.
 - Call it as `tool.py --params params.json --inputs inputs.json --out raw.wav --seed N --soundfont sf2`. Read inputs with
   `json.load`; each entry carries the input wav path (handle a dict with `inputs`, or a list of dicts or strings).
 - Write float32, cap the output length yourself (a 3 s fade at the cap) and scale if the peak exceeds about 0.98.

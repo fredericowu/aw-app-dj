@@ -183,6 +183,15 @@ def test_tool_then_two_songs_and_a_mashup_needs_cleared_inputs(tools, lib):
     assert "wobble" in tools.get_tool(CALLER, "wobble")["files"]["tool.json"]
 
 
+def test_generator_tool_song_needs_no_inputs(tools, lib):
+    tools.create_tool(CALLER, "gen", "Gen", "print('t')\n", "d", "n")
+    for kw in ({}, {"inputs": []}):
+        r = tools.create_song(CALLER, "tool", "Gen Song" + str(len(kw)), tool={"id": "gen", "revision": 1}, **kw)
+        assert r["revision"] == 1 and r["cleared"] is False
+    with pytest.raises(ValueError, match="tool="):
+        tools.create_song(CALLER, "tool", "No Tool")
+
+
 def test_lineup_render_notes_and_activity(tools, lib):
     tools.create_song(CALLER, "python", "A", {"song.py": "1"})
     tools.create_song(CALLER, "python", "B", {"song.py": "1"})
