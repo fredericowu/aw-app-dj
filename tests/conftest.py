@@ -23,8 +23,9 @@ class FakeRender:
     def __init__(self, ok=True, jitter=0.0):
         self.calls, self.ok, self.jitter = 0, ok, jitter
 
-    def __call__(self, song_dir, out_dir, assets=None):
+    def __call__(self, song_dir, out_dir, assets=None, **kw):
         self.calls += 1
+        self.kw = kw
         song = json.loads((song_dir / "song.json").read_text())
         out_dir.mkdir(parents=True, exist_ok=True)
         body = (song_dir / song["entry"]).read_bytes() + b"|%d" % self.calls + b"x" * 1000
@@ -73,7 +74,7 @@ class WavRender:
     def __init__(self, seconds=30.0, ok=True):
         self.seconds, self.ok, self.calls = seconds, ok, 0
 
-    def __call__(self, song_dir, out_dir, assets=None):
+    def __call__(self, song_dir, out_dir, assets=None, **_kw):
         import numpy as np
         import soundfile as sf
         self.calls += 1

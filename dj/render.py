@@ -26,6 +26,23 @@ from dj import checks, engines, library, sandbox, scorecard
 
 DEFAULT_ASSETS = Path("/opt/dj/assets")
 REQUIRED = ("id", "title", "engine", "entry", "seed")
+# Floor of the render contract before v0.33.0 (55-200 s). A revision cleared under it keeps airing down to this floor:
+# the 60 s minimum applies to new clearances only. Kept here, not in checks.py, because checks.py is part of the toolchain
+# fingerprint and changing it would re-render the whole cleared library.
+GRANDFATHER_MIN_DURATION_S = 55.0
+
+
+def grandfather_duration(reasons: list[str], stats: dict) -> tuple[list[str], str | None]:
+    """(reasons without the duration reason, warning) when the only duration fault is a length between the old and the
+    new floor; otherwise (reasons, None)."""
+    d = stats["duration_s"]
+    if not GRANDFATHER_MIN_DURATION_S <= d < checks.MIN_DURATION_S:
+        return reasons, None
+    kept = [r for r in reasons if not r.startswith("duration ")]
+    if len(kept) == len(reasons):
+        return reasons, None
+    return kept, (f"duration {d} s is below the {checks.MIN_DURATION_S:g} s minimum: kept on air because this revision was "
+                  f"cleared under the earlier {GRANDFATHER_MIN_DURATION_S:g} s floor")
 
 
 def load_song(song_dir: Path) -> dict:
@@ -72,7 +89,8 @@ def stage(song_dir: Path, work: Path, tool_dir: Path | None = None, inputs: list
 
 
 def render(song_dir: Path, out_dir: Path, assets: Path = DEFAULT_ASSETS, tool_dir: Path | None = None,
-           inputs: list[Path] | None = None) -> dict:
+           inputs: list[Path] | None = None, grandfathered: bool = False) -> dict:
+    """grandfathered: this revision is already cleared, so a length in 55-60 s is a warning, not a failure."""
     song = load_song(song_dir)
     source_sha = library.dir_source_sha256(song_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -116,6 +134,10 @@ def render(song_dir: Path, out_dir: Path, assets: Path = DEFAULT_ASSETS, tool_di
             report["sandboxed"] = sandbox.last_run_sandboxed()
             report.update(stats)
             reasons = checks.verdict(stats)
+            if grandfathered:
+                reasons, warning = grandfather_duration(reasons, stats)
+                if warning:
+                    report["warnings"] = [warning]
             if reasons and "peak_retry" in report:
                 r = report["peak_retry"]
                 reasons.append(f"auto-retry cut {r['cut_db']} dB (first peak {r['first_peak_dbfs']} dBFS, {r['over_db']} dB too loud) "
