@@ -24,7 +24,7 @@ class Render:
     def __init__(self, **rep):
         self.rep, self.calls = rep, 0
 
-    def __call__(self, song_dir, out_dir, assets=None, tool_dir=None, inputs=None):
+    def __call__(self, song_dir, out_dir, assets=None, tool_dir=None, inputs=None, **_kw):
         self.calls += 1
         song = json.loads((song_dir / "song.json").read_text())
         out_dir.mkdir(parents=True, exist_ok=True)

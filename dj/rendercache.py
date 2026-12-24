@@ -163,6 +163,8 @@ class RenderCache:
             final = self._dir(song_id, revision)
             tmp = final.with_name(final.name + ".partial")
             shutil.rmtree(tmp, ignore_errors=True)
+            if self.lib.is_cleared(song_id, revision):
+                stage = {**stage, "grandfathered": True}     # cleared under the old 55 s floor: 55-60 s still airs, with a warning
             report = self.render_fn(rev_dir, tmp, self.assets, **stage)
             if not report["pass"]:
                 shutil.rmtree(tmp, ignore_errors=True)

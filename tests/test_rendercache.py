@@ -110,3 +110,15 @@ def test_evict_keeps_the_fresh_row_even_when_nothing_else_can_go(cache):
     c.max_bytes = 1                              # smaller than any render
     c.get_or_render("s1", 1)
     assert c.lookup("s1", 1) is not None
+
+
+def test_cleared_revision_is_rendered_grandfathered_and_uncleared_is_not(made):
+    conn = stationdb.open_db(made.data / "station.db")
+    fr = FakeRender()
+    c = rendercache.RenderCache(conn, made, image_id=IMAGE_ID, render_fn=fr)
+    c.get_or_render("s1", 1)
+    assert "grandfathered" not in fr.kw
+    made.clear("s1", 1, "user:t")
+    c.fingerprint = "otherfingerprint0"          # a new toolchain: the cleared revision has to render again
+    c.get_or_render("s1", 1)
+    assert fr.kw == {"grandfathered": True}

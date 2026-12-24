@@ -59,14 +59,14 @@ def test_a_new_tool_revision_leaves_old_songs_cache_valid(env):
     conn = stationdb.open_db(env.data / "station.db")
     seen = []
 
-    def fr(song_dir, out_dir, assets=None, tool_dir=None, inputs=None):
+    def fr(song_dir, out_dir, assets=None, tool_dir=None, inputs=None, **_kw):
         seen.append((tool_dir.name, len(inputs)))
         return WavRender(5)(song_dir, out_dir, assets)
 
     rc = rendercache.RenderCache(conn, env, image_id=IMAGE_ID, render_fn=fr)
     tool_song(env, "t1", ("in1",), hz=1)
     # inputs render through the same cache first (their own renders are plain songs)
-    rc.render_fn = lambda sd, od, assets=None, **kw: (fr(sd, od, assets, **kw) if kw else WavRender(5)(sd, od, assets))
+    rc.render_fn = lambda sd, od, assets=None, **kw: (fr(sd, od, assets, **kw) if "tool_dir" in kw else WavRender(5)(sd, od, assets))
     assert rc.get_or_render("t1", 1, requested_by="agent:dj")["path"]
     assert seen == [("0001", 1)]
     env.add_tool_revision("mix", TOOL + b"# v2\n", AUTHOR, note="v2")

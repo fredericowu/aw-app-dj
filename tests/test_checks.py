@@ -85,3 +85,20 @@ def test_mono_and_wrong_rate_are_rejected():
     assert any("stereo" in w for w in checks.verdict(st))
     st["channels"], st["sample_rate"] = 2, 48000
     assert any("sample rate" in w for w in checks.verdict(st))
+
+
+@pytest.mark.parametrize("seconds,kept", [(54.9, False), (55.0, True), (58.0, True), (59.99, True), (60.0, False), (120.0, False)])
+def test_grandfather_duration_only_forgives_the_old_floor_band(seconds, kept):
+    from dj import render
+    st = measure(music(seconds))
+    why = checks.verdict(st)
+    left, warning = render.grandfather_duration(why, st)
+    assert (warning is not None) is kept
+    assert any("duration" in w for w in left) is (not kept and any("duration" in w for w in why))
+
+
+def test_grandfather_keeps_every_other_failure():
+    from dj import render
+    st = measure(np.zeros((int(58 * SR), 2)))
+    left, warning = render.grandfather_duration(checks.verdict(st), st)
+    assert warning and any("silent" in w for w in left) and not any(w.startswith("duration") for w in left)
