@@ -1,7 +1,7 @@
 """Acceptance checks for a rendered track. One module, used by the image build
 stage, first boot and CI, so a track either passes everywhere or nowhere.
 
-Contract: duration 55-200 s (about one to three minutes); not silent; zero clipped samples and sample peak at
+Contract: duration 60-300 s (one to five minutes, target three); not silent; zero clipped samples and sample peak at
 or below -1 dBFS; integrated loudness within 1 LU of ONE station-wide target.
 """
 from __future__ import annotations
@@ -13,8 +13,8 @@ import numpy as np
 TARGET_LUFS = -16.0
 LUFS_TOLERANCE = 1.0
 PEAK_CEILING_DBFS = -1.0
-MIN_DURATION_S = 55.0
-MAX_DURATION_S = 200.0
+MIN_DURATION_S = 60.0
+MAX_DURATION_S = 300.0
 SILENCE_FLOOR_DBFS = -60.0
 SILENCE_WINDOW_S = 2.0
 SILENCE_HOP_S = 0.5

@@ -191,11 +191,11 @@ def test_library_rows_show_render_state(made, jobs):
     assert library_api.render_state(None, None) == {"state": "none", "job_id": None, "requested_by": None}
 
 
-def test_the_sandbox_wall_limit_covers_a_200_s_track():
+def test_the_sandbox_wall_limit_covers_a_300_s_track():
     from dj import checks, sandbox
     # slowest engine measured: 110.7 s of wall time for a 64 s song (Python engine) -> about 1.73x real time
-    assert sandbox.LIMITS["wall_s"] >= 1.73 * 200 * 2 and sandbox.LIMITS["cpu_s"] >= sandbox.LIMITS["wall_s"]
-    assert checks.MAX_DURATION_S == 200.0
+    assert sandbox.LIMITS["wall_s"] >= 1.73 * 300 * 2 and sandbox.LIMITS["cpu_s"] >= sandbox.LIMITS["wall_s"]
+    assert checks.MAX_DURATION_S == 300.0
 
 
 def test_manifest_declares_the_autorender_setting():

@@ -39,7 +39,7 @@ arrange([8, stack(pad)], [16, stack(kick, hats, bass, pad)], [8, stack(pad)], [3
 (Params: `{"cps": 0.4, "seconds": 180}`.)
 
 ## Limits
-170-190 s; -16 LUFS +/- 1; peak at or below -1 dBFS; no silent window after the first 0.5 s.
+Valid 60-300 s (target about 180 s); -16 LUFS +/- 1; peak at or below -1 dBFS; no silent window after the first 0.5 s.
 
 ## Pre-render checklist
 1. `cps` and `seconds` agree with the bar count.

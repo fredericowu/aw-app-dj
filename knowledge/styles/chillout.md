@@ -102,7 +102,7 @@ Instrumental template at 90 BPM: one bar = 4 x 60/90 = 2.667 s.
 | B2 | 8 | 21.3 | Fullest point, all layers |
 | Outro | 4 | 10.7 | Beat drops, pad and EP tail |
 
-Total: 68 bars x 4 x 60/90 = 68 x 2.667 = 181.3 s (inside 170-190 s).
+Total: 68 bars x 4 x 60/90 = 68 x 2.667 = 181.3 s (inside the 60-300 s range, near the 180 s target).
 
 ## Mix notes
 

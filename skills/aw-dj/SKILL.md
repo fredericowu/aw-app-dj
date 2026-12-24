@@ -56,8 +56,8 @@ operator listens, clears and airs them. The DJ reads this skill with `get_music_
 | tool | `tool={id, revision}` + `inputs` | mixes and mashups over cleared songs |
 
 Engines run offline in a sandbox: no audio device, no network. Cookbooks and tested snippets are in
-`get_music_reference()`. Length is about three minutes (170-190 s; 150-200 s accepted), with a planned section
-arrangement; shorter only on request, never below 55 s.
+`get_music_reference()`. Any length from 1 to 5 minutes (60-300 s) is valid and the target is 3 minutes (about 180 s), with a planned section
+arrangement; shorter or longer only when the piece calls for it, never below 60 s or above 300 s.
 
 Engine skills (one per engine, load the one you use): `aw-dj-python`, `aw-dj-csound`, `aw-dj-strudel`, `aw-dj-scsynth`,
 `aw-dj-sonicpi`, `aw-dj-tool`.
@@ -136,7 +136,7 @@ Rule: do not reuse the same presets across songs. Check the previous songs' note
 or program for the lead, pad and bass than the last few songs used, and say in the note what you chose.
 
 ## Render checks (all must pass)
-- Duration 55-200 s, not silent: every 2 s window above -60 dBFS RMS (the first 0.5 s and the last 2 s may be quiet).
+- Duration 60-300 s (1-5 min, target 3 min), not silent: every 2 s window above -60 dBFS RMS (the first 0.5 s and the last 2 s may be quiet).
 - Integrated loudness -16 LUFS +/- 1 LU. The render worker adjusts gain to the target, so the mix is judged after
   that gain change.
 - Zero clipped samples and sample peak at or below -1 dBFS (the hard check). Aim for a peak below -3 dBFS. Keep the
@@ -144,7 +144,7 @@ or program for the lead, pad and bass than the last few songs used, and say in t
   -7 dBFS); compress or limit transients and remeasure.
 
 ## Sandbox limits
-Wall time 720 s, CPU 900 s, memory 1024 MB (resident memory of the whole process tree), output 256 MB, 64
+Wall time 1100 s, CPU 1200 s, memory 1024 MB (resident memory of the whole process tree), output 256 MB, 64
 processes, no network. Plugins and long songs are where it bites.
 - Use float32 buffers (`np.float32`), never float64 stereo arrays of a whole song at several stems.
 - Mix stems into the song buffer one at a time and `del` each stem before the next. Do not hold all stems at once.
@@ -157,7 +157,7 @@ processes, no network. Plugins and long songs are where it bites.
   plugin that only starts after its first audio block. Give plugin renders `duration` that covers the last note plus
   its release, and make every section play something.
 - Dead loops: a `while` that waits on a condition never reached (scheduler, note stream, `wait_render` followed by
-  an unchanged retry). The 720 s wall limit kills it. Bound every loop by bars or seconds.
+  an unchanged retry). The 1100 s wall limit kills it. Bound every loop by bars or seconds.
 - Peak or clipping failures: stacked stems summed over full scale. Lower stems or limit before the final gain.
 - Wrong loudness: very dense or very sparse mixes. Remeasure from the report and adjust balance, not just gain.
 - Uncleared song queued: `not_cleared`. Report it, do not work around it.

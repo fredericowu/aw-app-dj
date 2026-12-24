@@ -390,8 +390,9 @@ def test_the_mcp_path_is_not_served_on_the_edge_port(web):
 # -- default song length and arrangement guidance ---------------------------------------------
 def test_the_dj_prompt_defaults_to_three_minutes_with_an_arrangement_and_keeps_the_rules():
     text = (ROOT / "prompts/dj.md").read_text()
-    assert "about three minutes" in text and "170-190 s" in text and "150 to 200 s" in text
-    assert "only when the operator asks" in text and "never below 55 s" in text
+    assert "1 to 5 minutes (60-300 s)" in text and "target is 3 minutes" in text and "about 180 s" in text
+    assert "60-300 s (one to five minutes) is the hard check" in text
+    assert "or the operator asks" in text and "never below 60 s or above 300 s" in text
     assert "not a one-minute loop" in text and "intro 16 | build 8 | drop 24 | breakdown 16" in text
     assert "list_songs and get_dj_notes" in text and "motif" in text
     # the rules that never bend are still there

@@ -136,7 +136,7 @@ def test_dead_air_and_long_tail_gates():
 def test_duration_gate_follows_the_render_contract():
     assert normal_card()["gates"]["duration"]["pass"]
     base = {"peak_dbfs": -3.0, "clipped_samples": 0, "loudness_lufs": -16.0}
-    for d, ok in ((54.0, False), (55.5, True), (100.0, True), (199.5, True), (201.0, False)):
+    for d, ok in ((59.0, False), (60.5, True), (100.0, True), (299.5, True), (301.0, False)):
         g = scorecard._gates({**base, "duration_s": d}, np.full(int(d * 2), -20.0))
         assert g["duration"]["pass"] is ok, d
 
@@ -227,3 +227,17 @@ def _legacy_render(song_dir, out):
            "loudness_lufs": -16.0, "peak_dbfs": -3.0, "sha256": hashlib.sha256(wav.read_bytes()).hexdigest()}
     (out / f"{song['id']}.render.json").write_text(json.dumps(rep))
     return rep
+
+
+def test_duration_bonus_peaks_at_three_minutes_and_fades_out():
+    assert scorecard.duration_bonus(180.0) == scorecard.DURATION_BONUS_MAX
+    assert scorecard.duration_bonus(120.0) == scorecard.duration_bonus(240.0) == scorecard.DURATION_BONUS_MAX / 2
+    assert scorecard.duration_bonus(60.0) == scorecard.duration_bonus(300.0) == 0.0
+    assert scorecard.duration_bonus(500.0) == 0.0
+    assert scorecard.duration_bonus(180.0) > scorecard.duration_bonus(150.0) > scorecard.duration_bonus(90.0)
+
+
+def test_scorecard_reports_the_bonus_and_never_exceeds_100():
+    sc = normal_card()
+    assert sc["duration_bonus"] == scorecard.duration_bonus(sc["gates"]["duration"]["value"])
+    assert 0 <= sc["score"] <= 100

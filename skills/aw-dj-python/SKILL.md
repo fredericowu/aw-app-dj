@@ -57,7 +57,7 @@ sf.write(a.out, mix, SR, subtype="FLOAT")
 ```
 
 ## Limits
-170-190 s, 1024 MB resident (whole process tree), 720 s wall, 900 s CPU. A plugin song takes 40-110 s wall.
+60-300 s (target about 180), 1024 MB resident (whole process tree), 1100 s wall, 1200 s CPU. A plugin song takes 40-110 s wall for about 1-3 minutes; a 5-minute song needs roughly 1.7x real time (about 520 s of the 1100 s wall) and a float64 stereo stem of 300 s is about 212 MB, so keep stems float32 and few.
 
 ## Pre-render checklist
 1. float32 everywhere, stems released one by one.
