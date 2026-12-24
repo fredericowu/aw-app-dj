@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from dj import checks, engines, library, sandbox
+from dj import checks, engines, library, sandbox, scorecard
 
 DEFAULT_ASSETS = Path("/opt/dj/assets")
 REQUIRED = ("id", "title", "engine", "entry", "seed")
@@ -123,6 +123,8 @@ def render(song_dir: Path, out_dir: Path, assets: Path = DEFAULT_ASSETS, tool_di
             report["reason"] = reasons
             report["pass"] = not reasons
             if report["pass"]:
+                # Same step, same samples as the published file: the scorecard is a pure function of the audio and song.json's declared bpm/key.
+                report["scorecard"] = scorecard.analyse(pcm, sr, scorecard.declared_of(song), stats)
                 sf.write(str(wav_path) + ".tmp.wav", pcm, sr, subtype="PCM_16")
                 os.replace(str(wav_path) + ".tmp.wav", wav_path)
                 report["sha256"] = _sha256(wav_path)

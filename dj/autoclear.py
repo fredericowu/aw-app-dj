@@ -124,6 +124,9 @@ def _checks_pass(rep: dict) -> str | None:
         return f"loudness {l:.1f} LUFS is outside {checks.TARGET_LUFS:.0f} +/- {checks.LUFS_TOLERANCE:.0f} LU"
     if p > checks.PEAK_CEILING_DBFS:
         return f"peak {p:.1f} dBFS is above {checks.PEAK_CEILING_DBFS:.0f} dBFS"
+    sc = rep.get("scorecard")
+    if isinstance(sc, dict) and sc.get("gates_pass") is False:
+        return "scorecard hard gate failed: " + ", ".join(f[5:] for f in sc.get("failing", []) if f.startswith("gate:"))
     return None
 
 

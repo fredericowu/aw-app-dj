@@ -161,6 +161,7 @@
     if (cur) {
       if (cur.engine) chips.appendChild(el("span", "chip eng", engineName(cur.engine)));
       if (cur.bpm) chips.appendChild(el("span", "chip", Math.round(cur.bpm) + " BPM"));
+      if (cur.rating) chips.appendChild(el("span", "chip", "\u2605 " + Number(cur.rating.avg).toFixed(1) + " (" + cur.rating.count + ")"));
       if (cur.key) chips.appendChild(el("span", "chip", cur.key));
       if (cur.mood) chips.appendChild(el("span", "chip", cur.mood));
       if (cur.by === "Request") chips.appendChild(el("span", "chip", "Requested"));
