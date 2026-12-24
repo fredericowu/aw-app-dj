@@ -222,7 +222,8 @@ class DjTools:
                     entry: str | None = None, song_id: str | None = None, tool: dict | None = None,
                     inputs: list[dict] | None = None) -> dict:
         """Create a song (revision 1). engine: csound, python, scsynth, sonicpi, strudel (files = {name: source text}) or tool
-        (tool = {id, revision}, inputs = [{song_id, revision}] of CLEARED revisions, params). It never airs until an operator clears it."""
+        (tool = {id, revision}, optional inputs = [{song_id, revision}] of CLEARED revisions, params;
+        a generator tool needs no inputs). It never airs until an operator clears it."""
         if engine != "tool" and engine not in ENGINES:
             raise ValueError("engine must be csound, python, scsynth, sonicpi, strudel or tool")
         sid = libmod.check_slug(song_id or slugify(title), "song id")
@@ -233,8 +234,9 @@ class DjTools:
         seed = int(seed) if seed is not None else int(hashlib.sha256(sid.encode()).hexdigest()[:8], 16)
         prov = _provenance(provenance)
         if engine == "tool":
-            if not tool or not inputs:
-                raise ValueError("a tool song needs tool={id, revision} and inputs=[{song_id, revision}]")
+            if not tool:
+                raise ValueError("a tool song needs tool={id, revision}; inputs=[{song_id, revision}] of cleared songs is optional "
+                                 "(omit it or pass [] for a generator tool that synthesises from nothing)")
             info = self.lib.create_tool_song({"id": sid, "title": str(title)[:120], "seed": seed}, tool, inputs, params or {},
                                              caller.author, prov, note=note)
         else:

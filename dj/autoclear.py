@@ -227,7 +227,7 @@ def evaluate(lib, rc, song_id: str, revision: int, cfg: dict | None = None, foun
         except libmod.LibraryError as e:
             return no(f"tool song does not resolve: {e}")
         if not ins:
-            return no("tool song has no inputs")
+            return no("tool song has no inputs (a generator tool song is never auto-cleared; an operator clears it)")
         for sid, r in ins:
             if not lib.is_cleared(sid, r):
                 return no(f"input {sid} r{r} is not cleared")
