@@ -142,7 +142,7 @@ def test_duration_gate_follows_the_render_contract():
 
 
 def test_style_mismatch_is_reported():
-    sc = normal_card(bpm=90, key="F# major")
+    sc = normal_card(bpm=100, key="F# major")    # not 1:1, 2:1, 3:2 or 4:3-related to a 60/120 read of a 120 BPM track
     assert "style:tempo_mismatch" in sc["failing"] and "style:key_mismatch" in sc["failing"]
 
 
@@ -241,3 +241,49 @@ def test_scorecard_reports_the_bonus_and_never_exceeds_100():
     sc = normal_card()
     assert sc["duration_bonus"] == scorecard.duration_bonus(sc["gates"]["duration"]["value"])
     assert 0 <= sc["score"] <= 100
+
+
+def _clicks(bpm, seconds=60.0, dotted=False):
+    """Click track at `bpm`. `dotted` swaps the strong beat for a bar-long figure of 3/4-beat hits (a strong lag at
+    4/3 of the tempo): the single-lag estimator measured 112 for 84 BPM on it."""
+    n = int(seconds * SR)
+    out = np.zeros(n)
+    rng = np.random.default_rng(5)
+
+    def hit(at, amp):
+        i = int(at * SR)
+        m = min(int(0.05 * SR), n - i)
+        if m > 0:
+            out[i:i + m] += rng.standard_normal(m) * amp * np.exp(-np.arange(m) / 400)
+
+    beat = 60.0 / bpm
+    for k in range(int(seconds / beat)):
+        hit(k * beat, 0.2 if dotted else 0.9 if k % 4 == 0 else 0.6)
+    if dotted:        # four 3/4-beat hits per 4-beat bar (3-3-3-3 over 4 beats, then rest)
+        for bar in range(int(seconds / (4 * beat))):
+            for j in range(4):
+                hit(bar * 4 * beat + j * 0.75 * beat, 0.9 if j == 0 else 0.72)
+    return out
+
+
+@pytest.mark.parametrize("bpm", [60, 72, 84, 96, 100, 120, 128, 140, 150, 170])
+def test_tempo_of_click_tracks(bpm):
+    measured = scorecard._tempo(_clicks(bpm), SR)
+    assert abs(measured - bpm) <= 0.02 * bpm or abs(measured - bpm / 2) <= 0.02 * bpm    # an octave down is allowed
+    assert scorecard._tempo_fit(measured, bpm) == 1.0
+
+
+@pytest.mark.parametrize("bpm", [84, 96, 120])
+def test_tempo_ignores_dotted_subdivision(bpm):
+    measured = scorecard._tempo(_clicks(bpm, dotted=True), SR)
+    assert abs(measured - bpm) <= 0.02 * bpm or abs(measured - bpm / 2) <= 0.02 * bpm, measured    # never 4/3 of it
+
+
+@pytest.mark.parametrize("measured,want,fit", [(84.0, 84, 1.0), (168.0, 84, 1.0), (42.0, 84, 1.0), (126.0, 84, 1.0),
+                                               (56.0, 84, 1.0), (112.0, 84, 0.0), (100.0, 84, 0.0)])
+def test_tempo_fit_accepts_metrical_ratios(measured, want, fit):
+    assert scorecard._tempo_fit(measured, want) == fit
+
+
+def test_analyzer_version_bumped_so_old_scorecards_are_outdated():
+    assert scorecard.ANALYZER_VERSION >= 3 and not scorecard.current({"analyzer_version": 2})

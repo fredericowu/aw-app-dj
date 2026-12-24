@@ -16,7 +16,7 @@ import numpy as np
 
 from dj import checks
 
-ANALYZER_VERSION = 2
+ANALYZER_VERSION = 3
 
 # -- hard gates ---------------------------------------------------------------------------------------------
 GATE_MIN_DURATION_S = checks.MIN_DURATION_S    # aligned with the render contract (60-300 s) so no revision the station
@@ -42,6 +42,8 @@ LOOP_R = 0.98
 HOOK_MIN_LAG_S, HOOK_MAX_LAG_S = 4.0, 32.0
 HOOK_SIM = 0.6
 TEMPO_TOL = 0.05
+TEMPO_COMB_K = 8                 # lag multiples summed per candidate tempo (a beat grid repeats; a subdivision does not)
+TEMPO_FIT_RATIOS = (1.0, 2.0, 0.5, 1.5, 2.0 / 3.0)   # declared tempo read at another metrical level still fits
 SCORE_CAP_ON_GATE_FAIL = 39
 
 WEIGHTS = {"contrast": 20, "balance": 15, "layers": 15, "hook": 15, "not_loop": 15, "tempo": 10, "key": 10}
@@ -220,7 +222,7 @@ def _hook(bands: np.ndarray, sr: int) -> dict:
 
 
 def _tempo(mono: np.ndarray, sr: int) -> float | None:
-    """BPM from the autocorrelation of positive spectral flux (60-180 BPM, hop 512)."""
+    """BPM from a comb over the autocorrelation of positive spectral flux (60-180 BPM, 0.25 steps, hop 512)."""
     n, hop = 1024, 512
     k = (len(mono) - n) // hop
     if k < 64:
@@ -236,14 +238,24 @@ def _tempo(mono: np.ndarray, sr: int) -> float | None:
     f = np.fft.rfft(flux, size)
     ac = np.fft.irfft(f * np.conj(f), size)[: len(flux)]
     fps = sr / hop
-    lo, hi = int(fps * 60 / 180), int(fps * 60 / 60)
-    seg = ac[lo:hi + 1]
-    i = int(np.argmax(seg)) + lo
-    if 0 < i < len(ac) - 1:      # parabolic refinement
-        a, b, c = ac[i - 1], ac[i], ac[i + 1]
-        den = a - 2 * b + c
-        i = i + (0.5 * (a - c) / den if den != 0 else 0.0)
-    return float(60.0 * fps / i)
+    ac = ac / ac[0]
+    # Comb over candidate tempos: the mean autocorrelation at 1..K multiples of the candidate's period. A single-lag
+    # argmax locks onto a strong subdivision (a dotted pattern gives 4/3 of the tempo); the true beat also scores at
+    # its multiples, a subdivision does not.
+    best, best_bpm = -np.inf, None
+    for bpm in np.arange(60.0, 180.0 + 0.125, 0.25):
+        lag = fps * 60.0 / bpm
+        tot = cnt = 0
+        for m in range(1, TEMPO_COMB_K + 1):
+            pos = lag * m
+            i = int(pos)
+            if i + 1 >= len(ac):
+                break
+            tot += ac[i] * (1 - (pos - i)) + ac[i + 1] * (pos - i)
+            cnt += 1
+        if cnt == TEMPO_COMB_K and tot / cnt > best:
+            best, best_bpm = tot / cnt, bpm
+    return None if best_bpm is None else float(best_bpm)
 
 
 def _key(power: np.ndarray, sr: int) -> str | None:
@@ -298,7 +310,7 @@ def _tempo_fit(measured: float | None, declared) -> float | None:
         return None
     if measured is None or want <= 0:
         return None
-    for mult in (1.0, 2.0, 0.5):         # octave errors are the usual failure of a tempo estimator
+    for mult in TEMPO_FIT_RATIOS:        # octave / 3:2 errors are the usual failure of a tempo estimator
         if abs(measured - want * mult) <= TEMPO_TOL * want * mult:
             return 1.0
     return 0.0
