@@ -133,11 +133,12 @@ def test_dead_air_and_long_tail_gates():
     assert not g["no_dead_air"]["pass"] and not g["no_long_tail"]["pass"]
 
 
-def test_duration_gate_is_two_to_four_minutes():
-    assert not card(pcm_at_target(normal_track(100.0)))["gates"]["duration"]["pass"]
+def test_duration_gate_follows_the_render_contract():
     assert normal_card()["gates"]["duration"]["pass"]
-    g = scorecard._gates({"duration_s": 241.0, "peak_dbfs": -3.0, "clipped_samples": 0, "loudness_lufs": -16.0}, np.full(482, -20.0))
-    assert not g["duration"]["pass"]
+    base = {"peak_dbfs": -3.0, "clipped_samples": 0, "loudness_lufs": -16.0}
+    for d, ok in ((54.0, False), (55.5, True), (100.0, True), (199.5, True), (201.0, False)):
+        g = scorecard._gates({**base, "duration_s": d}, np.full(int(d * 2), -20.0))
+        assert g["duration"]["pass"] is ok, d
 
 
 def test_style_mismatch_is_reported():

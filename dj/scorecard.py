@@ -19,8 +19,8 @@ from dj import checks
 ANALYZER_VERSION = 1
 
 # -- hard gates ---------------------------------------------------------------------------------------------
-GATE_MIN_DURATION_S = 120.0       # the card asks for 2 to 4 minutes
-GATE_MAX_DURATION_S = 240.0
+GATE_MIN_DURATION_S = checks.MIN_DURATION_S    # aligned with the render contract (55-200 s) so no revision the station
+GATE_MAX_DURATION_S = checks.MAX_DURATION_S    # could air before becomes uncleareable; the card's 2-4 min is a product call
 GATE_LUFS_TOLERANCE = 2.0         # around the station target (checks.TARGET_LUFS), looser than the render contract
 GATE_PEAK_CEILING_DBFS = -0.1     # strictly below full scale
 QUIET_DBFS = -50.0                # a 0.5 s frame below this RMS is "quiet"

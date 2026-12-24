@@ -577,11 +577,11 @@
       fact("Peak", c.peak_dbfs == null ? null : Number(c.peak_dbfs).toFixed(1) + " dBFS") + fact("Checks", "Passed") + '</div><span class="status good">Duration, loudness and peak checks passed</span>';
   }
 
-  var GATE_LABEL = { renders: "Renders", not_silent: "Not silent", peak: "Peak and clipping", loudness: "Loudness", no_dead_air: "No dead air", no_long_tail: "No long silent tail", duration: "Duration 2-4 min" };
+  var GATE_LABEL = { renders: "Renders", not_silent: "Not silent", peak: "Peak and clipping", loudness: "Loudness", no_dead_air: "No dead air", no_long_tail: "No long silent tail", duration: "Duration" };
   function gateValue(k, g) {
     if (k === "loudness") return g.value == null ? "n/a" : Number(g.value).toFixed(1) + " LUFS (target " + g.target + " +/- " + g.tolerance + ")";
     if (k === "peak") return (g.value == null ? "n/a" : Number(g.value).toFixed(1) + " dBFS") + ", " + (g.clipped_samples || 0) + " clipped";
-    if (k === "duration") return Number(g.value).toFixed(0) + " s";
+    if (k === "duration") return Number(g.value).toFixed(0) + " s (allowed " + g.min + "-" + g.max + " s)";
     if (k === "no_dead_air" || k === "no_long_tail") return Number(g.value).toFixed(1) + " s (max " + g.limit + ")";
     if (k === "not_silent") return Math.round(g.value * 100) + "% of frames audible";
     return g.pass ? "ok" : "failed";
