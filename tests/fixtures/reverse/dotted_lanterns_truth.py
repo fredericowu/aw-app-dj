@@ -3,6 +3,9 @@ and its generating loops. Times are the nominal grid (swing 0.17 on odd 16ths, n
 The melody is the vibraphone hook only (hook and drop sections and the first outro bar), the rest is accompaniment."""
 BPM, SWING = 96, 0.17
 SECTIONS = [("intro", 4), ("groove", 4), ("hook", 4), ("build", 2), ("drop", 6), ("outro", 4)]
+# Section truth is the AUDIBLE boundaries only (card 4415bf3b decision): the build (bar 12) and the outro label (bar 20) change nothing
+# a listener or the analysis can hear, the groove stops at bar 22. SECTIONS above stays the structural table that drives the notes.
+AUDIBLE_SECTIONS = [("intro", 0), ("groove", 4), ("hook", 8), ("drop", 14), ("tail", 22)]
 ROOTS_MIDI = [45, 43, 41, 40]
 TRIADS = [(69, 72, 76), (67, 71, 74), (65, 69, 72), (64, 67, 71)]
 
@@ -12,9 +15,8 @@ def truth() -> dict:
     step, bar_s = beat / 4, 4 * beat
     def t_of(bar, s):
         return bar * bar_s + s * step + (SWING * step if s % 2 else 0.0)
-    bars, starts, b = [], [], 0
+    bars, b = [], 0
     for name, n in SECTIONS:
-        starts.append({"name": name, "start_bar": b})
         bars += [(name, i) for i in range(n)]
         b += n
     mel, bass = [], []
@@ -32,5 +34,6 @@ def truth() -> dict:
                 bass.append(None)
             else:
                 bass.append(ROOTS_MIDI[bar % 4] % 12)
-    return {"id": "dotted-lanterns", "bpm": BPM, "key": {"tonic": "A", "mode": "minor"}, "n_bars": len(bars), "sections": starts,
+    return {"id": "dotted-lanterns", "bpm": BPM, "key": {"tonic": "A", "mode": "minor"}, "n_bars": len(bars),
+            "sections": [{"name": n, "start_bar": sb} for n, sb in AUDIBLE_SECTIONS],
             "chord_roots": [ROOTS_MIDI[b % 4] % 12 for b in range(len(bars))], "bass_roots": bass, "melody": mel}

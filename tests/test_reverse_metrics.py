@@ -37,7 +37,7 @@ def test_committed_truth_tables_are_consistent():
     import json
     import pathlib
     d = pathlib.Path(__file__).parent / "fixtures" / "reverse"
-    for sid in ("dotted-lanterns", "fx-amber-steps", "fx-slow-tide", "fx-hard-bloom"):
+    for sid in ("dotted-lanterns", "fx-amber-steps", "fx-slow-tide", "fx-hard-bloom", "fx-glass-orchard"):
         t = json.loads((d / f"{sid}.truth.json").read_text())
         assert len(t["chord_roots"]) == t["n_bars"] and len(t["bass_roots"]) == 4 * t["n_bars"]
         assert t["sections"][0]["start_bar"] == 0 and t["melody"] and t["bpm"] and t["key"]["tonic"]

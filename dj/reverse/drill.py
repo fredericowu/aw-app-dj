@@ -2,10 +2,10 @@
 
     python -m dj.reverse.drill [--out DIR] [--no-sandbox]
 
-Three ground-truth songs (Dotted Lanterns and two fixtures at other tempos and keys) are rendered through dj.render, put in the
+Four ground-truth songs (Dotted Lanterns and three fixtures at other tempos and keys) are rendered through dj.render, put in the
 inbox and sent through ReverseJobs exactly as the MCP tool does (analysis in the sandboxed child unless --no-sandbox). The
 analysis is scored against the truth tables, then the generated song is rendered and must pass dj.checks and the scorecard gates.
-Thresholds are the PO's: tempo within 2 BPM, same tonic and mode, every section boundary within 1 bar, chord root >= 75% of bars,
+Thresholds are the PO's: tempo within 2 BPM, same tonic and mode, every audible section boundary within 1 bar (Dotted Lanterns' truth lists the audible boundaries only), chord root >= 75% of bars,
 bass root >= 70% of beats. The melody is low confidence by decision (reports/reverse-poc.json): no melody threshold.
 """
 from __future__ import annotations
@@ -24,10 +24,9 @@ from dj.reverse import jobs as jobsmod, metrics
 ROOT = Path(__file__).resolve().parents[2]
 FX = ROOT / "tests" / "fixtures" / "reverse"
 SONGS = [("dotted-lanterns", ROOT / "songs" / "dotted-lanterns"), ("fx-amber-steps", FX / "fx-amber-steps"),
-         ("fx-slow-tide", FX / "fx-slow-tide")]
-# Checks that fail today and are reported, not hidden. Dotted Lanterns' hook/build and drop/outro boundaries (bars 12 and 20) are not
-# audible changes, so the analysis finds 4, 9, 14, 22. The PO has been asked how to treat it (card 4415bf3b); remove this entry once decided.
-KNOWN_GAPS = {("dotted-lanterns", "sections")}
+         ("fx-slow-tide", FX / "fx-slow-tide"), ("fx-glass-orchard", FX / "fx-glass-orchard")]
+# Checks that fail today and are reported, not hidden. Empty: every check is enforced on every song (card 4415bf3b decision).
+KNOWN_GAPS: set[tuple[str, str]] = set()
 
 
 def render(song_dir: Path, out: Path) -> dict:

@@ -5,7 +5,7 @@ import pprint
 
 HERE = pathlib.Path(__file__).parent
 TEMPLATE = (HERE / "_template.py").read_text()
-D, A, B, G, E, Fs, Bb, Eb, F, C = 2, 9, 11, 7, 4, 6, 10, 3, 5, 0
+D, A, B, G, E, Fs, Bb, Eb, F, C, Cs = 2, 9, 11, 7, 4, 6, 10, 3, 5, 0, 1
 M, m = "maj", "min"
 
 
@@ -37,6 +37,17 @@ SPECS = {
                       bar((0, 6, 85), (6, 2, 81), (8, 8, 78)), bar((0, 8, 76), (8, 4, 80), (12, 4, 83))],
                 "b": [bar((0, 4, 86), (4, 4, 85), (8, 8, 81)), bar((0, 4, 85), (4, 4, 81), (8, 8, 78)),
                       bar((0, 6, 80), (6, 2, 81), (8, 8, 83)), bar((0, 12, 81), (12, 4, 78))]}),
+    # 104 BPM, E major, 28 bars (65 s). Section changes are plain to hear: the intro and outro have no drums and no lead,
+    # the A section adds drums and the lead, the B section moves the lead up an octave over a new chord order.
+    "fx-glass-orchard": dict(
+        id="fx-glass-orchard", bpm=104, key={"tonic": "E", "mode": "major"}, bass_prog=34, comp_prog=88, lead_prog=11,
+        sections=[("intro", 6), ("a", 8), ("b", 8), ("outro", 6)],
+        prog={"intro": [(E, M), (B, M), (Cs, m), (A, M)], "a": [(E, M), (B, M), (Cs, m), (A, M)],
+              "b": [(A, M), (B, M), (E, M), (E, M)], "outro": [(A, M), (B, M), (E, M), (E, M)]},
+        melody={"a": [bar((0, 4, 76), (4, 4, 80), (8, 4, 83), (12, 4, 80)), bar((0, 6, 78), (6, 2, 76), (8, 8, 83)),
+                      bar((0, 4, 77), (4, 4, 80), (8, 4, 85), (12, 4, 80)), bar((0, 8, 81), (8, 4, 80), (12, 4, 78))],
+                "b": [bar((0, 4, 88), (4, 4, 92), (8, 8, 95)), bar((0, 4, 90), (4, 4, 87), (8, 8, 83)),
+                      bar((0, 6, 92), (6, 2, 88), (8, 4, 83), (12, 4, 88)), bar((0, 12, 88), (12, 4, 83))]}),
     # HARD variant: 140 BPM, Bb major, 40 bars (69 s). Sixteenth-note lead in the same register as a strummed
     # high comp, a lot of reverb, dense hats.
     "fx-hard-bloom": dict(
@@ -64,8 +75,33 @@ for sid, spec in SPECS.items():
     d.mkdir(exist_ok=True)
     (d / "song.py").write_text(TEMPLATE.replace('import argparse', "import argparse", 1).replace(
         '\nSR = 44100', "\nSPEC = " + pprint.pformat(spec, width=118, compact=True) + "\n\nSR = 44100", 1))
-    tgt = {"fx-amber-steps": 64, "fx-slow-tide": 74, "fx-hard-bloom": 69}[sid]
+    tgt = {"fx-amber-steps": 64, "fx-slow-tide": 74, "fx-hard-bloom": 69, "fx-glass-orchard": 65}[sid]
     (d / "song.json").write_text(json.dumps({"id": sid, "title": sid, "engine": "python", "entry": "song.py", "params": {},
                                              "seed": 1, "target_duration_s": tgt, "bpm": spec["bpm"],
                                              "key": f'{spec["key"]["tonic"]} {spec["key"]["mode"]}',
                                              "provenance": {"kind": "original"}}, indent=2) + "\n")
+
+
+def truth_of(spec: dict) -> dict:
+    """The truth table song.py writes with --truth, computed from the SPEC alone (no audio), so it can be regenerated without fluidsynth."""
+    beat = 60 / spec["bpm"]
+    step, bar_s = beat / 4, 4 * beat
+    starts, chords, bass, mel, b = [], [], [], [], 0
+    for name, n in spec["sections"]:
+        starts.append({"name": name, "start_bar": b})
+        prog, m_ = spec["prog"][name], spec["melody"].get(name)
+        for i in range(n):
+            root = prog[i % len(prog)][0]
+            chords.append(root)
+            bass += [root % 12] * 4
+            for s, d, p in (m_[i % len(m_)] if m_ else []):
+                mel.append({"onset_s": round((b + i) * bar_s + s * step, 4), "dur_s": round(d * step * 0.92, 4), "pitch": int(p)})
+        b += n
+    return {"id": spec["id"], "bpm": spec["bpm"], "key": spec["key"], "n_bars": b, "sections": starts,
+            "chord_roots": chords, "bass_roots": bass, "melody": mel}
+
+
+if __name__ == "__main__":
+    for sid in ("fx-slow-tide", "fx-amber-steps", "fx-hard-bloom"):       # self-check against the committed tables
+        assert truth_of(SPECS[sid]) == json.loads((HERE / f"{sid}.truth.json").read_text()), sid
+    (HERE / "fx-glass-orchard.truth.json").write_text(json.dumps(truth_of(SPECS["fx-glass-orchard"])))
