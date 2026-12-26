@@ -118,7 +118,7 @@ jobs:
           docker run --name dj-drill --network none --security-opt seccomp=unconfined --security-opt apparmor=unconfined dj-image:ci python -m dj.sandboxdrill --out /tmp/drill | tee reports/sandbox-drill.txt || rc=$?
           docker cp dj-drill:/tmp/drill/sandbox-drill.json reports/ || true
           exit ${rc:-0}
-      - name: Audio to draft song drill (3 ground-truth songs: tempo, key, sections, chord and bass roots; generated songs pass checks and gates)
+      - name: Audio to draft song drill (three ground-truth songs, generated songs pass checks and gates)
         run: |
           set -o pipefail
           docker run --name dj-reverse --network none --cpus 2 --memory 2g --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v "$PWD/tests/fixtures:/app/tests/fixtures:ro" dj-image:ci python -m dj.reverse.drill --out /tmp/reverse-drill | tee reports/reverse-drill.txt || rc=$?
