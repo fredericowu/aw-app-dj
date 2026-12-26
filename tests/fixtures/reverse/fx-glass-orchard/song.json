@@ -1,0 +1,14 @@
+{
+  "id": "fx-glass-orchard",
+  "title": "fx-glass-orchard",
+  "engine": "python",
+  "entry": "song.py",
+  "params": {},
+  "seed": 1,
+  "target_duration_s": 65,
+  "bpm": 104,
+  "key": "E major",
+  "provenance": {
+    "kind": "original"
+  }
+}
