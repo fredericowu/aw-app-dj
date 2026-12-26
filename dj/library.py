@@ -302,7 +302,9 @@ class Library:
     def create_song(self, song_json: dict, files: dict[str, bytes], author: dict, provenance: dict,
                     note: str = "", params: dict | None = None, seed=None, reverse: dict | None = None) -> dict:
         """reverse: the permanent re-creation marker {"licence": str|None, ...} of a song rebuilt from someone's audio.
-        It lives in meta.json, so no later revision can restate it away (add_revision keeps meta)."""
+        It lives in meta.json, so no later revision can restate it away (add_revision keeps meta).
+        Only the audio-analysis submission path (reverse-engineering slice 1, PR 3) passes it; the MCP create_song
+        tool and the HTTP routes do not accept it, so the gate is dormant until that path lands."""
         song_id = check_slug(song_json.get("id", ""), "song id")
         with self.lock():
             if (self.song_dir(song_id) / "meta.json").exists():
