@@ -59,7 +59,15 @@ def decide(rows: dict, image_mb: dict) -> dict:
             "branch": "ml_melody" if ml_ok else "dsp_melody" if dsp_ok else "structural_sketch_melody_low_confidence"}
 
 
-def run_all(work: str, model: str, out: str) -> dict:
+def dir_mb(path: str | None) -> float:
+    """Size on disk of an analysis prefix (what a candidate adds to the image), 0 when it adds nothing."""
+    import pathlib
+    if not path:
+        return 0.0
+    return round(sum(f.stat().st_size for f in pathlib.Path(path).rglob("*") if f.is_file()) / 1048576, 1)
+
+
+def run_all(work: str, model: str, out: str, prefix: str | None = None) -> dict:
     """Render the four ground-truth songs through dj.render, run candidates A and B on each (one process per run, so wall time
     and peak RSS are the candidate's own), write the report."""
     import pathlib
@@ -76,7 +84,7 @@ def run_all(work: str, model: str, out: str) -> dict:
             r = subprocess.run([sys.executable, "-m", "dj.reverse.poc", "one", "--wav", str(wav), "--truth", str(truth), "--cand", c,
                                 "--model", model], check=True, capture_output=True, text=True, cwd=root)
             rows[c].append(json.loads(r.stdout.strip().splitlines()[-1]))
-    rep = {"card": "4415bf3b", "rows": rows, "decision": decide(rows, {"A": 0, "B": 81}), "note": "clean soundfont renders: an upper bound"}
+    rep = {"card": "4415bf3b", "rows": rows, "decision": decide(rows, {"A": 0.0, "B": dir_mb(prefix) + dir_mb(model)}), "note": "clean soundfont renders: an upper bound"}
     pathlib.Path(out).write_text(json.dumps(rep, indent=2) + "\n")
     return rep
 
@@ -93,9 +101,10 @@ def main(argv=None) -> int:
     al.add_argument("--work", required=True)
     al.add_argument("--model", required=True)
     al.add_argument("--out", required=True)
+    al.add_argument("--prefix", required=True, help="directory holding the candidate B dependencies; its measured size is the image delta")
     a = ap.parse_args(argv)
     if a.cmd == "all":
-        print(json.dumps(run_all(a.work, a.model, a.out)["decision"], indent=2))
+        print(json.dumps(run_all(a.work, a.model, a.out, a.prefix)["decision"], indent=2))
         return 0
     truth = json.load(open(a.truth))
     print(json.dumps(run_one(a.wav, truth, a.cand, a.model)))
