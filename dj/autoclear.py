@@ -179,6 +179,8 @@ def evaluate(lib, rc, song_id: str, revision: int, cfg: dict | None = None, foun
         return no("the song is deleted")
     if lib.is_cleared(song_id, rev):
         return no("already cleared")
+    if (lib.meta(song_id) or {}).get("reverse") is not None:
+        return no("a re-creation of someone else's audio: only a person clears it, never auto-clear (licence or not)")
     rep = None
     if found is None and verify_audio:
         found = rc.lookup(song_id, rev)
@@ -229,6 +231,8 @@ def evaluate(lib, rc, song_id: str, revision: int, cfg: dict | None = None, foun
         if not ins:
             return no("tool song has no inputs (a generator tool song is never auto-cleared; an operator clears it)")
         for sid, r in ins:
+            if (lib.meta(sid) or {}).get("reverse") is not None:
+                return no(f"input {sid} is a re-creation of someone else's audio: only a person clears this")
             if not lib.is_cleared(sid, r):
                 return no(f"input {sid} r{r} is not cleared")
         return {"eligible": True, "rule": f"tool: all {len(ins)} input revision(s) cleared, all checks passed"}
