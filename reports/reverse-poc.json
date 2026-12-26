@@ -1,0 +1,566 @@
+{
+  "card": "4415bf3b",
+  "rows": {
+    "A": [
+      {
+        "song": "dotted-lanterns",
+        "candidate": "A",
+        "audio_s": 61.8,
+        "wall_s": 5.73,
+        "wall_x_audio": 0.093,
+        "peak_rss_mb": 552.3,
+        "tempo": {
+          "true": 96,
+          "est": 96.0,
+          "ok": true
+        },
+        "key": {
+          "true": {
+            "tonic": "A",
+            "mode": "minor"
+          },
+          "est": "A minor",
+          "ok": true
+        },
+        "sections": {
+          "recall": 0.6,
+          "precision": 0.75,
+          "ref": [
+            4,
+            8,
+            12,
+            14,
+            20
+          ],
+          "est": [
+            4,
+            9,
+            14,
+            22
+          ],
+          "all_found": false
+        },
+        "n_bars": {
+          "true": 24,
+          "est": 24
+        },
+        "chord_root_bars": 0.8333,
+        "bass_root_beats": 0.8906,
+        "melody": {
+          "exact": {
+            "precision": 0.1859,
+            "recall": 0.8409,
+            "f1": 0.3045,
+            "matched": 37,
+            "ref": 44,
+            "est": 199
+          },
+          "pitch_class": {
+            "precision": 0.191,
+            "recall": 0.8636,
+            "f1": 0.3128,
+            "matched": 38,
+            "ref": 44,
+            "est": 199
+          }
+        }
+      },
+      {
+        "song": "fx-amber-steps",
+        "candidate": "A",
+        "audio_s": 65.5,
+        "wall_s": 5.98,
+        "wall_x_audio": 0.091,
+        "peak_rss_mb": 584.6,
+        "tempo": {
+          "true": 120,
+          "est": 120.0,
+          "ok": true
+        },
+        "key": {
+          "true": {
+            "mode": "major",
+            "tonic": "D"
+          },
+          "est": "D major",
+          "ok": true
+        },
+        "sections": {
+          "recall": 1.0,
+          "precision": 1.0,
+          "ref": [
+            4,
+            12,
+            20,
+            28
+          ],
+          "est": [
+            4,
+            12,
+            20,
+            28
+          ],
+          "all_found": true
+        },
+        "n_bars": {
+          "true": 32,
+          "est": 32
+        },
+        "chord_root_bars": 1.0,
+        "bass_root_beats": 1.0,
+        "melody": {
+          "exact": {
+            "precision": 0.235,
+            "recall": 0.622,
+            "f1": 0.3411,
+            "matched": 51,
+            "ref": 82,
+            "est": 217
+          },
+          "pitch_class": {
+            "precision": 0.2581,
+            "recall": 0.6829,
+            "f1": 0.3746,
+            "matched": 56,
+            "ref": 82,
+            "est": 217
+          }
+        }
+      },
+      {
+        "song": "fx-slow-tide",
+        "candidate": "A",
+        "audio_s": 75.35,
+        "wall_s": 7.44,
+        "wall_x_audio": 0.099,
+        "peak_rss_mb": 666.6,
+        "tempo": {
+          "true": 78,
+          "est": 78.0,
+          "ok": true
+        },
+        "key": {
+          "true": {
+            "mode": "minor",
+            "tonic": "F#"
+          },
+          "est": "F# minor",
+          "ok": true
+        },
+        "sections": {
+          "recall": 1.0,
+          "precision": 1.0,
+          "ref": [
+            4,
+            12,
+            20
+          ],
+          "est": [
+            3,
+            12,
+            20
+          ],
+          "all_found": true
+        },
+        "n_bars": {
+          "true": 24,
+          "est": 24
+        },
+        "chord_root_bars": 1.0,
+        "bass_root_beats": 1.0,
+        "melody": {
+          "exact": {
+            "precision": 0.1864,
+            "recall": 0.8913,
+            "f1": 0.3083,
+            "matched": 41,
+            "ref": 46,
+            "est": 220
+          },
+          "pitch_class": {
+            "precision": 0.2,
+            "recall": 0.9565,
+            "f1": 0.3308,
+            "matched": 44,
+            "ref": 46,
+            "est": 220
+          }
+        }
+      },
+      {
+        "song": "fx-hard-bloom",
+        "candidate": "A",
+        "audio_s": 70.07,
+        "wall_s": 4.77,
+        "wall_x_audio": 0.068,
+        "peak_rss_mb": 621.8,
+        "tempo": {
+          "true": 140,
+          "est": 70.0,
+          "ok": false
+        },
+        "key": {
+          "true": {
+            "mode": "major",
+            "tonic": "A#"
+          },
+          "est": "G minor",
+          "ok": false
+        },
+        "sections": {
+          "recall": 0.0,
+          "precision": 0.0,
+          "ref": [
+            4,
+            12,
+            20,
+            28,
+            36
+          ],
+          "est": [
+            2,
+            6,
+            10,
+            14,
+            18
+          ],
+          "all_found": false
+        },
+        "n_bars": {
+          "true": 40,
+          "est": 20
+        },
+        "chord_root_bars": 0.2,
+        "bass_root_beats": 0.2625,
+        "melody": {
+          "exact": {
+            "precision": 0.6504,
+            "recall": 0.875,
+            "f1": 0.7462,
+            "matched": 147,
+            "ref": 168,
+            "est": 226
+          },
+          "pitch_class": {
+            "precision": 0.6504,
+            "recall": 0.875,
+            "f1": 0.7462,
+            "matched": 147,
+            "ref": 168,
+            "est": 226
+          }
+        }
+      }
+    ],
+    "B": [
+      {
+        "song": "dotted-lanterns",
+        "candidate": "B",
+        "audio_s": 61.8,
+        "wall_s": 4.55,
+        "wall_x_audio": 0.074,
+        "peak_rss_mb": 184.3,
+        "tempo": {
+          "true": 96,
+          "est": 96.0,
+          "ok": true
+        },
+        "key": {
+          "true": {
+            "tonic": "A",
+            "mode": "minor"
+          },
+          "est": "A minor",
+          "ok": true
+        },
+        "sections": {
+          "recall": 0.6,
+          "precision": 0.75,
+          "ref": [
+            4,
+            8,
+            12,
+            14,
+            20
+          ],
+          "est": [
+            4,
+            9,
+            14,
+            22
+          ],
+          "all_found": false
+        },
+        "n_bars": {
+          "true": 24,
+          "est": 24
+        },
+        "chord_root_bars": 0.8333,
+        "bass_root_beats": 0.8906,
+        "melody": {
+          "exact": {
+            "precision": 0.0793,
+            "recall": 0.4091,
+            "f1": 0.1328,
+            "matched": 18,
+            "ref": 44,
+            "est": 227
+          },
+          "pitch_class": {
+            "precision": 0.0881,
+            "recall": 0.4545,
+            "f1": 0.1476,
+            "matched": 20,
+            "ref": 44,
+            "est": 227
+          }
+        }
+      },
+      {
+        "song": "fx-amber-steps",
+        "candidate": "B",
+        "audio_s": 65.5,
+        "wall_s": 3.91,
+        "wall_x_audio": 0.06,
+        "peak_rss_mb": 187.8,
+        "tempo": {
+          "true": 120,
+          "est": 120.0,
+          "ok": true
+        },
+        "key": {
+          "true": {
+            "mode": "major",
+            "tonic": "D"
+          },
+          "est": "D major",
+          "ok": true
+        },
+        "sections": {
+          "recall": 1.0,
+          "precision": 1.0,
+          "ref": [
+            4,
+            12,
+            20,
+            28
+          ],
+          "est": [
+            4,
+            12,
+            20,
+            28
+          ],
+          "all_found": true
+        },
+        "n_bars": {
+          "true": 32,
+          "est": 32
+        },
+        "chord_root_bars": 1.0,
+        "bass_root_beats": 1.0,
+        "melody": {
+          "exact": {
+            "precision": 0.1793,
+            "recall": 0.3171,
+            "f1": 0.2291,
+            "matched": 26,
+            "ref": 82,
+            "est": 145
+          },
+          "pitch_class": {
+            "precision": 0.1862,
+            "recall": 0.3293,
+            "f1": 0.2379,
+            "matched": 27,
+            "ref": 82,
+            "est": 145
+          }
+        }
+      },
+      {
+        "song": "fx-slow-tide",
+        "candidate": "B",
+        "audio_s": 75.35,
+        "wall_s": 5.47,
+        "wall_x_audio": 0.073,
+        "peak_rss_mb": 209.6,
+        "tempo": {
+          "true": 78,
+          "est": 78.0,
+          "ok": true
+        },
+        "key": {
+          "true": {
+            "mode": "minor",
+            "tonic": "F#"
+          },
+          "est": "F# minor",
+          "ok": true
+        },
+        "sections": {
+          "recall": 1.0,
+          "precision": 1.0,
+          "ref": [
+            4,
+            12,
+            20
+          ],
+          "est": [
+            3,
+            12,
+            20
+          ],
+          "all_found": true
+        },
+        "n_bars": {
+          "true": 24,
+          "est": 24
+        },
+        "chord_root_bars": 1.0,
+        "bass_root_beats": 1.0,
+        "melody": {
+          "exact": {
+            "precision": 0.3171,
+            "recall": 0.2826,
+            "f1": 0.2989,
+            "matched": 13,
+            "ref": 46,
+            "est": 41
+          },
+          "pitch_class": {
+            "precision": 0.4146,
+            "recall": 0.3696,
+            "f1": 0.3908,
+            "matched": 17,
+            "ref": 46,
+            "est": 41
+          }
+        }
+      },
+      {
+        "song": "fx-hard-bloom",
+        "candidate": "B",
+        "audio_s": 70.07,
+        "wall_s": 4.35,
+        "wall_x_audio": 0.062,
+        "peak_rss_mb": 196.7,
+        "tempo": {
+          "true": 140,
+          "est": 70.0,
+          "ok": false
+        },
+        "key": {
+          "true": {
+            "mode": "major",
+            "tonic": "A#"
+          },
+          "est": "G minor",
+          "ok": false
+        },
+        "sections": {
+          "recall": 0.0,
+          "precision": 0.0,
+          "ref": [
+            4,
+            12,
+            20,
+            28,
+            36
+          ],
+          "est": [
+            2,
+            6,
+            10,
+            14,
+            18
+          ],
+          "all_found": false
+        },
+        "n_bars": {
+          "true": 40,
+          "est": 20
+        },
+        "chord_root_bars": 0.2,
+        "bass_root_beats": 0.2625,
+        "melody": {
+          "exact": {
+            "precision": 0.2136,
+            "recall": 0.2619,
+            "f1": 0.2353,
+            "matched": 44,
+            "ref": 168,
+            "est": 206
+          },
+          "pitch_class": {
+            "precision": 0.2573,
+            "recall": 0.3155,
+            "f1": 0.2834,
+            "matched": 53,
+            "ref": 168,
+            "est": 206
+          }
+        }
+      }
+    ]
+  },
+  "decision": {
+    "A": {
+      "mean_f1": 0.425,
+      "min_f1": 0.3045,
+      "max_rss_mb": 666.6,
+      "max_wall_x_audio": 0.099,
+      "image_mb": 0
+    },
+    "B": {
+      "mean_f1": 0.224,
+      "min_f1": 0.1328,
+      "max_rss_mb": 209.6,
+      "max_wall_x_audio": 0.074,
+      "image_mb": 81
+    },
+    "limits": {
+      "mean_f1": 0.8,
+      "min_f1": 0.65,
+      "over_dsp": 0.1,
+      "rss_mb": 1024,
+      "wall_x_audio": 2.0,
+      "image_mb": 500
+    },
+    "branch": "structural_sketch_melody_low_confidence"
+  },
+  "note": "clean soundfont renders: an upper bound",
+  "environment": {
+    "image": "ghcr.io/fredericowu/aw-app-dj:v0.36.0",
+    "docker": "--network none --cpus 2 --memory 2g",
+    "python": "3.12.3",
+    "numpy": "2.5.5",
+    "analysis_deps_prefix": "onnxruntime 1.32.0 + flatbuffers + protobuf, 81 MB, outside the toolchain venv",
+    "B_model": "basic-pitch nmp.onnx (Apache-2.0), sha256 2c3c1d14...ec, 230 KB"
+  },
+  "candidate_B_first_question": "basic-pitch's ONNX graph takes raw 22.05 kHz audio; it runs on onnxruntime 1.32 with numpy 2.5.5 on py3.12 with no librosa, numba or tensorflow (own windowing/decoder in dj/reverse/ml.py). ANSWER: yes, it runs offline in the image.",
+  "candidate_B_sweep": "A 144-point sweep of onset/frame thresholds, skyline floor and amplitude gate, tuned on the test songs themselves, peaked at mean F1 0.271 (min 0.20). The decoder is not the limit.",
+  "candidate_C": {
+    "model": "htdemucs (Demucs, MIT; weights sha256 8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4, 84 MB)",
+    "ran_offline_in_image": true,
+    "audio_s": 65.5,
+    "wall_s": 42.6,
+    "wall_x_audio": 0.65,
+    "peak_rss_mb": 1237.6,
+    "image_delta_mb": 931,
+    "image_delta_detail": "torch 2.9.0+cpu prefix 725 MB, sympy 74 MB, networkx 19 MB, rest + 84 MB weights; total prefix 847 MB + 84 MB weights",
+    "limits_failed": [
+      "peak_rss_mb 1237.6 > 1024",
+      "image_delta_mb 931 > 500"
+    ],
+    "melody_f1": "not measured (feasibility numbers only, per design)",
+    "verdict": "runs, but fails the RSS and image budgets: not feasible in slice 1. No second attempt without the PO."
+  },
+  "caveats": [
+    "clean soundfont renders: an upper bound for real recordings",
+    "4/4 and constant tempo assumed",
+    "fx-hard-bloom tempo is read as 70 (half of 140): the scorecard estimator's 60-180 range and octave ambiguity; chords/bass/sections on that song follow from the wrong grid",
+    "dotted-lanterns melody truth is the vibraphone hook only; the arp and pad are accompaniment, so every candidate pays precision for them",
+    "the scored rules (key from chord loop, chord smoothing at +-4 bars) were developed on these four songs: the drill numbers are not a held-out score"
+  ]
+}
