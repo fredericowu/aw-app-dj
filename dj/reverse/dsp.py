@@ -13,23 +13,41 @@ HOP = 512
 
 
 def load_mono(path, target_sr: int = 44100) -> tuple[np.ndarray, int]:
+    """Mono float64 at target_sr, read in blocks so a ten-minute stereo file never exists in memory as a second full copy."""
     import soundfile as sf
-    x, sr = sf.read(str(path), dtype="float64", always_2d=True)
-    x = x.mean(axis=1)
+    with sf.SoundFile(str(path)) as f:
+        sr = f.samplerate
+        mono = np.empty(f.frames, dtype=np.float64)
+        pos = 0
+        for blk in f.blocks(blocksize=1 << 20, dtype="float32", always_2d=True):
+            m = blk.mean(axis=1)
+            mono[pos:pos + len(m)] = m
+            pos += len(m)
+        mono = mono[:pos]
     if sr != target_sr:
         from math import gcd
         from scipy.signal import resample_poly
         g = gcd(sr, target_sr)
-        x, sr = resample_poly(x, target_sr // g, sr // g), target_sr
-    return x, sr
+        mono, sr = resample_poly(mono, target_sr // g, sr // g), target_sr
+    return mono, sr
 
 
 def _flux(mono: np.ndarray, sr: int) -> np.ndarray:
     n = 1024
     k = (len(mono) - n) // HOP
-    idx = np.arange(n)[None, :] + HOP * np.arange(k)[:, None]
-    lm = np.log1p(np.abs(np.fft.rfft(mono[idx] * np.hanning(n), axis=1)) * 100.0)
-    return np.concatenate([[0.0], np.maximum(np.diff(lm, axis=0), 0).sum(axis=1)])
+    out, prev = np.zeros(k), None
+    for a in range(0, k, 2048):                     # blocks: memory stays flat for a ten-minute file
+        z = min(a + 2048, k)
+        idx = np.arange(n)[None, :] + HOP * np.arange(a, z)[:, None]
+        lm = np.log1p(np.abs(np.fft.rfft(mono[idx] * np.hanning(n), axis=1)) * 100.0)
+        full = lm if prev is None else np.vstack([prev, lm])
+        d = np.maximum(np.diff(full, axis=0), 0).sum(axis=1)
+        if prev is None:
+            out[a + 1:z] = d
+        else:
+            out[a:z] = d
+        prev = lm[-1:]
+    return out
 
 
 def _grid_phase(flux: np.ndarray, fps: float, bpm: float) -> tuple[float, float]:
@@ -125,17 +143,19 @@ def melody_dsp(mono: np.ndarray, sr: int, lo_midi: int = 60, hi_midi: int = 92) 
     """A deliberately plain monophonic tracker: harmonic-summation salience per frame, a median filter, then runs of the same pitch."""
     n, hop = 4096, 512
     k = (len(mono) - n) // hop
-    idx = np.arange(n)[None, :] + hop * np.arange(k)[:, None]
-    mag = np.abs(np.fft.rfft(mono[idx] * np.hanning(n), axis=1))
     df = sr / n
     midis = np.arange(lo_midi, hi_midi + 1)
     sal = np.zeros((k, len(midis)))
-    for j, m in enumerate(midis):
-        f0 = 440.0 * 2 ** ((m - 69) / 12.0)
-        for h, w in ((1, 1.0), (2, 0.5), (3, 0.33)):
-            c = int(round(f0 * h / df))
-            if c + 2 < mag.shape[1]:
-                sal[:, j] += w * mag[:, c - 1:c + 2].max(axis=1)
+    for a in range(0, k, 512):                      # blocks of frames: memory stays flat for a ten-minute file
+        z = min(a + 512, k)
+        idx = np.arange(n)[None, :] + hop * np.arange(a, z)[:, None]
+        mag = np.abs(np.fft.rfft(mono[idx] * np.hanning(n), axis=1))
+        for j, m in enumerate(midis):
+            f0 = 440.0 * 2 ** ((m - 69) / 12.0)
+            for h, w in ((1, 1.0), (2, 0.5), (3, 0.33)):
+                c = int(round(f0 * h / df))
+                if c + 2 < mag.shape[1]:
+                    sal[a:z, j] += w * mag[:, c - 1:c + 2].max(axis=1)
     pitch = midis[sal.argmax(axis=1)]
     conf = sal.max(axis=1) / (sal.mean(axis=1) + 1e-12)
     ok = conf > np.percentile(conf, 40)
@@ -154,13 +174,25 @@ def melody_dsp(mono: np.ndarray, sr: int, lo_midi: int = 60, hi_midi: int = 92) 
     return notes
 
 
+EXCERPT_S = 150.0
+
+
+def _excerpt(mono: np.ndarray, sr: int) -> np.ndarray:
+    n = int(EXCERPT_S * sr)
+    if len(mono) <= n:
+        return mono
+    a = (len(mono) - n) // 2
+    return mono[a:a + n]
+
+
 def analyse(mono: np.ndarray, sr: int, melody_fn=None) -> dict:
     flux = _flux(mono, sr)
-    bpm0 = scorecard._tempo(mono, sr)
+    ex = _excerpt(mono, sr)             # the scorecard's estimators hold whole-file matrices: tempo and key are constant, so a middle excerpt does
+    bpm0 = scorecard._tempo(ex, sr)
     if bpm0 is None:
         raise ValueError("no tempo found")
     bpm, phase = refine_tempo(flux, sr, bpm0)
-    key = scorecard_key = scorecard._key(scorecard._power_frames(mono), sr)
+    key = scorecard_key = scorecard._key(scorecard._power_frames(ex), sr)
     beat = 60.0 / bpm
     dur = len(mono) / sr
     # chroma per beat (4096 window centred on the beat's middle)
@@ -197,10 +229,46 @@ def analyse(mono: np.ndarray, sr: int, melody_fn=None) -> dict:
     chords = _chords(bc, bass_hist, key)
     key = _key_from_chords(chords, key)
     sections = _sections(mono, sr, bar_t, 4 * beat, bc)
-    return {"bpm": round(bpm, 2), "scorecard_bpm": round(bpm0, 2), "key": key, "scorecard_key": scorecard_key, "downbeat_s": round(first, 4), "n_bars": n_bars,
+    drums = drum_pattern(mono, sr, first, beat, n_bars)
+    return {"drums": drums, "duration_s": round(dur, 2), "bpm": round(bpm, 2), "scorecard_bpm": round(bpm0, 2), "key": key, "scorecard_key": scorecard_key, "downbeat_s": round(first, 4), "n_bars": n_bars,
             "chords": [f"{NOTES[r]}{'m' if q == 'min' else ''}" for r, q in chords],
             "chord_roots": [r for r, _ in chords], "bass_roots": bass_roots, "section_starts": sections,
             "melody": (melody_fn or melody_dsp)(mono, sr)}
+
+
+def drum_pattern(mono: np.ndarray, sr: int, first: float, beat: float, n_bars: int) -> dict:
+    """The main 16-step drum pattern and, per bar, whether drums play. Onset flux in three bands (kick under 150 Hz, snare 150-3000 Hz,
+    hat over 6 kHz) read at every sixteenth of the grid, averaged over the bars; a step is on above 45% of its band's strongest step."""
+    n, hop = 1024, 256
+    k = (len(mono) - n) // hop
+    f = np.fft.rfftfreq(n, 1.0 / sr)
+    bands = {"kick": f < 150, "snare": (f >= 150) & (f < 3000), "hat": f >= 6000}
+    lms = {b: np.zeros(k) for b in bands}
+    for a in range(0, k, 4096):                     # blocks of frames: memory stays flat for a ten-minute file
+        z = min(a + 4096, k)
+        idx = np.arange(n)[None, :] + hop * np.arange(a, z)[:, None]
+        mag = np.abs(np.fft.rfft(mono[idx] * np.hanning(n), axis=1))
+        for b, m in bands.items():
+            lms[b][a:z] = np.log1p(mag[:, m] * 100.0).sum(axis=1)
+    fps = sr / hop
+    step = beat / 4
+    out, active = {}, np.zeros(n_bars)
+    for name, m in bands.items():
+        flux = np.concatenate([[0.0], np.maximum(np.diff(lms[name]), 0)])
+        per = np.zeros((n_bars, 16))
+        for b in range(n_bars):
+            for s in range(16):
+                t = first + b * 4 * beat + s * step
+                a, z = int((t - 0.02) * fps), int((t + 0.03) * fps) + 1
+                if a >= 0 and z <= len(flux):
+                    per[b, s] = flux[a:z].max()
+        avg = per.mean(axis=0)
+        out[name] = [bool(v) for v in (avg >= 0.45 * avg.max())] if avg.max() > 0 else [False] * 16
+        if name == "kick":
+            active = per.sum(axis=1)
+    on = active >= 0.25 * np.median(active[active > 0]) if np.any(active > 0) else np.zeros(n_bars, bool)
+    out["bars_on"] = [bool(v) for v in on]
+    return out
 
 
 def _bar_chroma(mono: np.ndarray, sr: int, t: float, bar_s: float) -> np.ndarray:

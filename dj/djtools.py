@@ -89,8 +89,8 @@ def _provenance(p, inherited: bool = False) -> dict:
 
 
 class DjTools:
-    def __init__(self, lib, station, jobs, requests):
-        self.lib, self.station, self.jobs, self.requests = lib, station, jobs, requests
+    def __init__(self, lib, station, jobs, requests, reverse=None):
+        self.lib, self.station, self.jobs, self.requests, self.reverse = lib, station, jobs, requests, reverse
 
     # -- station ---------------------------------------------------------------
     def get_station(self, caller: Caller) -> dict:
@@ -211,6 +211,58 @@ class DjTools:
             out.update(reason=job["reason"], limit_hit=job["limit_hit"])
         return out
 
+    def _tripwire(self, files, meta) -> None:
+        """A generated re-creation carries a marker line. Copying its code into a song that is not itself a re-creation is the
+        easy way round the licence gate, so it is refused (a tripwire for accidents: it stops carelessness, not intent)."""
+        from dj.reverse.jobs import TRIPWIRE
+        if meta is not None and meta.get("reverse") is not None:
+            return
+        if any(isinstance(t, str) and TRIPWIRE in t for t in (files or {}).values()):
+            raise ValueError("this code was generated as a re-creation of someone's recording and is private by rule: "
+                             "write your own song instead of copying it (revise the re-creation song itself if you want to edit it)")
+
+    # -- audio to draft song (card 4415bf3b) -----------------------------------
+    def submit_audio_analysis(self, caller: Caller, file: str, title: str, licence: str | None = None,
+                              licence_note: str | None = None) -> dict:
+        """Analyse an audio file the operator put in the inbox (WAV or MP3, 60 s to 10 min, up to 64 MB) and write a draft Python
+        song that sketches it: tempo, key, sections, chords, bass, drums and a rough low-confidence melody (not note for note).
+        file = the name in /data/reverse/inbox (or uploaded with PUT /reverse/inbox/<name>). licence = the licence the OPERATOR
+        stated for this material (own work, CC0, ...); leave it out when none was stated. The song is a private draft: it is
+        never auto-cleared and never airs without a person's Clear, and a person cannot clear it at all with no licence stated.
+        Returns {analysis_id, state}; poll get_audio_analysis."""
+        if self.reverse is None:
+            return {"error": "unavailable", "message": "audio analysis is not running"}
+        j = self.reverse.submit(file, title, licence, licence_note, caller.tag)
+        return {"analysis_id": j["id"], "state": j["state"], "file": j["file"], "licence_stated": bool(j["licence"])}
+
+    def get_audio_analysis(self, caller: Caller, analysis_id: int, wait_s: int = 0, detail: bool = False) -> dict:
+        """State of an audio analysis (queued, running, done, failed). Done: the new song_id and revision (render it with the
+        usual tools) and a summary of the analysis; detail=true adds the chords, bass roots and sections. wait_s (up to 120)
+        blocks until it finishes."""
+        if self.reverse is None:
+            return {"error": "unavailable"}
+        w = max(0, min(int(wait_s), WAIT_MAX_S))
+        j = self.reverse.wait(int(analysis_id), w) if w else self.reverse.get(int(analysis_id))
+        return self._analysis_view(j, detail) if j else {"error": "no_such_analysis"}
+
+    def list_audio_analyses(self, caller: Caller) -> dict:
+        """The most recent audio analyses (newest first) with their state and the song each produced."""
+        if self.reverse is None:
+            return {"analyses": []}
+        return {"analyses": [self._analysis_view(j, False) for j in self.reverse.list_jobs(20)]}
+
+    @staticmethod
+    def _analysis_view(j: dict, detail: bool) -> dict:
+        out = {k: j[k] for k in ("id", "state", "file", "title", "reason", "song_id", "revision", "wall_time_s") if k in j}
+        out["analysis_id"] = out.pop("id")
+        out["licence_stated"] = bool(j.get("licence"))
+        a = j.get("analysis")
+        if a:
+            out["summary"] = {k: a.get(k) for k in ("bpm", "key", "n_bars", "duration_s", "melody_confidence", "section_starts")}
+            if detail:
+                out["detail"] = {k: a.get(k) for k in ("chords", "bass_roots", "drums", "notes")}
+        return out
+
     def _song_doc(self, engine: str, song_id: str, title: str, entry: str, params, seed, extra=None) -> dict:
         doc = {"id": song_id, "title": str(title)[:120], "engine": engine, "entry": entry,
                "params": params if isinstance(params, dict) else {}, "seed": seed}
@@ -226,6 +278,7 @@ class DjTools:
         a generator tool needs no inputs). It never airs until an operator clears it."""
         if engine != "tool" and engine not in ENGINES:
             raise ValueError("engine must be csound, python, scsynth, sonicpi, strudel or tool")
+        self._tripwire(files, None)
         sid = libmod.check_slug(song_id or slugify(title), "song id")
         if not song_id:
             base, n = sid, 2
@@ -261,6 +314,7 @@ class DjTools:
             return {"error": "no_such_song"}
         if m["engine"] == "tool":
             return {"error": "tool_song", "message": "create a new tool song instead of revising one"}
+        self._tripwire(files, m)
         cur = self.lib.revision_info(song_id, m["current_revision"]) or {}
         f = _files(files)
         doc = self._song_doc(m["engine"], song_id, title or m["title"], _entry(m["engine"], f, entry),
@@ -369,7 +423,7 @@ class DjTools:
         return knowledge.read(topic, section)
 
 
-TOOLS = ("get_station", "get_activity", "queue_song", "queue_lineup", "save_lineup", "remove_from_queue", "list_songs",
+TOOLS = ("submit_audio_analysis", "get_audio_analysis", "list_audio_analyses", "get_station", "get_activity", "queue_song", "queue_lineup", "save_lineup", "remove_from_queue", "list_songs",
          "get_song", "delete_song", "delete_revision", "create_song", "add_revision", "list_tools", "get_tool", "create_tool", "add_tool_revision", "render",
          "wait_render", "get_render", "post_activity", "update_request", "save_dj_note", "get_dj_notes",
          "get_music_reference")

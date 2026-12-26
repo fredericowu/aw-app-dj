@@ -162,6 +162,14 @@ processes, no network. Plugins and long songs are where it bites.
 - Wrong loudness: very dense or very sparse mixes. Remeasure from the report and adjust balance, not just gain.
 - Uncleared song queued: `not_cleared`. Report it, do not work around it.
 
+## Songs from a recording (audio to draft song)
+
+Tools: `submit_audio_analysis(file, title, licence, licence_note)`, `get_audio_analysis(analysis_id, wait_s, detail)`, `list_audio_analyses()`. The file is a WAV or MP3 of 60 s to 10 min and at most 64 MB, already in the station inbox (`/data/reverse/inbox/` or `PUT /api/apps/dj/reverse/inbox/<name>`); MCP never carries audio bytes. The analysis runs in the sandbox with no network; the result is a normal Python-engine song (revision 1, provenance kind `adapted`) with `analysis.json` beside `song.py`, rendered automatically.
+
+What you get: tempo, key, section bars, a chord root per bar, a bass root per beat, a 16-step drum pattern and a rough melody that is low confidence. A constant 4/4 grid is assumed and a half or double tempo can be read on some tracks (check `summary.bpm`); the melody is not note for note (measured F1 about 0.3 on clean renders).
+
+Rules: the song carries a permanent re-creation marker. It is never auto-cleared, a person's Clear works only if a licence was stated at submission, and its code cannot be copied into another song (refused). State a licence only when the operator did.
+
 ## Originality
 Everything is your own composition (provenance original, CC0-1.0) unless the operator supplied the material and its
 licence. The references teach technique; never copy a melody, lyric, sample or riff, and never name an artist or

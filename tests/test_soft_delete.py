@@ -212,7 +212,7 @@ def test_http_delete_needs_the_station_but_restore_does_not(http):
 def test_migration_5_adds_the_columns_and_is_idempotent(tmp_path, env):
     db = tmp_path / "x.db"
     c = stationdb.open_db(db)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == len(stationdb.MIGRATIONS) == 5
+    assert c.execute("PRAGMA user_version").fetchone()[0] == len(stationdb.MIGRATIONS) >= 5
     cols = {r[1] for r in c.execute("PRAGMA table_info(songs)")}
     assert {"deleted_at", "deleted_by"} <= cols
     stationdb._m5_soft_delete(c)                   # a second run changes nothing and does not fail
@@ -237,7 +237,7 @@ def test_migration_5_upgrades_a_version_4_database(tmp_path):
     raw.commit()
     raw.close()
     c = stationdb.open_db(db)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert c.execute("PRAGMA user_version").fetchone()[0] == len(stationdb.MIGRATIONS)
     assert tuple(c.execute("SELECT id, deleted_at FROM songs").fetchone()) == ("old", None)
 
 
