@@ -242,6 +242,21 @@ def test_put_writes_the_inbox_in_chunks_and_never_leaves_a_partial_file(web):
     assert not list((root / "reverse" / "inbox").glob(".*.part"))
 
 
+def test_concurrent_puts_of_one_name_never_interleave(web):
+    root, base = web
+    size = 2 * (1 << 20) + 7
+    res = []
+    def go(ch):
+        res.append(raw_put(base + "/reverse/inbox/same.wav", bytes([ch]) * size)[0])
+    ts = [threading.Thread(target=go, args=(65 + i,)) for i in range(6)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert res == [200] * 6, res
+    data = (root / "reverse" / "inbox" / "same.wav").read_bytes()
+    assert len(data) == size and len(set(data)) == 1, "the file is a mix of two uploads"
+    assert not list((root / "reverse" / "inbox").glob(".*.part"))
+
+
 def test_put_over_64_mb_is_413_before_reading_the_body(web):
     root, base = web
     code, body = raw_put(base + "/reverse/inbox/big.wav", b"", length=jobsmod.MAX_BYTES + 1)

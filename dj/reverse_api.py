@@ -5,6 +5,7 @@ A person's session or the workspace API key may upload; the file is data only (a
 from __future__ import annotations
 
 import os
+import uuid
 
 from dj.reverse import jobs
 
@@ -24,7 +25,7 @@ def register(router, get_data_dir) -> None:
             return req.send_json(413, {"error": "file_too_large", "detail": f"the limit is {jobs.MAX_BYTES >> 20} MB"})
         box = jobs.inbox_dir(get_data_dir())
         box.mkdir(parents=True, exist_ok=True)
-        tmp, dest = box / f".{name}.part", box / name
+        tmp, dest = box / f".{name}.{uuid.uuid4().hex}.part", box / name   # unique per request: concurrent PUTs of one name must not share a file
         got = 0
         try:
             req.h.connection.settimeout(60)         # a client that stops sending frees its thread after a minute
