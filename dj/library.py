@@ -43,6 +43,10 @@ class LibraryError(Exception):
     pass
 
 
+class ReverseNoLicence(LibraryError):
+    """Clearing a re-creation of someone else's audio (meta.json `reverse`) needs a licence stated at submission."""
+
+
 def _now() -> float:
     return time.time()
 
@@ -296,16 +300,22 @@ class Library:
         return info
 
     def create_song(self, song_json: dict, files: dict[str, bytes], author: dict, provenance: dict,
-                    note: str = "", params: dict | None = None, seed=None) -> dict:
+                    note: str = "", params: dict | None = None, seed=None, reverse: dict | None = None) -> dict:
+        """reverse: the permanent re-creation marker {"licence": str|None, ...} of a song rebuilt from someone's audio.
+        It lives in meta.json, so no later revision can restate it away (add_revision keeps meta).
+        Only the audio-analysis submission path (reverse-engineering slice 1, PR 3) passes it; the MCP create_song
+        tool and the HTTP routes do not accept it, so the gate is dormant until that path lands."""
         song_id = check_slug(song_json.get("id", ""), "song id")
         with self.lock():
             if (self.song_dir(song_id) / "meta.json").exists():
                 raise LibraryError(f"song {song_id} already exists")
             info = self._write_revision(song_id, 1, song_json, files, author, provenance, params, seed, note, None)
-            _write_json(self.song_dir(song_id) / "meta.json",
-                        {"id": song_id, "title": song_json["title"], "engine": song_json["engine"],
-                         "created_at": info["created_at"], "created_by": author, "current_revision": 1,
-                         "archived": False})
+            meta = {"id": song_id, "title": song_json["title"], "engine": song_json["engine"],
+                    "created_at": info["created_at"], "created_by": author, "current_revision": 1,
+                    "archived": False}
+            if reverse is not None:
+                meta["reverse"] = dict(reverse)
+            _write_json(self.song_dir(song_id) / "meta.json", meta)
             self._touch()
             return info
 
@@ -420,7 +430,11 @@ class Library:
             return ev
 
     def clear(self, song_id: str, revision: int, by: str, note: str = "", extra: dict | None = None) -> dict:
-        """extra: more fields for the event (auto-clear records its rule, render job and toolchain fingerprint)."""
+        """extra: more fields for the event (auto-clear records its rule, render job and toolchain fingerprint).
+        A re-creation (meta `reverse`) with no stated licence is refused here, for every caller."""
+        rv = (self.meta(song_id) or {}).get("reverse")
+        if rv is not None and not str((rv or {}).get("licence") or "").strip():
+            raise ReverseNoLicence(f"{song_id} is a re-creation of someone else's audio and no licence was stated at submission")
         return self._clearance_append(song_id, "clear", revision, by, note, extra)
 
     def revoke(self, song_id: str, revision: int, by: str, note: str = "", extra: dict | None = None) -> dict:

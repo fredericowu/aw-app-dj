@@ -344,7 +344,12 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
             if isinstance(sc, dict) and sc.get("gates_pass") is False:
                 return req.send_json(409, {"error": "scorecard_gates", "failing": [f for f in sc.get("failing", []) if f.startswith("gate:")],
                                            "detail": "this revision fails the scorecard's hard gates: fix the song and render a new revision"})
-            ev = lib.clear(sid, rev, who, note[:500])
+            try:
+                ev = lib.clear(sid, rev, who, note[:500])
+            except libmod.ReverseNoLicence:
+                return req.send_json(409, {"error": "reverse_no_licence",
+                                           "detail": "this song re-creates someone else's audio and no licence was stated at "
+                                                     "submission: it stays a private draft and cannot be cleared"})
         else:
             cache = rc()
             ev = lib.revoke(sid, rev, who, note[:500], extra={"fingerprint": cache.fingerprint} if cache is not None else None)
