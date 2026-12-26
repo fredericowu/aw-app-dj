@@ -1,0 +1,14 @@
+{
+  "id": "fx-amber-steps",
+  "title": "fx-amber-steps",
+  "engine": "python",
+  "entry": "song.py",
+  "params": {},
+  "seed": 1,
+  "target_duration_s": 64,
+  "bpm": 120,
+  "key": "D major",
+  "provenance": {
+    "kind": "original"
+  }
+}
