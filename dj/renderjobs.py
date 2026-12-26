@@ -25,6 +25,7 @@ import re
 import threading
 import time
 
+from dj import heavy
 from dj import library as libmod
 from dj import rendercache, stationdb
 
@@ -289,7 +290,8 @@ class RenderJobs:
         try:
             if self.lib is not None and self.lib.is_deleted(job["song_id"]):     # deleted after submit (inputs of a mashup render through the cache, not here)
                 raise RuntimeError("song deleted before the job ran")
-            got = cache.get_or_render(job["song_id"], job["revision"], requested_by=job["requested_by"])
+            with heavy.LOCK:
+                got = cache.get_or_render(job["song_id"], job["revision"], requested_by=job["requested_by"])
             rep = got.get("report") or {}
             ok, hit, sandboxed = bool(got.get("path")), bool(got.get("hit")), rep.get("sandboxed")
             reason = None if ok else str(rep.get("reason") or "render failed")

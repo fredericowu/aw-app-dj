@@ -11,7 +11,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from dj import autoclear, dj_api, djtools, firstboot, hls, httpapi, library, library_api, mcp_server, mirror, onair, renderjobs, sandbox, station, station_api, stationdb, ui
+from dj.reverse import jobs as reverse_jobs
+from dj import reverse_api, autoclear, dj_api, djtools, firstboot, hls, httpapi, library, library_api, mcp_server, mirror, onair, renderjobs, sandbox, station, station_api, stationdb, ui
 from dj import requests as djrequests
 
 DATA = firstboot.DEFAULTS["data"]
@@ -76,6 +77,7 @@ station_api.register(ROUTER, lambda: STATE["station"], lambda: STATE["lib"])
 dj_api.register(ROUTER, lambda: STATE["requests"])
 library_api.register(ROUTER, lambda: STATE["lib"], lambda: STATE["station"], lambda: STATE["jobs"])
 onair.register(ROUTER, onair.OnAir(lambda: STATE["lib"], lambda: STATE["station"], lambda: STATE["requests"]))
+reverse_api.register(ROUTER, lambda: DATA)
 ui.register(ROUTER)
 
 
@@ -88,6 +90,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         ROUTER.dispatch(self, "POST")
+
+    def do_PUT(self):
+        ROUTER.dispatch(self, "PUT")
 
     def do_DELETE(self):
         ROUTER.dispatch(self, "DELETE")
@@ -128,6 +133,9 @@ if __name__ == "__main__":
                                           assets=STATE["station"].rc.assets)
     autoclear.attach(STATE["jobs"], STATE["lib"], log=lambda t: print(t, flush=True))   # off unless the operator turned it on
     STATE["jobs"].start()
+    STATE["reverse"] = reverse_jobs.ReverseJobs(STATE["lib"], DATA / "station.db", DATA, render_jobs=STATE["jobs"],
+                                                log=lambda t: print(t, flush=True))
+    STATE["reverse"].start()
     # Autorender backfill: current revisions with no render, all of them, serially.
     threading.Thread(target=lambda: STATE["jobs"].backfill(log=lambda t: print(t, flush=True)), daemon=True).start()
     # The DJ agent: requests and chat are rows, one dispatcher sends them to the agent; its tools are served on
@@ -136,5 +144,5 @@ if __name__ == "__main__":
                                             os.environ.get("DJ_AGENT_API_KEY", ""), os.environ.get("DJ_AGENT_SLUG", "dj") or "dj")
     os.environ.pop("DJ_AGENT_API_KEY", None)    # held in the dispatcher only; no child process inherits it
     STATE["requests"].start()
-    mcp_server.start(djtools.DjTools(STATE["lib"], STATE["station"], STATE["jobs"], STATE["requests"]))
+    mcp_server.start(djtools.DjTools(STATE["lib"], STATE["station"], STATE["jobs"], STATE["requests"], STATE["reverse"]))
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()

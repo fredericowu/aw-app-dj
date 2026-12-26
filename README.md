@@ -277,6 +277,14 @@ URL parameters:
 The layout is a fixed 1920x1080 stage scaled to the window, so 1280x720 is the same picture; a portrait window gets
 a 1080x1920 layout.
 
+## Audio to draft song (card 4415bf3b, slice 1)
+
+`submit_audio_analysis` / `get_audio_analysis` / `list_audio_analyses` (MCP, profile `dj`) turn an operator-supplied WAV or MP3 (60 s to 10 min, 64 MB) into a draft Python-engine song. The file goes in `/data/reverse/inbox/` (host: `.aw-workspace/data/dj/reverse/inbox/`) or is uploaded with `PUT /api/apps/dj/reverse/inbox/<name>` (chunked write, 413 over 64 MB); the job moves it to `/data/reverse/jobs/<id>/`, outside the library, and it is never mirrored. The analysis (`dj/reverse/analyse.py`) is a child process in the bubblewrap sandbox (no network, no `/data`), fail-closed like a render; one heavy-work lock (`dj/heavy.py`) is shared with the render worker. `dj/reverse/codegen.py` turns the analysis into `song.py` deterministically (no LLM, no audio from the source). Table `reverse_jobs` is migration 6.
+
+Gate: the song has `meta.json` `reverse` (set only here). `Library.clear` refuses it without a licence stated at submission (the route answers 409 `reverse_no_licence`), auto-clear never takes it, the DJ cannot copy its code into another song (`aw-dj-reverse-sketch` tripwire), and provenance is kind `adapted`. No ML dependency: the POC (`reports/reverse-poc.json`, `dj/reverse/poc.py`) measured basic-pitch and demucs and neither earns its weight, so the melody is a low-confidence DSP pitch track. CI runs `python -m dj.reverse.drill` beside the sandbox drill.
+
+Limits: constant 4/4 grid, one tempo (a half/double tempo can be read), no vocals or lyrics, scores measured on clean soundfont renders (an upper bound), the song is cut at 280 s.
+
 ## Known limits
 
 The contributed agent hardcodes workspace slug `aw`; a DJ turn is about 80k prompt tokens (mostly cache reads);

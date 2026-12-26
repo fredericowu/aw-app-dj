@@ -165,6 +165,9 @@
             "dj"
           ],
           "tools_allow": [
+            "list_audio_analyses",
+            "get_audio_analysis",
+            "submit_audio_analysis",
             "get_station",
             "get_activity",
             "queue_song",

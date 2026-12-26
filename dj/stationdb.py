@@ -77,6 +77,13 @@ def _m5_soft_delete(conn: sqlite3.Connection) -> None:
 
 
 MIGRATIONS.append(_m5_soft_delete)
+MIGRATIONS.append("""
+    -- 6: audio-to-draft-song analysis jobs (card 4415bf3b): live state like render_jobs, not rebuilt by reindex()
+    CREATE TABLE reverse_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, state TEXT NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL,
+                               title TEXT NOT NULL, licence TEXT, licence_note TEXT, requested_by TEXT, created_at REAL NOT NULL,
+                               started_at REAL, finished_at REAL, song_id TEXT, revision INTEGER, reason TEXT,
+                               analysis TEXT, wall_time_s REAL)
+""")
 INDEX_TABLES = ("songs", "revisions", "clearance", "lineups", "tools", "tool_revisions")
 
 
