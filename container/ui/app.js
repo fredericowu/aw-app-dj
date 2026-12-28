@@ -660,7 +660,7 @@
           (v.revision === S.sel.rev ? (rv.note ? '<p>' + esc(rv.note) + '</p>' : "") : '<button type="button" data-action="revision" data-value="' + v.revision + '">Open r' + v.revision + '</button>') + '</div>';
       }).join("") || '<p class="muted">No revisions.</p>');
     }
-    return '<h3>Read-only source</h3><p class="muted small">Seed ' + esc(rv.seed == null ? "—" : rv.seed) + ' · Parameters <code>' + esc(JSON.stringify(rv.params || {})) + '</code></p>' +
+    return '<div class="row spread"><h3>Read-only source</h3><button type="button" data-action="edit">Edit this revision</button></div><p class="muted small">Seed ' + esc(rv.seed == null ? "—" : rv.seed) + ' · Parameters <code>' + esc(JSON.stringify(rv.params || {})) + '</code></p>' +
       (d.files || []).map(function (f, i) {
         return '<div class="zone"><div class="row spread"><strong>' + esc(f.name) + ' <small>(' + f.size + ' bytes)</small></strong>' +
           (f.text != null ? '<button type="button" data-action="copy" data-index="' + i + '" aria-label="Copy ' + esc(f.name) + '">Copy</button>' : "") + '</div>' +
@@ -689,7 +689,7 @@
       '<div class="inline"><div class="art" aria-hidden="true"></div><div><div class="eyebrow">Revision ' + sm.revision + '</div><div class="muted small mono">' + esc(S.sel.sid) + '</div></div></div>' +
       '<h2 tabindex="-1" id="detail-title">' + esc(d.song.title || S.sel.sid) + '</h2><div class="row">' +
       '<span class="pill">' + esc(d.song.engine || "?") + '</span><span class="pill">' + esc([pv.kind, pv.licence].filter(Boolean).join(" · ") || "Provenance unavailable") + '</span>' +
-      statusHtml(sm) + '</div></div>' +
+      statusHtml(sm) + '<button type="button" class="primary" id="edit-btn" data-action="edit">Edit</button></div></div>' +
       '<div class="segments" role="group" aria-label="Revision sections">' + SECTIONS.map(function (v) {
         return '<button type="button" data-action="section" data-value="' + v + '" aria-pressed="' + (S.section === v) + '">' + v + '</button>';
       }).join("") + '</div>' +
@@ -1035,17 +1035,281 @@
   }
   document.addEventListener("visibilitychange", function () { if (!document.hidden) { pollStation(); pollActivity(); pollLibrary(); pollDj(); pollRotation(); pollLineups(); } });
 
+  /* ---------- Song editor (#edit/<song>/<rev>): its own view, because the Library detail pane is rebuilt from a string on every poll
+     change and would wipe a textarea. Unsaved text lives in localStorage per song+revision; the server only ever sees a save, and a
+     save is always a NEW revision (parent = the one edited). ---------- */
+  var E = { open: false, sid: null, rev: null, d: null, timer: null, file: null, key: "", built: false };
+  var DRAFT_PREFIX = "agentsfm.edit.";
+  function edNorm(t) { return String(t == null ? "" : t).replace(/\r\n?/g, "\n"); }
+  function edDraftKey() { return DRAFT_PREFIX + E.sid + "." + E.rev; }
+  function edTextFiles(d) { return (d.files || []).filter(function (f) { return f.name !== "song.json" && f.text != null; }); }
+  function edKeptFiles(d) { return (d.files || []).filter(function (f) { return f.name !== "song.json" && f.text == null; }); }
+  function edIsTool(d) { return d.song && d.song.engine === "tool"; }
+  function edOrigParams(d) { var rv = d.revision || {}; return rv.params || d.song.params || {}; }
+  function edOrigInputs(d) { return (d.song.inputs || []).map(function (i) { return { song_id: i.song_id, revision: i.revision }; }); }
+  function edLoadDraft() { try { return JSON.parse(localStorage.getItem(edDraftKey()) || "null"); } catch (e) { return null; } }
+  function edStoreDraft() {
+    if (!E.built || !E.d) return;
+    if (!edDirty()) { try { localStorage.removeItem(edDraftKey()); } catch (e) {} return; }       // nothing unsaved: keep no draft
+    var dr = { files: {}, title: $("ed-f-title").value, params: $("ed-f-params").value, seed: $("ed-f-seed").value, note: $("ed-f-note").value };
+    $$("#ed-left textarea.src").forEach(function (t) { dr.files[t.dataset.file] = t.value; });
+    if ($("ed-f-tool")) { dr.tool = $("ed-f-tool").value; dr.toolrev = $("ed-f-toolrev").value; dr.inputs = $("ed-f-inputs").value; }
+    try { localStorage.setItem(edDraftKey(), JSON.stringify(dr)); } catch (e) {}
+  }
+  function edDirty() {
+    var d = E.d; if (!d || !E.built) return false;
+    var r = edCollect(true); return !!(r && r.dirty);
+  }
+  /* what would be sent: only what changed. quiet=true never throws, it just reports dirty */
+  function edCollect(quiet) {
+    var d = E.d, rv = d.revision || {}, body = { parent: E.rev, files: {}, note: $("ed-f-note").value }, dirty = false;
+    edTextFiles(d).forEach(function (f) {
+      var t = document.querySelector('#ed-left textarea.src[data-file="' + f.name.replace(/"/g, '\\"') + '"]');
+      if (t && edNorm(t.value) !== edNorm(f.text)) { body.files[f.name] = t.value; dirty = true; }
+    });
+    var title = $("ed-f-title").value.trim();
+    if (title && title !== d.song.title) { body.title = title; dirty = true; }
+    var params;
+    try { params = JSON.parse($("ed-f-params").value || "{}"); if (!params || typeof params !== "object" || Array.isArray(params)) throw 0; }
+    catch (e) { if (quiet) return { dirty: true }; throw new Error("Parameters must be a JSON object, for example {\"seconds\": 90}."); }
+    if (JSON.stringify(params) !== JSON.stringify(edOrigParams(d))) { body.params = params; dirty = true; }
+    var sv = $("ed-f-seed").value.trim();
+    if (sv !== "") {
+      var n = Number(sv);
+      if (!isFinite(n) || Math.floor(n) !== n) { if (quiet) return { dirty: true }; throw new Error("Seed must be a whole number."); }
+      if (n !== rv.seed) { body.seed = n; dirty = true; }
+    }
+    if (edIsTool(d)) {
+      var tid = $("ed-f-tool").value.trim(), trev = parseInt($("ed-f-toolrev").value, 10), ins;
+      try { ins = JSON.parse($("ed-f-inputs").value || "[]"); if (!Array.isArray(ins)) throw 0; }
+      catch (e) { if (quiet) return { dirty: true }; throw new Error("Inputs must be a JSON list like [{\"song_id\": \"x\", \"revision\": 1}]."); }
+      var ot = d.song.tool || {};
+      if (tid !== ot.id || trev !== ot.revision) { body.tool = { id: tid, revision: trev }; dirty = true; }
+      if (JSON.stringify(ins) !== JSON.stringify(edOrigInputs(d))) { body.inputs = ins; dirty = true; }
+    }
+    return { body: body, dirty: dirty };
+  }
+  function edMsg(kind, text) { var m = $("ed-msg"); if (m) { m.className = "msg " + (kind || ""); m.textContent = text || ""; } }
+  function edSave() {
+    var r;
+    try { r = edCollect(false); } catch (e) { edMsg("bad", e.message); return; }
+    if (!r.dirty) { edMsg("bad", "Nothing changed: edit the source, parameters or title first."); return; }
+    var btn = $("ed-save"); btn.disabled = true; edMsg("", "Saving…");
+    var sid = E.sid, rev = E.rev, key = edDraftKey();
+    api("library/songs/" + encodeURIComponent(sid) + "/revisions", { method: "POST", body: r.body }).then(function (res) {
+      btn.disabled = false;
+      if (!res.ok) { edMsg("bad", "Not saved (" + res.status + "): " + errText(res)); return; }
+      E.built = false; try { localStorage.removeItem(key); } catch (e) {}
+      toast("Saved as r" + res.data.revision + ". It is not cleared: render it, listen, then clear it in Library.");
+      pollLibrary();
+      location.hash = "edit/" + sid + "/" + res.data.revision;
+    }, function () { btn.disabled = false; edMsg("bad", "Connection lost: your text is kept in this browser."); });
+  }
+  function edBuild() {
+    var d = E.d, rv = d.revision || {}, left = clear($("ed-left")), draft = edLoadDraft(), tool = edIsTool(d), texts = edTextFiles(d);
+    $("ed-title").textContent = "Edit " + (d.song.title || E.sid);
+    $("ed-sub").textContent = E.sid + " · r" + E.rev + " · " + d.song.engine + ". Saving never changes r" + E.rev + ": it becomes a new revision, uncleared.";
+    var form = h("div", { class: "edform" });
+    form.appendChild(h("label", { for: "ed-f-title", text: "Title" }));
+    form.appendChild(h("input", { id: "ed-f-title", type: "text", maxlength: "120" }));
+    if (tool) {
+      form.appendChild(h("label", { for: "ed-f-tool", text: "Tool id" })); form.appendChild(h("input", { id: "ed-f-tool", type: "text" }));
+      form.appendChild(h("label", { for: "ed-f-toolrev", text: "Tool revision" })); form.appendChild(h("input", { id: "ed-f-toolrev", type: "number", min: "1" }));
+      form.appendChild(h("label", { for: "ed-f-inputs", text: "Inputs (JSON list of cleared revisions)" })); form.appendChild(h("textarea", { id: "ed-f-inputs", class: "small", rows: "3" }));
+    } else {
+      var tabs = h("div", { class: "filetabs", role: "group", "aria-label": "Source files" });
+      texts.forEach(function (f, i) { tabs.appendChild(h("button", { type: "button", "data-ed-file": f.name, "aria-pressed": String(i === 0), text: f.name })); });
+      form.appendChild(tabs);
+      texts.forEach(function (f, i) {
+        var t = h("textarea", { class: "src", "data-file": f.name, spellcheck: "false", "aria-label": "Source of " + f.name, wrap: "off" });
+        t.value = edNorm(f.text); if (i) t.hidden = true;
+        form.appendChild(t);
+      });
+      if (!texts.length) form.appendChild(h("p", { class: "muted", text: "This revision has no editable text files." }));
+      edKeptFiles(d).forEach(function (f) { form.appendChild(h("p", { class: "muted small", text: f.name + " (" + f.size + " bytes) is binary or large: kept exactly as it is." })); });
+    }
+    form.appendChild(h("label", { for: "ed-f-params", text: "Parameters (JSON)" }));
+    form.appendChild(h("textarea", { id: "ed-f-params", class: "small", rows: "2", spellcheck: "false" }));
+    form.appendChild(h("label", { for: "ed-f-seed", text: "Seed" })); form.appendChild(h("input", { id: "ed-f-seed", type: "text", inputmode: "numeric" }));
+    form.appendChild(h("label", { for: "ed-f-note", text: "Note for this revision (optional)" })); form.appendChild(h("input", { id: "ed-f-note", type: "text", maxlength: "1000" }));
+    form.appendChild(h("div", { class: "row zone" }, h("button", { id: "ed-save", type: "button", class: "primary", text: "Save as new revision" }),
+      h("button", { id: "ed-discard", type: "button", class: "quiet", text: "Discard my changes" })));
+    form.appendChild(h("div", { id: "ed-msg", class: "msg", role: "status" }));
+    left.appendChild(form);
+    $("ed-f-title").value = (draft && draft.title != null) ? draft.title : (d.song.title || "");
+    $("ed-f-params").value = (draft && draft.params != null) ? draft.params : JSON.stringify(edOrigParams(d));
+    $("ed-f-seed").value = (draft && draft.seed != null) ? draft.seed : (rv.seed == null ? "" : String(rv.seed));
+    $("ed-f-note").value = (draft && draft.note != null) ? draft.note : "";
+    if (tool) {
+      var ot = d.song.tool || {};
+      $("ed-f-tool").value = (draft && draft.tool != null) ? draft.tool : (ot.id || "");
+      $("ed-f-toolrev").value = (draft && draft.toolrev != null) ? draft.toolrev : (ot.revision || "");
+      $("ed-f-inputs").value = (draft && draft.inputs != null) ? draft.inputs : JSON.stringify(edOrigInputs(d));
+    }
+    if (draft && draft.files) $$("#ed-left textarea.src").forEach(function (t) { if (draft.files[t.dataset.file] != null) t.value = draft.files[t.dataset.file]; });
+    E.built = true;
+    E.file = texts.length ? texts[0].name : null;
+    if (edDirty()) edMsg("ok", "Restored your unsaved changes from this browser.");
+  }
+  function edShowFile(name) {
+    E.file = name;
+    $$("#ed-left textarea.src").forEach(function (t) { t.hidden = t.dataset.file !== name; });
+    $$("#ed-left [data-ed-file]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.edFile === name)); });
+  }
+  /* ---- right side: render + play, scorecard, feedback, history. Rebuilt only when what it shows changes. ---- */
+  function edPlayKey() { return E.sid + "/" + E.rev; }
+  function edUpdatePlay() {
+    var btn = $("ed-play"); if (!btn) return;
+    var mine = PV.key === edPlayKey(), pos = mine ? PV.audio.currentTime : 0, d = PV.audio.duration;
+    var dur = isFinite(d) && d > 0 && mine ? d : ((E.d && renderOf(E.d.summary).checks || {}).duration_s || 0);
+    btn.textContent = mine && !PV.audio.paused ? "❚❚ Pause" : "▶ Play";
+    if ($("ed-time")) $("ed-time").textContent = fmt(pos) + " / " + fmt(dur);
+  }
+  ["timeupdate", "play", "pause", "ended", "loadedmetadata"].forEach(function (ev) { PV.audio.addEventListener(ev, edUpdatePlay); });
+  function edTogglePlay() {
+    var k = edPlayKey();
+    if (PV.key !== k) { PV.key = k; PV.audio.src = API + "library/songs/" + encodeURIComponent(E.sid) + "/revisions/" + E.rev + "/preview"; }
+    if (PV.audio.paused) { RP.audio.pause(); var p = PV.audio.play(); if (p && p.catch) p.catch(function () {}); } else PV.audio.pause();
+  }
+  function edActiveLabels(d) {
+    var rows = d.feedback || [], gone = {};
+    rows.forEach(function (l) { if (l.action === "retract") gone[l.ref] = true; });
+    return rows.filter(function (l) { return l.action === "label" && !gone[l.id]; });
+  }
+  function edLabelText(l) {
+    var what = l.scope === "element" ? l.element + (l.t_start_s != null || l.t_end_s != null ? " (" + (l.t_start_s != null ? l.t_start_s : 0) + "–" + (l.t_end_s != null ? l.t_end_s : "end") + " s)" : "") : "whole revision";
+    return (l.verdict === "like" ? "👍 Like" : "👎 Dislike") + " · " + what + (l.note ? " · “" + l.note + "”" : "");
+  }
+  function edRenderRight() {
+    var d = E.d; if (!d) return;
+    var sm = d.summary, rs = renderOf(sm), row = songRow(E.sid), jb = S.jobs[jobKey(E.sid, E.rev)];
+    var key = JSON.stringify([E.sid, E.rev, rs, d.preview_available, d.older_render, d.scorecard, d.feedback, row && row.revisions, row && row.current_revision, jb && jb.state]);
+    if (key === E.key) { edUpdatePlay(); return; }
+    E.key = key;
+    var box = clear($("ed-render")), canPlay = d.preview_available || d.older_render;
+    box.appendChild(h("h2", { text: "Render and play" }));
+    box.appendChild(h("p", { class: "muted small", id: "ed-render-state", text: RENDER_LABEL[rs.state] ? RENDER_LABEL[rs.state] + (rs.state === "failed" || rs.state === "none" ? ": " + renderLine(rs) : "") : rs.state }));
+    var ctl = h("div", { class: "row" });
+    if (canPlay) {
+      ctl.appendChild(h("button", { id: "ed-play", type: "button", class: "primary", "data-ed": "play", text: "▶ Play" }));
+      ctl.appendChild(h("span", { class: "time", id: "ed-time" }));
+    }
+    ctl.appendChild(renderControl(E.sid, E.rev, rs));
+    box.appendChild(ctl);
+    if (d.older_render && !d.preview_available) box.appendChild(h("p", { class: "muted small", text: "This render is from an earlier toolchain: you can listen, but it needs a fresh render before it can be cleared." }));
+    $("ed-score").innerHTML = scorecardHtml(d.scorecard, sm);
+    // like / dislike
+    var fb = clear($("ed-fb")), labels = edActiveLabels(d);
+    fb.appendChild(h("h2", { text: "Like or dislike" }));
+    fb.appendChild(h("div", { class: "row" },
+      h("button", { type: "button", "data-ed": "fb", "data-verdict": "like", text: "👍 Like this revision" }),
+      h("button", { type: "button", "data-ed": "fb", "data-verdict": "dislike", text: "👎 Dislike this revision" })));
+    var form = h("div", { class: "edform zone" });
+    form.appendChild(h("label", { for: "ed-el-text", text: "Label one element (for example bass, drums, chorus)" }));
+    form.appendChild(h("input", { id: "ed-el-text", type: "text", maxlength: "60" }));
+    form.appendChild(h("div", { class: "row" },
+      h("select", { id: "ed-el-verdict", "aria-label": "Verdict" }, h("option", { value: "like", text: "Like" }), h("option", { value: "dislike", text: "Dislike" })),
+      h("input", { id: "ed-el-from", type: "number", min: "0", step: "any", placeholder: "from s", "aria-label": "From second (optional)" }),
+      h("input", { id: "ed-el-to", type: "number", min: "0", step: "any", placeholder: "to s", "aria-label": "To second (optional)" })));
+    form.appendChild(h("input", { id: "ed-el-note", type: "text", maxlength: "300", placeholder: "Note (optional)", "aria-label": "Note (optional)" }));
+    form.appendChild(h("div", { class: "row" }, h("button", { type: "button", "data-ed": "el", text: "Add element label" }), h("span", { id: "ed-fb-msg", class: "muted small" })));
+    fb.appendChild(form);
+    var list = h("div", { id: "ed-labels" });
+    labels.forEach(function (l) {
+      list.appendChild(h("div", { class: "listitem small" }, h("div", { class: "row spread" }, h("span", { text: edLabelText(l) }),
+        h("button", { type: "button", "data-ed": "retract", "data-ref": l.id, class: "quiet", text: "Retract" }))));
+    });
+    if (!labels.length) list.appendChild(h("p", { class: "muted small", text: "No labels on this revision yet." }));
+    fb.appendChild(list);
+    // history
+    var hist = clear($("ed-hist"));
+    hist.appendChild(h("h2", { text: "Revision history" }));
+    ((row && row.revisions) || []).slice().reverse().forEach(function (v) {
+      var cur = v.revision === E.rev;
+      var st = statusOf(v);
+      var r = h("div", { class: "listitem revrow" + (cur ? " cur" : ""), "data-rev": String(v.revision) },
+        h("div", { class: "row spread" }, h("strong", { text: "r" + v.revision + (v.revision === row.current_revision ? " · current" : "") + (cur ? " · editing" : "") }),
+          h("span", { class: "status " + st[1], text: st[0] })),
+        h("p", { class: "muted small", text: (v.parent ? "from r" + v.parent : "first revision") + " · " + (v.created_at || "") + " · " + who(v.author) + (v.via === "editor" ? " · editor" : "") }));
+      if (!cur) r.appendChild(h("button", { type: "button", "data-ed": "open", "data-value": String(v.revision), text: "Edit r" + v.revision }));
+      hist.appendChild(r);
+    });
+    edUpdatePlay();
+  }
+  function edPostFeedback(body, done) {
+    api("library/songs/" + encodeURIComponent(E.sid) + "/revisions/" + E.rev + "/feedback", { method: "POST", body: body }).then(function (r) {
+      var m = $("ed-fb-msg");
+      if (!r.ok) { if (m) m.textContent = "Refused (" + r.status + "): " + errText(r); return; }
+      if (m) m.textContent = ""; if (done) done(); edRefresh();
+    });
+  }
+  function edRefresh() {
+    if (!E.open) return Promise.resolve();
+    var sid = E.sid, rev = E.rev;
+    return api("library/songs/" + encodeURIComponent(sid) + "/revisions/" + rev).then(function (r) {
+      if (!E.open || E.sid !== sid || E.rev !== rev) return;
+      if (!r.ok) { if (!E.built) { clear($("ed-left")).appendChild(h("p", { class: "bad", text: "Could not load r" + rev + " of " + sid + " (" + r.status + ")." })); } return; }
+      E.d = r.data;
+      if (!E.built) edBuild();
+      edRenderRight();
+    }, function () {});
+  }
+  function openEditor(sid, rev) {
+    if (E.open && E.sid === sid && E.rev === rev) return;
+    edStoreDraft();
+    E.open = true; E.sid = sid; E.rev = rev; E.d = null; E.built = false; E.key = ""; E.file = null;
+    PV.audio.pause();
+    ["ed-left", "ed-render", "ed-score", "ed-fb", "ed-hist"].forEach(function (id) { clear($(id)); });
+    $("ed-left").appendChild(h("p", { class: "muted", text: "Loading…" }));
+    $("ed-title").textContent = "Edit song"; $("ed-sub").textContent = "";
+    clearInterval(E.timer); E.timer = setInterval(function () { if (!document.hidden) edRefresh(); }, 2000);
+    edRefresh();
+  }
+  function closeEditor() {
+    if (!E.open) return;
+    edStoreDraft(); E.open = false; E.built = false; clearInterval(E.timer); PV.audio.pause();
+  }
+  $("view-edit").addEventListener("input", function (e) { if (e.target.closest("#ed-left")) edStoreDraft(); });
+  $("view-edit").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b || b.disabled) return;
+    if (b.id === "ed-save") return edSave();
+    if (b.id === "ed-discard") {
+      ask("Discard your changes?", "The editor goes back to r" + E.rev + " as it was saved. Nothing on the server changes.", "Discard", function () {
+        try { localStorage.removeItem(edDraftKey()); } catch (err) {}
+        E.built = false; E.key = ""; edBuild(); edRenderRight(); edMsg("", "");
+      });
+      return;
+    }
+    if (b.dataset.edFile) return edShowFile(b.dataset.edFile);
+    var a = b.dataset.ed;
+    if (a === "play") return edTogglePlay();
+    if (a === "open") { location.hash = "edit/" + E.sid + "/" + b.dataset.value; return; }
+    if (a === "fb") return edPostFeedback({ verdict: b.dataset.verdict });
+    if (a === "retract") return edPostFeedback({ retract: b.dataset.ref });
+    if (a === "el") {
+      var txt = $("ed-el-text").value.trim(), body = { verdict: $("ed-el-verdict").value, element: txt };
+      if (!txt) { $("ed-fb-msg").textContent = "Name the element first (for example bass)."; return; }
+      if ($("ed-el-from").value !== "") body.t_start_s = Number($("ed-el-from").value);
+      if ($("ed-el-to").value !== "") body.t_end_s = Number($("ed-el-to").value);
+      if ($("ed-el-note").value.trim()) body.note = $("ed-el-note").value.trim();
+      edPostFeedback(body, function () { $("ed-el-text").value = ""; $("ed-el-from").value = ""; $("ed-el-to").value = ""; $("ed-el-note").value = ""; });
+    }
+  });
+
   /* ---------- wiring ---------- */
   function showTab(name) {
     if (name === "onairview") { location.href = API + "onair/" + location.search; return; }   // #onairview alias of the broadcast view
     if (name === "main") return;                                                                 // the skip link, not a tab
-    S.tab = name === "library" || name === "dj" ? name : "onair";
+    var ed = /^edit\/([a-z0-9-]+)\/(\d+)$/.exec(name);                                          // #edit/<song>/<rev>: the editor, under the Library tab
+    S.tab = ed || name === "library" ? "library" : name === "dj" ? name : "onair";
     if (S.tab !== "library") PV.audio.pause();                                                  // the preview controls live in Library
     if (S.tab !== "dj") RP.audio.pause();                                                       // and the result player in DJ
     ["onair", "library", "dj"].forEach(function (t) {
-      $("view-" + t).hidden = t !== S.tab;
+      $("view-" + t).hidden = t !== S.tab || (t === "library" && !!ed);
       if (t === S.tab) $("tab-" + t).setAttribute("aria-current", "page"); else $("tab-" + t).removeAttribute("aria-current");
     });
+    $("view-edit").hidden = !ed;
+    if (ed) openEditor(ed[1], parseInt(ed[2], 10)); else if (E.open) closeEditor();
   }
   window.addEventListener("hashchange", function () { showTab(location.hash.slice(1)); });
   $("play").addEventListener("click", function () {
@@ -1086,6 +1350,7 @@
       var cur = document.querySelector('.track[aria-current="true"]'); if (cur) cur.focus(); return;
     }
     if (a === "revision") { select(S.sel.sid, parseInt(b.dataset.value, 10), "Revisions"); return; }
+    if (a === "edit") { location.hash = "edit/" + S.sel.sid + "/" + S.sel.rev; return; }
     if (a === "preview") { togglePreview(); return; }
     if (a === "clear-rev") { act("clear"); return; }
     if (a === "rate") { rateRev(parseInt(b.dataset.value, 10)); return; }

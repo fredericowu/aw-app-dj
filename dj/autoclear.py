@@ -202,6 +202,8 @@ def evaluate(lib, rc, song_id: str, revision: int, cfg: dict | None = None, foun
         return no("revoked by the operator: auto-clear only after a re-render under a new toolchain")
     info = lib.revision_info(song_id, rev) or {}
     author = info.get("author") or {}
+    if info.get("via") == "editor":
+        return no("made in the editor: a person clears it")
     if cfg["scope"] == "dj" and not (author.get("kind") == "agent" and author.get("slug") == dj_slug()):
         return no(f"not written by the DJ agent (scope is DJ-created only; author {author.get('kind')}:{author.get('slug')})")
     try:

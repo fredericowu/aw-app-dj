@@ -266,7 +266,7 @@ class Library:
 
     def _write_revision(self, song_id: str, revision: int, song_json: dict, files: dict[str, bytes],
                         author: dict, provenance: dict, params: dict | None, seed, note: str,
-                        parent: int | None) -> dict:
+                        parent: int | None, extra: dict | None = None) -> dict:
         for k in ("id", "title", "engine", "entry", "seed"):
             if k not in song_json:
                 raise LibraryError(f"song.json missing {k!r}")
@@ -291,11 +291,11 @@ class Library:
             (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
             (tmp / rel).write_bytes(data)
         (tmp / "song.json").write_text(json.dumps(song_json, indent=2, sort_keys=True) + "\n")
-        info = {"revision": revision, "parent": parent, "created_at": _iso(), "author": author,
+        info = {**(extra or {}), "revision": revision, "parent": parent, "created_at": _iso(), "author": author,
                 "provenance": provenance, "params": params if params is not None else song_json.get("params", {}),
                 "seed": seed if seed is not None else song_json["seed"],
                 "source_sha256": dir_source_sha256(tmp), "note": note}
-        _write_json(tmp / "revision.json", info)
+        _write_json(tmp / "revision.json", info)   # revision.json is not hashed: extra (e.g. via=editor) never moves the source hash
         os.rename(tmp, final)
         return info
 
@@ -320,16 +320,23 @@ class Library:
             return info
 
     def add_revision(self, song_id: str, song_json: dict, files: dict[str, bytes], author: dict,
-                     provenance: dict, note: str = "", params: dict | None = None, seed=None) -> dict:
+                     provenance: dict, note: str = "", params: dict | None = None, seed=None,
+                     parent: int | None = None, extra: dict | None = None) -> dict:
+        """parent: the live revision this one is made from (default: the latest, which is what the DJ's path always did).
+        The new number is always one past the highest ever written, whatever the parent. extra: more revision.json fields."""
         with self.lock():
             meta = self.meta(song_id)
             if meta is None:
                 raise LibraryError(f"no such song {song_id}")
             if meta.get("deleted_at"):
                 raise LibraryError(f"song {song_id} is deleted: restore it before adding a revision")
-            parent = self.all_revisions(song_id)[-1]
-            info = self._write_revision(song_id, parent + 1, song_json, files, author, provenance,
-                                        params, seed, note, parent)
+            latest = self.all_revisions(song_id)[-1]
+            if parent is None:
+                parent = latest
+            elif int(parent) not in self.revisions(song_id):
+                raise LibraryError(f"parent revision {parent} of {song_id} does not exist or was deleted")
+            info = self._write_revision(song_id, latest + 1, song_json, files, author, provenance,
+                                        params, seed, note, int(parent), extra)
             meta.update({"current_revision": info["revision"], "title": song_json["title"], "engine": song_json["engine"]})
             _write_json(self.song_dir(song_id) / "meta.json", meta)
             self._touch()
@@ -400,6 +407,94 @@ class Library:
         """Aggregate over every rating of every revision of the song."""
         doc = self.ratings_doc(song_id) if doc is None else doc
         return self._summarise([v["stars"] for rows in doc.values() for v in rows.values()], None)
+
+    # -- feedback labels (songs/<id>/feedback.jsonl, append-only: a retraction is a new line) ------------
+    FEEDBACK_VERDICTS = ("like", "dislike")
+    ELEMENT_MAX, FEEDBACK_NOTE_MAX = 60, 300
+
+    def _feedback_path(self, song_id: str) -> Path:
+        return self.song_dir(song_id) / "feedback.jsonl"
+
+    def feedback_lines(self, song_id: str) -> list[dict]:
+        p = self._feedback_path(song_id)
+        out = []
+        if p.is_file():
+            for line in p.read_text().splitlines():
+                if line.strip():
+                    try:
+                        out.append(json.loads(line))
+                    except ValueError:
+                        continue
+        return out
+
+    def _feedback_write(self, song_id: str, line: dict) -> dict:
+        p = self._feedback_path(song_id)
+        with open(p, "a") as f:
+            f.write(json.dumps(line, sort_keys=True) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        self._touch()
+        return line
+
+    @staticmethod
+    def _seconds(v, what: str):
+        if v is None:
+            return None
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v < 0 or v > 86400:
+            raise LibraryError(f"{what} must be a number of seconds from 0 to 86400")
+        return float(v)
+
+    def feedback_append(self, song_id: str, revision: int, by: str, verdict: str, element: str | None = None,
+                        t_start_s=None, t_end_s=None, note: str | None = None) -> dict:
+        """A like or dislike of a whole revision (no element) or of one element of it (free text such as "bass", with an
+        optional time range). Stored with who, when, song, revision and the source hash the label was made against."""
+        if verdict not in self.FEEDBACK_VERDICTS:
+            raise LibraryError("verdict must be like or dislike")
+        element = element.strip() if isinstance(element, str) else element
+        if element is not None and (not isinstance(element, str) or not element or len(element) > self.ELEMENT_MAX):
+            raise LibraryError(f"element must be 1 to {self.ELEMENT_MAX} characters")
+        if note is not None and (not isinstance(note, str) or len(note) > self.FEEDBACK_NOTE_MAX):
+            raise LibraryError(f"note must be at most {self.FEEDBACK_NOTE_MAX} characters")
+        t0, t1 = self._seconds(t_start_s, "t_start_s"), self._seconds(t_end_s, "t_end_s")
+        if (t0 is not None or t1 is not None) and element is None:
+            raise LibraryError("a time range needs an element label")
+        if t0 is not None and t1 is not None and t1 < t0:
+            raise LibraryError("t_end_s must not be before t_start_s")
+        with self.lock():
+            if self.meta(song_id) is None or int(revision) not in self.all_revisions(song_id):
+                raise LibraryError(f"no revision {revision} of {song_id}")
+            line = {"id": uuid.uuid4().hex[:12], "action": "label", "at": _iso(), "by": by, "song_id": song_id,
+                    "revision": int(revision), "source_sha256": dir_source_sha256(self.revision_dir(song_id, revision)),
+                    "verdict": verdict, "scope": "revision" if element is None else "element"}
+            for k, v in (("element", element), ("t_start_s", t0), ("t_end_s", t1), ("note", note or None)):
+                if v is not None:
+                    line[k] = v
+            return self._feedback_write(song_id, line)
+
+    def feedback_retract(self, song_id: str, ref: str, by: str) -> dict:
+        """Retract one of your own labels. The original line stays; the retraction is a new line pointing at it."""
+        with self.lock():
+            lines = self.feedback_lines(song_id)
+            orig = next((l for l in lines if l.get("id") == ref and l.get("action") == "label"), None)
+            if orig is None:
+                raise LibraryError(f"no label {ref!r} on {song_id}")
+            if orig.get("by") != by:
+                raise LibraryError("you can only retract your own labels")
+            if any(l.get("action") == "retract" and l.get("ref") == ref for l in lines):
+                raise LibraryError("that label is already retracted")
+            line = {"id": uuid.uuid4().hex[:12], "action": "retract", "at": _iso(), "by": by, "song_id": song_id,
+                    "revision": orig["revision"], "source_sha256": orig.get("source_sha256"), "verdict": orig.get("verdict"),
+                    "scope": orig.get("scope"), "ref": ref}
+            return self._feedback_write(song_id, line)
+
+    def feedback(self, song_id: str | None = None, since: str | None = None) -> list[dict]:
+        """The labeled dataset: every line (labels and retractions) of one song or of all songs, oldest first.
+        since: an ISO timestamp, keeps lines made at or after it."""
+        ids = [song_id] if song_id else self.song_ids()
+        rows = [l for sid in ids for l in self.feedback_lines(sid)]
+        if since:
+            rows = [l for l in rows if str(l.get("at", "")) >= since]
+        return sorted(rows, key=lambda l: (l.get("at", ""), l.get("song_id", "")))
 
     # -- clearance ---------------------------------------------------------
     def _clearance_path(self, song_id: str) -> Path:
@@ -519,10 +614,9 @@ class Library:
             self._touch()
             return info
 
-    def create_tool_song(self, song_json: dict, tool: dict, inputs: list[dict], params: dict, author: dict,
-                         provenance: dict, note: str = "") -> dict:
-        """A song whose engine is a stored tool. The tool revision and every input are pinned by source
-        hash in song.json. An input must be a cleared revision now; the pins keep it what it was."""
+    def _tool_song_doc(self, song_json: dict, tool: dict, inputs: list[dict], params: dict) -> dict:
+        """song.json of a tool song. The tool revision and every input are pinned by source
+        hash. An input must be a cleared revision now; the pins keep it what it was."""
         tid, trev = tool.get("id"), int(tool.get("revision", 0))
         tinfo = self.tool_revision_info(tid, trev) if tid and self.tool_meta(tid) else None
         if tinfo is None:
@@ -537,9 +631,22 @@ class Library:
             if not self.is_cleared(sid, rev):
                 raise LibraryError(f"input {sid} revision {rev} is not cleared")
             pins.append({"song_id": sid, "revision": rev, "source_sha256": dir_source_sha256(self.revision_dir(sid, rev))})
-        doc = {**song_json, "engine": "tool", "entry": "song.json", "params": params or {},
-               "tool": {"id": tid, "revision": trev, "source_sha256": tinfo["source_sha256"]}, "inputs": pins}
+        return {**song_json, "engine": "tool", "entry": "song.json", "params": params or {},
+                "tool": {"id": tid, "revision": trev, "source_sha256": tinfo["source_sha256"]}, "inputs": pins}
+
+    def create_tool_song(self, song_json: dict, tool: dict, inputs: list[dict], params: dict, author: dict,
+                         provenance: dict, note: str = "") -> dict:
+        """A song whose engine is a stored tool (see _tool_song_doc)."""
+        doc = self._tool_song_doc(song_json, tool, inputs, params)
         return self.create_song(doc, {}, author, provenance, note=note, params=params or {})
+
+    def add_tool_song_revision(self, song_id: str, song_json: dict, tool: dict, inputs: list[dict], params: dict, author: dict,
+                               provenance: dict, note: str = "", parent: int | None = None, extra: dict | None = None,
+                               seed=None) -> dict:
+        """A new revision of a tool song: same pin building as create_tool_song, written through add_revision."""
+        doc = self._tool_song_doc(song_json, tool, inputs, params)
+        return self.add_revision(song_id, doc, {}, author, provenance, note=note, params=params or {}, seed=seed,
+                                 parent=parent, extra=extra)
 
     def resolve_tool_song(self, song_json: dict) -> tuple[Path, list[tuple[str, int]]]:
         """(tool revision dir, [(song_id, revision) of each input]) for a tool song, after checking every

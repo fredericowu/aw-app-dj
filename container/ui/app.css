@@ -32,3 +32,13 @@ pre{max-height:440px;overflow:auto}
 footer{padding:16px 32px 24px;border-top:1px solid var(--edge);color:var(--sub);font-size:13px}
 @media(max-width:700px){footer{padding:16px 12px}}
 @media(max-width:700px){.segments{flex-wrap:nowrap;overflow-x:auto}.segments button{flex:none}}
+
+/* ---- song editor ---- */
+.edgrid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;align-items:start}
+@media(max-width:1000px){.edgrid{grid-template-columns:minmax(0,1fr)}}
+#view-edit textarea.src{width:100%;min-height:360px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.45;white-space:pre;overflow:auto;tab-size:2}
+#view-edit textarea.small{min-height:70px;width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+#view-edit .filetabs{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+#view-edit .edform label{display:block;margin:10px 0 4px}
+#view-edit .edform input[type=text],#view-edit .edform input[type=number]{width:100%}
+#view-edit .revrow.cur{border-left:2px solid var(--pink);padding-left:8px}

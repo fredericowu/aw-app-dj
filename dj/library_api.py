@@ -18,13 +18,14 @@ from __future__ import annotations
 import json
 import threading
 
-from dj import autoclear, scorecard
+from dj import autoclear, edits, scorecard
 from dj import library as libmod
 from dj import preview as previewmod
 from dj import rendercache, stationdb
 
 NOT_A_PERSON = ("", "unknown", "workspace-api-key")
 TEXT_LIMIT = 256 * 1024
+EDIT_BODY_LIMIT = 1024 * 1024
 HIDDEN = ("revision.json", "renders.json")
 
 
@@ -79,6 +80,7 @@ def _revision_row(lib, rc, sid: str, rev: int, events: list, job: dict | None = 
     cleared = lib.is_cleared(sid, rev)
     auto = bool(cleared and last and last["by"] == autoclear.ACTOR)
     return {"revision": rev, "created_at": info.get("created_at"), "author": info.get("author"),
+            "parent": info.get("parent"), "via": info.get("via"),
             "provenance_kind": (info.get("provenance") or {}).get("kind"), "source_sha256": info.get("source_sha256"),
             "cleared": cleared, "cleared_by": last["by"] if cleared and last else None,
             "cleared_at": last["at"] if cleared and last else None,
@@ -281,6 +283,8 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
             _auto_view(lib, cache, sid, rev, summary, autoclear.settings(lib))
         req.send_json(200, {"song": json.loads((d / "song.json").read_text()),
                             "revision": lib.revision_info(sid, rev), "files": files_of(d),
+                            "parent": (lib.revision_info(sid, rev) or {}).get("parent"),
+                            "feedback": [l for l in lib.feedback_lines(sid) if l.get("revision") == rev],
                             "renders": lib.renders(sid, rev), "summary": summary,
                             "scorecard": scorecard_of(cache, sid, cached),
                             "preview_available": cached is not None,
@@ -373,6 +377,76 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
             return req.send_json(400, {"error": str(e)})
         req.send_json(200, {"song_id": sid, "revision": rev, "rating": out, "song_rating": get_lib().song_rating(sid)})
 
+    def save_revision(req):
+        """POST /library/songs/<id>/revisions {parent, files, remove, params, seed, title, note}: save an edit as a NEW revision
+        of the song (parent = the revision edited, not necessarily the latest). A signed-in person only."""
+        who = operator(req)
+        if who is None:
+            return req.send_json(403, {"error": "editing is an operator action: it needs a signed-in person, not an API key"})
+        parts = req.rest.strip("/").split("/")
+        try:
+            sid = libmod.check_slug(parts[0], "song id")
+            body = req.json(EDIT_BODY_LIMIT)
+            if not isinstance(body, dict):
+                raise ValueError("expected an object")
+            parent = body.get("parent")
+            if isinstance(parent, bool) or not isinstance(parent, int):
+                raise ValueError("parent must be the revision number being edited")
+            out = edits.save_edit(get_lib(), get_jobs() if get_jobs else None, sid, parent, body.get("files"), body.get("remove"),
+                                  body.get("params"), body.get("seed"), body.get("title"), body.get("note", ""),
+                                  {"kind": "operator", "id": who}, body.get("borrowed_from"), body.get("tool"), body.get("inputs"))
+        except libmod.LibraryError as e:
+            return req.send_json(404 if "no such song" in str(e) or "no revision" in str(e) else 400, {"error": str(e)})
+        except (ValueError, KeyError, TypeError) as e:
+            return req.send_json(400, {"error": str(e) or type(e).__name__})
+        req.send_json(201, out)
+
+    def feedback_post(req):
+        """POST /library/songs/<id>/revisions/<n>/feedback: {verdict, element?, t_start_s?, t_end_s?, note?} adds a label,
+        {retract: <label id>} retracts one of your own. A signed-in person only."""
+        who = operator(req)
+        if who is None:
+            return req.send_json(403, {"error": "feedback is an operator action: it needs a signed-in person, not an API key"})
+        got = parse(req)
+        if got is None:
+            return
+        sid, rev, _ = got
+        body = req.json()
+        if not isinstance(body, dict):
+            return req.send_json(400, {"error": "expected an object"})
+        lib = get_lib()
+        try:
+            if "retract" in body:
+                line = lib.feedback_retract(sid, str(body["retract"]), who)
+            else:
+                line = lib.feedback_append(sid, rev, who, body.get("verdict"), body.get("element"), body.get("t_start_s"),
+                                           body.get("t_end_s"), body.get("note"))
+        except libmod.LibraryError as e:
+            return req.send_json(400, {"error": str(e)})
+        req.send_json(201, {"feedback": line})
+
+    def feedback_get(req):
+        """GET /library/feedback?song_id=&since=&format=json|jsonl: the labeled dataset (labels and retractions, oldest first)."""
+        who = operator(req)
+        if who is None:
+            return req.send_json(403, {"error": "feedback is an operator action: it needs a signed-in person, not an API key"})
+        sid = req.query.get("song_id") or None
+        fmt = req.query.get("format", "json")
+        if fmt not in ("json", "jsonl"):
+            return req.send_json(400, {"error": "format must be json or jsonl"})
+        try:
+            if sid:
+                libmod.check_slug(sid, "song id")
+                if get_lib().meta(sid) is None:
+                    return req.send_json(404, {"error": "no such song"})
+            rows = get_lib().feedback(sid, req.query.get("since") or None)
+        except libmod.LibraryError as e:
+            return req.send_json(400, {"error": str(e)})
+        if fmt == "jsonl":
+            return req.send(200, "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows).encode(), "application/x-ndjson",
+                            {"Cache-Control": "no-cache"})
+        req.send_json(200, {"feedback": rows}, {"Cache-Control": "no-cache"})
+
     def render(req):
         got = parse(req)
         if got is None:
@@ -436,6 +510,10 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
             return render(req)
         if len(got) == 4 and got[3] == "rating":
             return rating(req)
+        if len(got) == 4 and got[3] == "feedback":
+            return feedback_post(req)
+        if len(got) == 2 and got[1] == "revisions":
+            return save_revision(req)
         req.send_json(404, {"error": "not found"})
 
     def job_view(j: dict) -> dict:
@@ -502,6 +580,7 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
     router.add(("GET", "POST"), "/library/auto-clear", auto_clear)
     router.add(("GET", "HEAD"), "/library/songs/", get, prefix=True)
     router.add("POST", "/library/songs/", post, prefix=True)
+    router.add("GET", "/library/feedback", feedback_get)
     router.add("GET", "/library/tools", tools)
     router.add("GET", "/library/tools/", tools, prefix=True)
     router.add("GET", "/library/notes", notes)

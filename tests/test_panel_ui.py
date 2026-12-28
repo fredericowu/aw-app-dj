@@ -99,3 +99,11 @@ def test_render_bar_counts_and_render_all_are_wired():
 
 def test_a_failed_revision_with_an_older_render_still_offers_retry():
     assert "older-render" in JS and JS.count('id="render-slot"') >= 2         # the render control is mounted in both layouts
+
+
+def test_song_editor_is_its_own_view_and_calls_its_endpoints():
+    # the Library detail pane is rebuilt from a string on poll changes: the editor must not live in it (it would wipe a textarea)
+    assert 'id="view-edit"' in HTML and 'id="view-edit"' not in HTML[HTML.index('id="detail"'):HTML.index('id="view-edit"')]
+    assert 'data-action="edit"' in JS and '"edit/" + S.sel.sid + "/" + S.sel.rev' in JS
+    assert '"/revisions", { method: "POST", body: r.body }' in JS and '"/feedback", { method: "POST"' in JS
+    assert 'DRAFT_PREFIX = "agentsfm.edit."' in JS and "Save as new revision" in JS
