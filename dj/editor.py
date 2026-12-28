@@ -45,6 +45,7 @@ class EditorChat:
         self._lock = threading.RLock()
         self._wake, self._stop = threading.Event(), threading.Event()
         self._turn: dict | None = None
+        self._abandoned: list[tuple[threading.Thread, str]] = []     # timed-out turn threads still running: their song stays busy
         self.last_error: str | None = None
         self.thread: threading.Thread | None = None
 
@@ -89,8 +90,8 @@ class EditorChat:
 
     def messages(self, song_id: str, after: int = 0, limit: int = 200) -> list[dict]:
         with self._lock:
-            rows = self._conn.execute("SELECT * FROM edit_messages WHERE song_id=? AND id>? ORDER BY id LIMIT ?",
-                                      (song_id, int(after), int(limit))).fetchall()
+            rows = self._conn.execute("SELECT * FROM (SELECT * FROM edit_messages WHERE song_id=? AND id>? ORDER BY id DESC LIMIT ?) ORDER BY id",
+                                      (song_id, int(after), int(limit))).fetchall()      # the NEWEST rows: a long chat never freezes the poll
         return [self._row(r) for r in rows]
 
     def _add(self, song_id: str, role: str, text: str, state: str, base_revision, attachments=None, error=None) -> int:
@@ -163,7 +164,10 @@ class EditorChat:
 
     def run_one(self) -> dict | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM edit_messages WHERE role='operator' AND state='queued' ORDER BY id LIMIT 1").fetchone()
+            self._abandoned = [(t, s) for t, s in self._abandoned if t.is_alive()]
+            busy = sorted({s for _, s in self._abandoned})     # a song whose timed-out call has not returned is not started again
+            row = self._conn.execute("SELECT * FROM edit_messages WHERE role='operator' AND state='queued' AND song_id NOT IN (%s) ORDER BY id LIMIT 1"
+                                     % ",".join("?" * len(busy)), busy).fetchone()
             if row is None:
                 return None
             sid, mid = row["song_id"], row["id"]
@@ -178,6 +182,8 @@ class EditorChat:
             made = self._new_revisions(sid, above)
             atts = [{"revision": r} for r in made]
             if t.is_alive():
+                with self._lock:
+                    self._abandoned.append((t, sid))
                 reason = f"the editor did not finish within {int(self.timeout_s // 60) or 1} minutes"
                 self.last_error = reason
                 self._set_state(mid, "failed", reason)
@@ -197,7 +203,7 @@ class EditorChat:
                           "done", row["base_revision"], atts)
         finally:
             with self._lock:
-                self._turn = None       # an abandoned thread can no longer save: the turn is over
+                self._turn = None       # the turn is over: no save is accepted until the next one (and that waits for an abandoned call on this song)
         return {"id": mid}
 
     def _do_turn(self, row, out: dict) -> None:

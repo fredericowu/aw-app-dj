@@ -424,3 +424,37 @@ def test_check_goes_red_when_the_editor_mcp_server_is_down(lib, tmp_path):
         assert code == 200 and d["ok"] is False and "8082" in d["error"]
     finally:
         httpd.shutdown()
+
+
+def test_a_long_chat_polls_the_newest_rows_not_the_oldest(lib, tmp_path):
+    mk(lib)
+    chat = chat_of(lib, tmp_path, call_fn=lambda p, t: "ok")
+    for i in range(250):
+        chat._add("s1", "editor", f"m{i}", "done", 1)
+    got = chat.messages("s1")
+    assert len(got) == 200 and got[-1]["text"] == "m249" and got[0]["text"] == "m50"
+    assert [m["text"] for m in chat.messages("s1", after=got[-1]["id"] - 2)] == ["m248", "m249"]
+
+
+def test_a_timed_out_turn_keeps_its_song_busy_until_the_call_returns(lib, tmp_path):
+    mk(lib), mk(lib, "s2")
+    release = threading.Event()
+    calls = []
+
+    def call(prompt, t):
+        calls.append(prompt)
+        release.wait(5)
+        return "late"
+    chat = chat_of(lib, tmp_path, call_fn=call, timeout_s=0.2)
+    chat.post("s1", "stuck", 1)
+    chat.run_one()
+    assert chat.messages("s1")[0]["state"] == "failed"
+    chat.post("s1", "again", 1)
+    assert chat.run_one() is None and len(calls) == 1 and chat.turn() is None      # s1 waits: the abandoned call is still running
+    chat.post("s2", "other song", 1)
+    assert chat.run_one() is not None                                                # another song is not held up
+    release.set()
+    end = time.time() + 5
+    while chat._abandoned and any(t.is_alive() for t, _ in chat._abandoned) and time.time() < end:
+        time.sleep(0.05)
+    assert chat.run_one() is not None and len(calls) >= 2                            # once it has returned, s1 runs again
