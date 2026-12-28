@@ -132,7 +132,8 @@ class _LockedCache:
         return locked
 
 
-def register(router, get_lib, get_station, get_jobs=None) -> None:
+def cache_getter(get_station):
+    """A function returning the station's render cache on a connection of its own, for HTTP threads (None while the station is down)."""
     api_cache, api_lock = {}, threading.Lock()
 
     def rc():
@@ -153,6 +154,12 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
                 if old is not None and old._cache is not old._base:
                     old._cache.conn.close()
         return got
+
+    return rc
+
+
+def register(router, get_lib, get_station, get_jobs=None) -> None:
+    rc = cache_getter(get_station)
 
     def parse(req, tail: str = ""):
         """/library/songs/<id>/revisions/<n><tail> -> (sid, rev) or an error response already sent."""

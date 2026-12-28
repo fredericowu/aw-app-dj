@@ -42,3 +42,11 @@ footer{padding:16px 32px 24px;border-top:1px solid var(--edge);color:var(--sub);
 #view-edit .edform label{display:block;margin:10px 0 4px}
 #view-edit .edform input[type=text],#view-edit .edform input[type=number]{width:100%}
 #view-edit .revrow.cur{border-left:2px solid var(--pink);padding-left:8px}
+#view-edit .edchat{max-height:340px;overflow:auto;margin:8px 0;display:grid;gap:8px}
+#view-edit .edmsg{padding:8px 12px;border-radius:8px;border:1px solid var(--edge);background:#231a2d;overflow-wrap:anywhere;white-space:pre-wrap}
+#view-edit .edmsg.operator{border-color:#554066}
+#view-edit .edmsg.editor{border-left:2px solid var(--violet)}
+#view-edit .edatt{margin-top:8px;padding:8px;border:1px solid #44334f;border-radius:8px;background:#1b1525;white-space:normal}
+#view-edit pre.diff{max-height:300px;overflow:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.4;white-space:pre;margin:4px 0}
+#view-edit pre.diff .add{color:var(--green)}#view-edit pre.diff .del{color:var(--bad)}#view-edit pre.diff .gap{color:var(--sub)}
+#ed-banner{margin-bottom:16px;border-color:var(--warn)}

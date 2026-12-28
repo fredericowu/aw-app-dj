@@ -27,7 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 os.environ.setdefault("DJ_AUTORENDER", "false")
 os.environ.setdefault("DJ_SANDBOX", "off")
 
-from dj import httpapi, library, library_api, renderjobs, rendercache, stationdb, ui   # noqa: E402
+from dj import editor, editor_api, httpapi, library, library_api, renderjobs, rendercache, stationdb, ui   # noqa: E402
+from dj.djtools import Caller   # noqa: E402
+from dj.editortools import EditorTools   # noqa: E402
 
 IMAGE_ID = {"git_sha": "e2e", "toolchain_sha256": "e2" * 32, "fingerprint": "e2" * 8, "image_digest": None}
 AUTHOR = {"kind": "agent", "slug": "dj", "run_id": "e2e"}
@@ -68,6 +70,25 @@ class Station:
         self.rc, self._db_path = rc, rc.lib.data / "station.db"
 
 
+def stand_in_platform(lib, jobs, box):
+    """Stands in for Agents Platform: the 'agent' does what the real dj-editor does, through the real editor tools. Say 'slow' in the
+    message and it answers before the render ends; the render itself fails on the song 'broken' (see render_fn)."""
+    def call(prompt, deadline):
+        chat = box[0]
+        tools = EditorTools(lib, jobs, chat)
+        turn = chat.turn()
+        sid, base = turn["song_id"], turn["base_revision"]
+        text = prompt.split("The operator says: ", 1)[1].split("\n", 1)[0].lower()
+        src = tools.get_song(Caller("dj-editor", "e2e"), sid, base)["files"]["song.py"]
+        out = tools.save_revision(Caller("dj-editor", "e2e"), sid, base, "stand-in edit: " + text[:80], {"song.py": src + "# bass down an octave\n"})
+        job = tools.render(Caller("dj-editor", "e2e"), sid, out["revision"])
+        if "slow" in text:
+            return f"Saved r{out['revision']}; it is still rendering."
+        done = tools.wait_render(Caller("dj-editor", "e2e"), job["id"], 30)
+        return f"Saved r{out['revision']}; the render {done['state']}" + (f": {done.get('reason')}" if done["state"] == "failed" else ".")
+    return call
+
+
 def build(data: Path):
     data.mkdir(parents=True, exist_ok=True)
     ff = data / "fake-ffmpeg"
@@ -90,6 +111,12 @@ def build(data: Path):
     router = httpapi.Router()
     station = Station(rc)
     library_api.register(router, lambda: lib, lambda: station, lambda: jobs)
+    box = []
+    chat = editor.EditorChat(data / "station.db", lib, jobs, library_api.cache_getter(lambda: station), "http://stand-in", "k", "dj-editor",
+                             timeout_s=60, call=stand_in_platform(lib, jobs, box))
+    box.append(chat)
+    chat.start()
+    editor_api.register(router, lambda: chat, mcp_probe=lambda: True)
     ui.register(router)
     return router
 

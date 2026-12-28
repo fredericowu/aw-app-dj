@@ -4,6 +4,11 @@
       "type": "http",
       "url": "http://aw-app-dj:8081/mcp",
       "enabled": true
+    },
+    "dj-editor": {
+      "type": "http",
+      "url": "http://aw-app-dj:8082/mcp",
+      "enabled": true
     }
   }
 }

@@ -12,13 +12,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from dj.reverse import jobs as reverse_jobs
-from dj import reverse_api, autoclear, dj_api, djtools, firstboot, hls, httpapi, library, library_api, mcp_server, mirror, onair, renderjobs, sandbox, station, station_api, stationdb, ui
+from dj import reverse_api, autoclear, dj_api, djtools, editor, editor_api, editortools, firstboot, hls, httpapi, library, library_api, mcp_server, mirror, onair, renderjobs, sandbox, station, station_api, stationdb, ui
 from dj import requests as djrequests
 
 DATA = firstboot.DEFAULTS["data"]
 CREDENTIAL_LIMIT = 4096
 
-STATE = {"lib": None, "mirror": None, "conn": None, "station": None, "jobs": None, "requests": None}
+STATE = {"lib": None, "mirror": None, "conn": None, "station": None, "jobs": None, "requests": None, "editor": None}
 ROUTER = httpapi.Router()
 
 
@@ -75,6 +75,7 @@ ROUTER.add("POST", "/mirror/credential", _mirror_post)
 ROUTER.add("POST", "/mirror/sync", _mirror_post)
 station_api.register(ROUTER, lambda: STATE["station"], lambda: STATE["lib"])
 dj_api.register(ROUTER, lambda: STATE["requests"])
+editor_api.register(ROUTER, lambda: STATE["editor"])
 library_api.register(ROUTER, lambda: STATE["lib"], lambda: STATE["station"], lambda: STATE["jobs"])
 onair.register(ROUTER, onair.OnAir(lambda: STATE["lib"], lambda: STATE["station"], lambda: STATE["requests"]))
 reverse_api.register(ROUTER, lambda: DATA)
@@ -142,7 +143,18 @@ if __name__ == "__main__":
     # port 8081, which the edge proxy (8080 only) never forwards.
     STATE["requests"] = djrequests.Requests(DATA / "station.db", os.environ.get("DJ_AGENT_BASE", ""),
                                             os.environ.get("DJ_AGENT_API_KEY", ""), os.environ.get("DJ_AGENT_SLUG", "dj") or "dj")
-    os.environ.pop("DJ_AGENT_API_KEY", None)    # held in the dispatcher only; no child process inherits it
+    # The song editor's chat: its own table and dispatcher, the same one key (scoped to dj and dj-editor) held in memory only.
+    STATE["editor"] = editor.EditorChat(DATA / "station.db", STATE["lib"], STATE["jobs"],
+                                        library_api.cache_getter(lambda: STATE["station"]),
+                                        os.environ.get("DJ_AGENT_BASE", ""), os.environ.get("DJ_AGENT_API_KEY", ""),
+                                        os.environ.get("DJ_EDITOR_SLUG", "dj-editor") or "dj-editor")
+    os.environ.pop("DJ_AGENT_API_KEY", None)    # held in the dispatchers only; no child process inherits it
     STATE["requests"].start()
+    STATE["editor"].start()
     mcp_server.start(djtools.DjTools(STATE["lib"], STATE["station"], STATE["jobs"], STATE["requests"], STATE["reverse"]))
+    # The editor's eight tools on their own port and gateway upstream: a station-less object, so queue/clear/delete cannot exist there.
+    mcp_server.start(editortools.EditorTools(STATE["lib"], STATE["jobs"], STATE["editor"]), port=mcp_server.EDITOR_PORT,
+                     thread_name="dj-editor-mcp", names=editortools.EDITOR_TOOLS, server_name="dj-editor",
+                     instructions="Tools of the DJ song editor: read songs, save an edit as a new uncleared revision, render, read the operator's feedback.",
+                     default_slug=editortools.SLUG)
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
