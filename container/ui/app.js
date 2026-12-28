@@ -1252,18 +1252,21 @@
       E.d = r.data;
       if (!E.built) edBuild();
       edRenderRight();
+      if (E.diffFor !== sid + "/" + rev) { E.diffFor = sid + "/" + rev; edLoadDiff(); }
     }, function () {});
   }
   function openEditor(sid, rev) {
     if (E.open && E.sid === sid && E.rev === rev) return;
     edStoreDraft();
-    E.open = true; E.sid = sid; E.rev = rev; E.d = null; E.built = false; E.key = ""; E.file = null;
+    E.open = true; E.sid = sid; E.rev = rev; E.d = null; E.built = false; E.key = ""; E.file = null; E.diffFor = "";
     PV.audio.pause();
     ["ed-left", "ed-render", "ed-score", "ed-fb", "ed-hist"].forEach(function (id) { clear($(id)); });
+    $("ed-diff").hidden = true; edBanner(0);
+    if (CH.sid !== sid) { CH.sid = sid; CH.key = ""; CH.seen = null; CH.count = 0; edChatBuild(); }          // same song, other revision: the conversation stays
     $("ed-left").appendChild(h("p", { class: "muted", text: "Loading…" }));
     $("ed-title").textContent = "Edit song"; $("ed-sub").textContent = "";
-    clearInterval(E.timer); E.timer = setInterval(function () { if (!document.hidden) edRefresh(); }, 2000);
-    edRefresh();
+    clearInterval(E.timer); E.timer = setInterval(function () { if (!document.hidden) { edRefresh(); edChatPoll(); } }, 2000);
+    edRefresh(); edChatPoll();
   }
   function closeEditor() {
     if (!E.open) return;
@@ -1273,6 +1276,7 @@
   $("view-edit").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b || b.disabled) return;
     if (b.id === "ed-save") return edSave();
+    if (b.id === "ed-chat-send") return edChatSend();
     if (b.id === "ed-discard") {
       ask("Discard your changes?", "The editor goes back to r" + E.rev + " as it was saved. Nothing on the server changes.", "Discard", function () {
         try { localStorage.removeItem(edDraftKey()); } catch (err) {}
@@ -1284,6 +1288,9 @@
     var a = b.dataset.ed;
     if (a === "play") return edTogglePlay();
     if (a === "open") { location.hash = "edit/" + E.sid + "/" + b.dataset.value; return; }
+    if (a === "att-play") return toggleResult(b.dataset.sid, parseInt(b.dataset.rev, 10));
+    if (a === "load-new") { location.hash = "edit/" + E.sid + "/" + b.dataset.value; return; }
+    if (a === "keep-mine") { edBanner(0); return; }
     if (a === "fb") return edPostFeedback({ verdict: b.dataset.verdict });
     if (a === "retract") return edPostFeedback({ retract: b.dataset.ref });
     if (a === "el") {
@@ -1295,6 +1302,145 @@
       edPostFeedback(body, function () { $("ed-el-text").value = ""; $("ed-el-from").value = ""; $("ed-el-to").value = ""; $("ed-el-note").value = ""; });
     }
   });
+
+  /* ---- song editor chat (P2): one conversation per song. The server decides which audio a reply may show: an attachment is a
+     revision with a state (playable / failed + gate / rendering), read from the render jobs at every poll, never from the agent's text. ---- */
+  var CH = { sid: null, key: "", seen: null, count: 0, pending: 0 };
+  function edChatBuild() {
+    var box = clear($("ed-chat"));
+    box.appendChild(h("h2", { text: "Ask the song editor" }));
+    box.appendChild(h("p", { class: "muted small", text: "It reads this song and your likes and dislikes, and saves every change as a new revision that is not cleared. A revision plays here only after its render passed the checks." }));
+    box.appendChild(h("div", { id: "ed-chat-list", class: "edchat", "aria-live": "polite" }));
+    box.appendChild(h("label", { for: "ed-chat-text", text: "Message" }));
+    box.appendChild(h("textarea", { id: "ed-chat-text", class: "small", rows: "2", maxlength: "4000", placeholder: "For example: make the bass an octave lower" }));
+    box.appendChild(h("div", { class: "row" }, h("button", { id: "ed-chat-send", type: "button", class: "primary", text: "Send" }), h("span", { id: "ed-chat-msg", class: "muted small", role: "status" })));
+  }
+  function edAttNode(sid, a) {
+    var n = h("div", { class: "edatt", "data-att": String(a.revision) });
+    n.appendChild(h("strong", { text: "r" + a.revision }));
+    if (a.state === "playable" && a.can_play) {
+      n.appendChild(document.createTextNode(" · " + fmt(a.duration_s) + " · "));
+      n.appendChild(h("button", { type: "button", class: "rp-btn", "data-ed": "att-play", "data-key": sid + "/" + a.revision, "data-sid": sid, "data-rev": String(a.revision), text: "▶ Play result" }));
+      n.appendChild(h("p", { class: "muted small", text: "Not cleared: it airs only after you clear it in Library." }));
+    } else if (a.state === "rendering") {
+      n.appendChild(h("span", { class: "status warn", "data-att-state": "rendering", text: " rendering…" }));
+    } else if (a.state === "failed") {
+      n.appendChild(h("span", { class: "status bad", "data-att-state": "failed", text: " render failed: " + (a.gate || "the checks did not pass") }));
+    } else {
+      n.appendChild(h("span", { class: "muted small", text: " no render yet" }));
+    }
+    if (a.revision !== E.rev) n.appendChild(h("button", { type: "button", class: "quiet", "data-ed": "open", "data-value": String(a.revision), text: "Edit r" + a.revision }));
+    return n;
+  }
+  function edChatRender(msgs) {
+    var key = JSON.stringify(msgs); if (key === CH.key) return; CH.key = key;
+    var list = $("ed-chat-list"); if (!list) return;
+    var atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+    clear(list);
+    if (!msgs.length) list.appendChild(h("p", { class: "muted small", text: "No messages yet." }));
+    msgs.forEach(function (m) {
+      var n = h("div", { class: "edmsg " + m.role, "data-msg": String(m.id) });
+      n.appendChild(h("div", { class: "row spread small muted" }, h("span", { text: m.role === "operator" ? "You (on r" + m.base_revision + ")" : "Editor" }),
+        m.role === "operator" && m.state !== "done" ? pill(m.state, m.state === "failed" || m.state === "unavailable" ? "bad" : "warn") : null));
+      n.appendChild(h("div", { text: m.text }));
+      (m.attachments || []).forEach(function (a) { n.appendChild(edAttNode(m.song_id, a)); });
+      list.appendChild(n);
+    });
+    if (atBottom || msgs.length > CH.count) list.scrollTop = list.scrollHeight;
+    CH.count = msgs.length;
+    syncResultButtons();
+  }
+  function edBanner(rev) {
+    var b = $("ed-banner"); clear(b);
+    if (!rev) { b.hidden = true; return; }
+    b.hidden = false;
+    b.appendChild(h("p", { text: "The editor saved r" + rev + " while you have unsaved changes on r" + E.rev + "." }));
+    b.appendChild(h("div", { class: "row" }, h("button", { type: "button", class: "primary", "data-ed": "load-new", "data-value": String(rev), text: "Load r" + rev }),
+      h("button", { type: "button", "data-ed": "keep-mine", text: "Keep mine" })));
+  }
+  function edChatPoll() {
+    var sid = E.sid; if (!E.open || !sid) return Promise.resolve();
+    return api("editor/songs/" + encodeURIComponent(sid) + "/chat?after=0").then(function (r) {
+      if (!E.open || E.sid !== sid || !r.ok || !r.data) return;
+      var msgs = r.data.messages || [];
+      edChatRender(msgs);
+      var top = msgs.reduce(function (a, m) { return Math.max(a, m.id); }, 0);
+      if (CH.seen === null) { CH.seen = top; return; }                       // the first read of a song only marks what was already there
+      var fresh = msgs.filter(function (m) { return m.id > CH.seen && m.role === "editor"; });
+      CH.seen = top;
+      var made = 0;
+      fresh.forEach(function (m) { (m.attachments || []).forEach(function (a) { if (a.revision > made) made = a.revision; }); });
+      if (made && made !== E.rev) {
+        if (!edDirty()) { toast("The editor saved r" + made + ": loaded."); location.hash = "edit/" + sid + "/" + made; }
+        else { CH.pending = made; edBanner(made); }
+      }
+    }, function () {});
+  }
+  function edChatSend() {
+    var t = $("ed-chat-text"), text = t.value.trim(), m = $("ed-chat-msg");
+    if (!text) { m.textContent = "Write a message first."; return; }
+    $("ed-chat-send").disabled = true; m.textContent = "";
+    api("editor/songs/" + encodeURIComponent(E.sid) + "/chat", { method: "POST", body: { text: text, base_revision: E.rev } }).then(function (r) {
+      $("ed-chat-send").disabled = false;
+      if (!r.ok) { m.textContent = "Not sent (" + r.status + "): " + errText(r); return; }
+      t.value = ""; edChatPoll();
+    }, function () { $("ed-chat-send").disabled = false; m.textContent = "Connection lost: your message is still here."; });
+  }
+  /* ---- line diff of this revision against its parent (no dependency): common prefix and suffix trimmed, LCS on the middle ---- */
+  function edDiffLines(a, b) {
+    var i = 0, ea = a.length, eb = b.length;
+    while (i < ea && i < eb && a[i] === b[i]) i++;
+    while (ea > i && eb > i && a[ea - 1] === b[eb - 1]) { ea--; eb--; }
+    var ops = a.slice(0, i).map(function (s) { return [" ", s]; }), ma = a.slice(i, ea), mb = b.slice(i, eb), n = ma.length, m = mb.length;
+    if (n * m > 4000000) { ma.forEach(function (s) { ops.push(["-", s]); }); mb.forEach(function (s) { ops.push(["+", s]); }); }
+    else {
+      var L = [], x, y;
+      for (x = 0; x <= n; x++) L.push(new Array(m + 1).fill(0));
+      for (x = n - 1; x >= 0; x--) for (y = m - 1; y >= 0; y--) L[x][y] = ma[x] === mb[y] ? L[x + 1][y + 1] + 1 : Math.max(L[x + 1][y], L[x][y + 1]);
+      x = 0; y = 0;
+      while (x < n && y < m) {
+        if (ma[x] === mb[y]) { ops.push([" ", ma[x]]); x++; y++; }
+        else if (L[x + 1][y] >= L[x][y + 1]) { ops.push(["-", ma[x]]); x++; }
+        else { ops.push(["+", mb[y]]); y++; }
+      }
+      while (x < n) ops.push(["-", ma[x++]]);
+      while (y < m) ops.push(["+", mb[y++]]);
+    }
+    for (var k = ea; k < a.length; k++) ops.push([" ", a[k]]);
+    return ops;
+  }
+  function edDiffNode(name, oldText, newText) {
+    var ops = edDiffLines(edNorm(oldText).split("\n"), edNorm(newText).split("\n")), keep = {}, ctx = 2;
+    ops.forEach(function (o, i) { if (o[0] !== " ") for (var k = Math.max(0, i - ctx); k <= Math.min(ops.length - 1, i + ctx); k++) keep[k] = true; });
+    var pre = h("pre", { class: "diff", "aria-label": "Changes in " + name }), gap = false, changed = 0;
+    ops.forEach(function (o, i) {
+      if (!keep[i]) { gap = true; return; }
+      if (gap && pre.childNodes.length) { pre.appendChild(h("span", { class: "gap", text: "…\n" })); }
+      gap = false;
+      if (o[0] !== " ") changed++;
+      pre.appendChild(h("span", { class: o[0] === "+" ? "add" : o[0] === "-" ? "del" : "", text: o[0] + " " + o[1] + "\n" }));
+    });
+    return changed ? h("div", {}, h("h3", { text: name }), pre) : null;
+  }
+  function edLoadDiff() {
+    var box = $("ed-diff"), sid = E.sid, rev = E.rev, d = E.d, parent = d && d.parent;
+    if (!parent) { box.hidden = true; return Promise.resolve(); }
+    return api("library/songs/" + encodeURIComponent(sid) + "/revisions/" + parent).then(function (r) {
+      if (!E.open || E.sid !== sid || E.rev !== rev || !r.ok) return;
+      var old = {}, nodes = [];
+      (r.data.files || []).forEach(function (f) { if (f.text != null && f.name !== "song.json") old[f.name] = f.text; });
+      (E.d.files || []).forEach(function (f) {
+        if (f.text == null || f.name === "song.json") return;
+        var n = edDiffNode(f.name, old[f.name] == null ? "" : old[f.name], f.text); if (n) nodes.push(n);
+        delete old[f.name];
+      });
+      Object.keys(old).forEach(function (name) { var n = edDiffNode(name, old[name], ""); if (n) nodes.push(n); });
+      clear(box); box.hidden = false;
+      box.appendChild(h("h2", { text: "Changes from r" + parent }));
+      if (!nodes.length) box.appendChild(h("p", { class: "muted small", text: "No source text changed (parameters, seed or title only)." }));
+      nodes.forEach(function (n) { box.appendChild(n); });
+    }, function () {});
+  }
 
   /* ---------- wiring ---------- */
   function showTab(name) {

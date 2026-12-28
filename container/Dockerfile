@@ -113,7 +113,7 @@ RUN chmod -R a+rX /opt/dj /app
 LABEL org.opencontainers.image.source="https://github.com/fredericowu/aw-app-dj" \
       org.opencontainers.image.licenses="GPL-3.0-or-later"
 USER 65534
-EXPOSE 8080 8081
+EXPOSE 8080 8081 8082
 # The core adds CAP_CHOWN to every container, and podman turns that into an ambient capability for a non-root
 # user. bubblewrap refuses to start while any capability is held, so drop them all before the server starts.
 # (docker exec does not pass through here: prefix exec'd sandbox checks with the same wrapper.)

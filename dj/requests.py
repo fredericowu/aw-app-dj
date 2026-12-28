@@ -36,6 +36,34 @@ def _clip(text, n=MSG_LIMIT) -> str:
     return str(text or "").strip()[:n]
 
 
+class AgentHTTPError(RuntimeError):
+    """The platform answered with an HTTP error. Carries the status code only, never a body (it may name the key)."""
+    def __init__(self, code: int):
+        super().__init__(f"agents platform answered HTTP {code}")
+        self.code = code
+
+
+def agent_call(base: str, key: str, slug: str, prompt: str, deadline_s: float, label: str = "DJ") -> str:
+    """One turn with agent <slug> through Agents Platform's OpenAI-compatible surface; returns the reply text. Shared by the
+    DJ's dispatcher and the song editor's. A response body is never echoed into an error: it may name the key."""
+    body = json.dumps({"model": f"agent/{slug}", "messages": [{"role": "user", "content": prompt}]}).encode()
+    r = urllib.request.Request(base + "/v1/chat/completions", data=body, method="POST",
+                               headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(r, timeout=deadline_s) as f:
+            d = json.load(f)
+    except urllib.error.HTTPError as e:
+        raise AgentHTTPError(e.code) from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"agents platform unreachable: {e.reason}") from None
+    if d.get("aw_status") not in (None, "success"):
+        raise RuntimeError(f"the {label} run ended with status {d.get('aw_status')}")
+    try:
+        return str(d["choices"][0]["message"]["content"] or "")
+    except (KeyError, IndexError, TypeError):
+        raise RuntimeError("agents platform returned no reply") from None
+
+
 class Requests:
     def __init__(self, db_path, base: str = "", key: str = "", slug: str = "dj", timeout_s: float = TURN_TIMEOUT_S,
                  call=None):
@@ -169,22 +197,7 @@ class Requests:
         return "\n\n".join(parts)
 
     def _http_call(self, prompt: str, deadline_s: float) -> str:
-        body = json.dumps({"model": f"agent/{self.slug}", "messages": [{"role": "user", "content": prompt}]}).encode()
-        r = urllib.request.Request(self.base + "/v1/chat/completions", data=body, method="POST",
-                                   headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(r, timeout=deadline_s) as f:
-                d = json.load(f)
-        except urllib.error.HTTPError as e:
-            raise RuntimeError(f"agents platform answered HTTP {e.code}") from None      # never echo a body: it may name the key
-        except urllib.error.URLError as e:
-            raise RuntimeError(f"agents platform unreachable: {e.reason}") from None
-        if d.get("aw_status") not in (None, "success"):
-            raise RuntimeError(f"the DJ run ended with status {d.get('aw_status')}")
-        try:
-            return str(d["choices"][0]["message"]["content"] or "")
-        except (KeyError, IndexError, TypeError):
-            raise RuntimeError("agents platform returned no reply") from None
+        return agent_call(self.base, self.key, self.slug, prompt, deadline_s)
 
     def run_one(self) -> dict | None:
         with self._lock:

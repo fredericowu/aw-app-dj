@@ -84,6 +84,13 @@ MIGRATIONS.append("""
                                started_at REAL, finished_at REAL, song_id TEXT, revision INTEGER, reason TEXT,
                                analysis TEXT, wall_time_s REAL)
 """)
+MIGRATIONS.append("""
+    -- 7: the song editor's chat (card 4445bf3b P2): one row per message of a song's conversation, and an operator row is also the turn
+    -- (state queued, working, done, failed, unavailable). Live state like requests, not rebuilt by reindex()
+    CREATE TABLE edit_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, song_id TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL,
+                                at REAL NOT NULL, state TEXT, base_revision INTEGER, attachments TEXT NOT NULL DEFAULT '[]', error TEXT);
+    CREATE INDEX edit_messages_song ON edit_messages(song_id, id)
+""")
 INDEX_TABLES = ("songs", "revisions", "clearance", "lineups", "tools", "tool_revisions")
 
 

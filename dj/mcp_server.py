@@ -15,27 +15,30 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 from dj import library
-from dj.djtools import TOOLS, Caller, DjTools
+from dj.djtools import TOOLS, Caller
 
 PORT = 8081
+EDITOR_PORT = 8082
+DJ_INSTRUCTIONS = ("Tools of the DJ: library, renders, lineups and the station queue. "
+                   "Clearing a revision for air is an operator action and is not available here.")
 
 
-def caller_of(ctx) -> Caller:
+def caller_of(ctx, default_slug: str = "dj") -> Caller:
     try:
         h = ctx.request_context.request.headers
-        return Caller(slug=h.get("x-aw-caller-agent") or "dj", run_id=h.get("x-aw-caller-run-id") or "")
+        return Caller(slug=h.get("x-aw-caller-agent") or default_slug, run_id=h.get("x-aw-caller-run-id") or "")
     except Exception:       # no HTTP request behind the context (tests, stdio)
-        return Caller()
+        return Caller(slug=default_slug)
 
 
-def _wrap(fn):
+def _wrap(fn, default_slug: str = "dj"):
     sig = inspect.signature(fn)
     params = [p for n, p in sig.parameters.items() if n != "caller"]
     params.append(inspect.Parameter("ctx", inspect.Parameter.KEYWORD_ONLY, annotation=Context))
 
     async def tool(**kw):
         ctx = kw.pop("ctx")
-        caller = caller_of(ctx)
+        caller = caller_of(ctx, default_slug)
 
         def run():
             try:
@@ -50,20 +53,21 @@ def _wrap(fn):
     return tool
 
 
-def build(tools: DjTools, host: str = "0.0.0.0", port: int = PORT) -> FastMCP:
-    mcp = FastMCP("dj", instructions="Tools of the DJ: library, renders, lineups and the station queue. "
-                  "Clearing a revision for air is an operator action and is not available here.",
-                  host=host, port=port, stateless_http=True, json_response=True,
+def build(tools, host: str = "0.0.0.0", port: int = PORT, names=TOOLS, server_name: str = "dj",
+          instructions: str = DJ_INSTRUCTIONS, default_slug: str = "dj") -> FastMCP:
+    """One MCP server over `tools`, registering exactly the methods in `names` (what the server registers IS the
+    permission: the DJ's 27 on 8081, the song editor's eight on 8082)."""
+    mcp = FastMCP(server_name, instructions=instructions, host=host, port=port, stateless_http=True, json_response=True,
                   transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
-    for name in TOOLS:
-        mcp.add_tool(_wrap(getattr(tools, name)), name=name, description=getattr(tools, name).__doc__)
+    for name in names:
+        mcp.add_tool(_wrap(getattr(tools, name), default_slug), name=name, description=getattr(tools, name).__doc__)
     return mcp
 
 
-def start(tools: DjTools, host: str = "0.0.0.0", port: int = PORT) -> threading.Thread:
+def start(tools, host: str = "0.0.0.0", port: int = PORT, thread_name: str = "dj-mcp", **kw) -> threading.Thread:
     import uvicorn
-    app = build(tools, host, port).streamable_http_app()
+    app = build(tools, host, port, **kw).streamable_http_app()
     t = threading.Thread(target=lambda: uvicorn.run(app, host=host, port=port, log_level="warning"),
-                         name="dj-mcp", daemon=True)
+                         name=thread_name, daemon=True)
     t.start()
     return t

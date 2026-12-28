@@ -75,6 +75,24 @@
             "share_network": false,
             "verbose_replies": false
           }
+        },
+        {
+          "slug": "dj-editor-config",
+          "name": "DJ song editor",
+          "description": "The song editor's only tools: this app's eight editor MCP tools, through the app-declared 'dj-editor' gateway profile over its own upstream. No workspace, network, docker or GitHub access.",
+          "mcp_servers": [
+            {
+              "name": "dj-editor",
+              "server": "aw-gateway",
+              "profile": "dj-editor"
+            }
+          ],
+          "permissions": {
+            "workspace_access": false,
+            "tmp_access": false,
+            "share_network": false,
+            "verbose_replies": false
+          }
         }
       ],
       "agents": [
@@ -96,6 +114,25 @@
           "disable_harness_tools": true,
           "icon": "music",
           "color": "#a78bfa"
+        },
+        {
+          "slug": "dj-editor",
+          "name": "DJ song editor",
+          "description": "Edits one song at a time at the operator's request: reads the song and the operator's likes and dislikes, saves each change as a new uncleared revision, renders it and reports the result. It has no queue, lineup, delete, clear or air tool.",
+          "system_prompt_file": "prompts/dj-editor.md",
+          "model_slug": "claude-runner-sonnet",
+          "workspace": "aw",
+          "agent_config_slug": "dj-editor-config",
+          "capabilities": "Editing the source of one song as new revisions through the DJ app's editor tools only.",
+          "use_cases": [
+            "make the bass an octave lower",
+            "change the tempo or key",
+            "fix a failing render gate",
+            "rewrite a section"
+          ],
+          "disable_harness_tools": true,
+          "icon": "music",
+          "color": "#f472b6"
         }
       ]
     },
@@ -156,6 +193,10 @@
       {
         "label": "DJ agent link",
         "route": "/dj/check"
+      },
+      {
+        "label": "DJ editor",
+        "route": "/editor/check"
       }
     ],
     "mcp": {
@@ -191,6 +232,21 @@
             "update_request",
             "save_dj_note",
             "get_dj_notes",
+            "get_music_reference"
+          ]
+        },
+        "dj-editor": {
+          "upstreams": [
+            "dj-editor"
+          ],
+          "tools_allow": [
+            "list_songs",
+            "get_song",
+            "save_revision",
+            "render",
+            "wait_render",
+            "get_render",
+            "get_feedback",
             "get_music_reference"
           ]
         }
@@ -245,7 +301,7 @@
         "type": "string",
         "default": "",
         "x-secret": true,
-        "description": "An Agents Platform API key scoped to the dj agent only (POST /api/api-keys with agent_slugs [\"dj\"]). Never a workspace-wide key. Empty leaves the DJ agent unavailable."
+        "description": "An Agents Platform API key scoped to the dj and dj-editor agents only (POST /api/api-keys with agent_slugs [\"dj\",\"dj-editor\"]). Never a workspace-wide key. Empty leaves the DJ agent and the song editor chat unavailable; a key minted for dj alone leaves the editor chat unavailable."
       }
     },
     "required": []
