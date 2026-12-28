@@ -9,3 +9,6 @@ throwaway library with a stand-in renderer (no music engine needed).
     # the fixture's host:port, then browser_run_code_unsafe(filename=...). Plain Playwright: call the function with a page.
 
 The fixture must be restarted between runs (the flow renders the library). Last run: 15/15 steps passed (2026-12-23, Kali Chromium).
+
+`editor_flow.js` (song editor P1, card 4445bf3b) drives Edit, Save as new revision, Render, Play, element labels and a reload
+against a FRESH fixture (set BASE to the fixture's address). Last run: 12/12 steps passed (2026-12-28, shared Playwright).

@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from dj import knowledge
+from dj import edits, knowledge
 from dj import library as libmod
 from dj.engines import DEFAULT_STRUDEL_SECONDS
 
@@ -212,14 +212,7 @@ class DjTools:
         return out
 
     def _tripwire(self, files, meta) -> None:
-        """A generated re-creation carries a marker line. Copying its code into a song that is not itself a re-creation is the
-        easy way round the licence gate, so it is refused (a tripwire for accidents: it stops carelessness, not intent)."""
-        from dj.reverse.jobs import TRIPWIRE
-        if meta is not None and meta.get("reverse") is not None:
-            return
-        if any(isinstance(t, str) and TRIPWIRE in t for t in (files or {}).values()):
-            raise ValueError("this code was generated as a re-creation of someone's recording and is private by rule: "
-                             "write your own song instead of copying it (revise the re-creation song itself if you want to edit it)")
+        edits.tripwire(files, meta)
 
     # -- audio to draft song (card 4415bf3b) -----------------------------------
     def submit_audio_analysis(self, caller: Caller, file: str, title: str, licence: str | None = None,
