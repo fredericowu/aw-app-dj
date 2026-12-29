@@ -40,6 +40,14 @@ def test_thin_data_says_not_enough(lib):
     assert out == {"enough": False, "message": taste.NOT_ENOUGH, "votes": taste.MIN_VOTES - 1, "min_votes": taste.MIN_VOTES}
 
 
+def test_neutral_votes_alone_are_not_enough(lib):
+    mk(lib, "a")
+    for i in range(taste.MIN_VOTES + 3):
+        vote(lib, "a", f"user:{i}", stars=3)
+    out = taste.profile(lib)
+    assert out["enough"] is False and out["votes"] == 0 and out["message"] == taste.NOT_ENOUGH
+
+
 def test_aggregates_by_engine_tempo_key_and_element(lib):
     mk(lib, "a", "python"), mk(lib, "b", "csound")
     scored(lib, "a", 124.0, "A minor")
@@ -63,10 +71,12 @@ def test_one_vote_per_person_label_beats_stars_and_retraction_nets_out(lib):
     vote(lib, "a", "user:1", stars=5, verdict="dislike")           # label wins: one vote, a dislike
     for i in range(2, 6):
         vote(lib, "a", f"user:{i}", stars=3)
+    for i in range(10, 14):
+        vote(lib, "a", f"user:{i}", stars=5)
     first = vote(lib, "a", "user:6", verdict="like")
     lib.feedback_retract("a", first["id"], "user:6")               # retracted: not a vote
     out = taste.profile(lib)
-    assert out["votes"] == 5 and out["disliked"] == 1 and out["liked"] == 0 and out["neutral"] == 4
+    assert out["votes"] == 9 and out["disliked"] == 1 and out["liked"] == 4 and out["neutral"] == 4
 
 
 def test_no_identity_notes_titles_and_reverse_or_deleted_songs(lib):
