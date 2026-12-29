@@ -35,6 +35,7 @@ IMAGE_ID = {"git_sha": "e2e", "toolchain_sha256": "e2" * 32, "fingerprint": "e2"
 AUTHOR = {"kind": "agent", "slug": "dj", "run_id": "e2e"}
 PROV = {"kind": "original", "source_url": None, "licence": "CC0-1.0", "notes": ""}
 TRIES: dict = {}
+TONES_HZ = (30, 122, 354, 1000, 3464, 10000)      # geometric centres of sub, bass, low-mid, mid, presence, air (dj/bands.py)
 
 
 def song_json(sid, title):
@@ -57,9 +58,18 @@ def render_fn(song_dir, out_dir, assets=None, **_):
     if fail:
         return rep
     wav = out_dir / f"{sid}.wav"
-    with wave.open(str(wav), "wb") as w:
-        w.setnchannels(1), w.setsampwidth(2), w.setframerate(22050)
-        w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 22050))) for i in range(22050 * 3)))
+    if sid == "ok-tones":                       # card 4455bf3b visual editor: one tone at the centre of each of the six bands, 90 s
+        import numpy as np
+        t = np.arange(44100 * 90) / 44100
+        x = sum(0.12 * np.sin(2 * np.pi * f * t) for f in TONES_HZ)
+        with wave.open(str(wav), "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(44100)
+            w.writeframes((x * 32000).astype("<i2").tobytes())
+        rep["duration_s"] = 90.0
+    else:
+        with wave.open(str(wav), "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(22050)
+            w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 22050))) for i in range(22050 * 3)))
     rep["sha256"] = hashlib.sha256(wav.read_bytes()).hexdigest()
     (out_dir / f"{sid}.render.json").write_text(json.dumps(rep))
     return rep
@@ -115,14 +125,14 @@ def build(data: Path):
     lib = library.Library(data)
     lib.init()
     names = [("ok-aurora", "Aurora Static"), ("ok-harbour", "Harbour Lights"), ("ok-tide", "Slow Tide"), ("flaky", "Flaky Weather"),
-             ("broken", "Broken Horizon"), ("missing-one", "Missing One"), ("missing-two", "Missing Two"), ("missing-three", "Missing Three")]
+             ("broken", "Broken Horizon"), ("ok-tones", "Six Tones"), ("missing-one", "Missing One"), ("missing-two", "Missing Two"), ("missing-three", "Missing Three")]
     for sid, title in names:
         lib.create_song(song_json(sid, title), {"song.py": f"print({sid!r})\n".encode()}, AUTHOR, PROV)
     conn = stationdb.open_db(data / "station.db")
     rc = rendercache.RenderCache(conn, lib, image_id=IMAGE_ID, render_fn=render_fn)
     jobs = renderjobs.RenderJobs(lib, data / "station.db", image_id=IMAGE_ID, render_fn=render_fn)
     cache = rendercache.RenderCache(stationdb.open_db(data / "station.db"), lib, image_id=IMAGE_ID, render_fn=render_fn)
-    for sid in ("ok-aurora", "ok-harbour", "ok-tide"):          # three songs start rendered, the rest are not
+    for sid in ("ok-aurora", "ok-harbour", "ok-tide", "ok-tones"):          # three songs start rendered, the rest are not
         cache.get_or_render(sid, 1)
     jobs.start()
     router = httpapi.Router()

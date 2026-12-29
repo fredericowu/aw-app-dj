@@ -666,6 +666,7 @@
   function pvSync(sid, rev, tok) { if (PV.key === sid + "/" + rev && PV.tok !== (tok || "")) stopPreview(); }
   function togglePreview() {
     var k = pvKey(); if (!k) return;
+    visResume();                                   // after the editor was visited PV plays through the audio graph
     if (PV.key !== k || PV.tok !== ((S.detail && S.detail.render_token) || "")) {
       pvLoad(S.sel.sid, S.sel.rev, S.detail && S.detail.render_token);
     }
@@ -1305,10 +1306,12 @@
   ["timeupdate", "play", "pause", "ended", "loadedmetadata", "durationchange", "seeked"].forEach(function (ev) { TRY.audio.addEventListener(ev, edTryUpdate); });
   function edTryPlay() {
     if (!TRY.id) return;
+    visResume();
     if (TRY.audio.paused) { PV.audio.pause(); RP.audio.pause(); var p = TRY.audio.play(); if (p && p.catch) p.catch(function () {}); } else TRY.audio.pause();
   }
   function edTry() {
     var r;
+    visEnsure();                                   // the click is the gesture: the draft plays seconds later, when the context must already run
     try { r = edCollect(false); } catch (e) { edMsg("bad", e.message); return; }
     var b = r.body, body = { song_id: E.sid, parent: E.rev, files: b.files };
     if (b.params !== undefined) body.params = b.params;
@@ -1359,8 +1362,201 @@
   ["timeupdate", "play", "pause", "ended", "loadedmetadata", "durationchange", "seeked"].forEach(function (ev) { PV.audio.addEventListener(ev, edUpdatePlay); });
   function edTogglePlay() {
     var k = edPlayKey();
+    visEnsure();                                    // inside the Play click: the AudioContext is made and resumed here
     pvLoad(E.sid, E.rev, E.d && E.d.render_token);
     if (PV.audio.paused) { TRY.audio.pause(); RP.audio.pause(); var p = PV.audio.play(); if (p && p.catch) p.catch(function () {}); } else PV.audio.pause();
+  }
+  /* ---- Visualizer and band audition (card 4455bf3b, slices S1+S2): spectrum, waveform and per-band mute/solo on the editor's preview
+     audio. Browser only: nothing here is saved or sent. The audio graph is made on the first Play (or Try it) click in the Edit view:
+     PV.audio and TRY.audio -> band stage -> analyser -> destination. An element can be wrapped only once, so the graph then lives for
+     the page; the band stage is a straight wire whenever no band is muted or soloed (editor closed, other revision). ---- */
+  var BANDS = [["sub", 0, 60], ["bass", 60, 250], ["low-mid", 250, 500], ["mid", 500, 2000], ["presence", 2000, 6000], ["air", 6000, null]];   // mirrors dj/bands.py
+  var VIS_Q = [0.5098, 0.6013, 0.9, 2.5629];       // the four sections of an 8th-order Butterworth filter: 48 dB/octave per edge
+  var VIS_BARS = 8, VIS_FLOOR = -90;
+  var VIS_FALL = 60;        // dB per second a bar or level may fall
+  var VIS = { t: null, prev: {}, ctx: null, pre: null, an: null, buf: null, nodes: [], muted: {}, solo: {}, key: "", tok: null, wave: null, raf: 0, cols: [], bad: false };
+  function visEnsure() {
+    if (VIS.bad) return false;
+    if (!VIS.ctx) {
+      var ctx = null;
+      try {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) throw new Error("no AudioContext");
+        ctx = new AC();
+        var pre = ctx.createGain(), an = ctx.createAnalyser();
+        an.fftSize = 4096; an.smoothingTimeConstant = 0;       // smoothing is done per second in visFrame, so it does not depend on the frame rate an.minDecibels = -100; an.maxDecibels = 0;
+        an.connect(ctx.destination);
+        var sp = ctx.createMediaElementSource(PV.audio);          // from here PV is heard only through the graph: connect it at once
+        sp.connect(pre);
+        try { ctx.createMediaElementSource(TRY.audio).connect(pre); } catch (e2) {}
+        VIS.ctx = ctx; VIS.pre = pre; VIS.an = an; VIS.buf = new Float32Array(an.frequencyBinCount);
+        visWire();
+      } catch (e) {
+        if (!VIS.ctx) { VIS.bad = true; var m = $("ed-vis-note"); if (m) m.textContent = "This browser cannot analyse audio: playing still works."; }
+        return false;
+      }
+    }
+    visResume();
+    return true;
+  }
+  function visResume() { if (VIS.ctx && VIS.ctx.state === "suspended") { try { VIS.ctx.resume().catch(function () {}); } catch (e) {} } }
+  /* the ranges that stay audible: a soloed band wins over every mute; adjacent kept bands merge. null = nothing muted (bypass) */
+  function visKept() {
+    var soloed = BANDS.some(function (b) { return VIS.solo[b[0]]; });
+    var keep = BANDS.map(function (b) { return soloed ? !!VIS.solo[b[0]] : !VIS.muted[b[0]]; });
+    if (keep.every(Boolean)) return null;
+    var out = [], cur = null;
+    BANDS.forEach(function (b, i) {
+      if (!keep[i]) { cur = null; return; }
+      if (cur) cur[1] = b[2]; else { cur = [b[1], b[2]]; out.push(cur); }
+    });
+    return out;
+  }
+  function visWire() {
+    if (!VIS.ctx) return;
+    VIS.pre.disconnect();
+    VIS.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) {} });
+    VIS.nodes = [];
+    var kept = visKept();
+    if (!kept) { VIS.pre.connect(VIS.an); return; }
+    var mix = VIS.ctx.createGain();
+    mix.connect(VIS.an); VIS.nodes.push(mix);
+    kept.forEach(function (r) {
+      var tail = VIS.pre;
+      [["highpass", r[0]], ["lowpass", r[1]]].forEach(function (e) {
+        if (!e[1]) return;                                         // 0 Hz low edge / open top edge: no filter on that side
+        VIS_Q.forEach(function (q) {
+          var f = VIS.ctx.createBiquadFilter();
+          f.type = e[0]; f.frequency.value = e[1]; f.Q.value = 20 * Math.log10(q);       // Q of a low/high-pass is in dB
+          tail.connect(f); VIS.nodes.push(f); tail = f;
+        });
+      });
+      tail.connect(mix);
+    });
+  }
+  function visReset() {
+    VIS.muted = {}; VIS.solo = {};
+    if (VIS.ctx) visWire();
+  }
+  function visDur() {
+    var d = PV.audio.duration;
+    return PV.key === edPlayKey() && isFinite(d) && d > 0 ? d : (VIS.wave && VIS.wave.duration_s) || (E.d && renderOf(E.d.summary).checks || {}).duration_s || 0;
+  }
+  function visPlayhead() {
+    var ph = $("ed-vis-head"); if (!ph) return;
+    var dur = visDur(), pos = PV.key === edPlayKey() ? PV.audio.currentTime : 0;
+    ph.style.left = (dur ? Math.max(0, Math.min(1, pos / dur)) * 100 : 0) + "%";
+  }
+  ["timeupdate", "play", "pause", "ended", "loadedmetadata", "durationchange", "seeked"].forEach(function (ev) { PV.audio.addEventListener(ev, visPlayhead); });
+  function visPlaying() { return !PV.audio.paused || !TRY.audio.paused; }
+  /* one animation frame: the loudest bin of each band is its level, the bars show eight slices of it. The loop runs only while audio plays,
+     so pausing freezes the bars where they were. */
+  function visFrame() {
+    VIS.raf = 0;
+    if (!VIS.an || !VIS.cols.length || !$("ed-visual") || !E.open) return;
+    if (!visPlaying()) { VIS.t = null; return; }                   // paused or ended: keep what was last drawn, do not read the now-silent analyser
+    VIS.an.getFloatFrequencyData(VIS.buf);
+    var now = performance.now(), dt = VIS.t == null ? 0 : Math.min(2, (now - VIS.t) / 1000); VIS.t = now;
+    function sm(key, v) { var p = VIS.prev[key]; var r = p === undefined ? v : Math.max(v, p - VIS_FALL * dt); VIS.prev[key] = r; return r; }
+    var hz = VIS.ctx.sampleRate / VIS.an.fftSize, nyq = VIS.ctx.sampleRate / 2, n = VIS.buf.length;
+    function peak(lo, hi) {                                       // loudest bin whose centre is in [lo, hi); the nearest bin when none is
+      var a = Math.max(1, Math.ceil(lo / hz)), b = Math.min(n - 1, Math.ceil(hi / hz) - 1), m = VIS_FLOOR - 10, i;
+      if (b < a) { a = b = Math.min(n - 1, Math.max(1, Math.round((lo + hi) / 2 / hz))); }
+      for (i = a; i <= b; i++) if (VIS.buf[i] > m) m = VIS.buf[i];
+      return m;
+    }
+    BANDS.forEach(function (b, i) {
+      var c = VIS.cols[i], lo = b[1], hi = b[2] == null ? nyq : Math.min(b[2], nyq), g = c.cv.getContext("2d");
+      var dsp = Math.max(lo, 20), top = b[2] == null ? Math.min(nyq, 16000) : hi, lv = sm(b[0], peak(lo, hi));
+      c.el.dataset.db = String(Math.round(lv * 10) / 10);
+      c.db.textContent = lv <= VIS_FLOOR ? "—" : Math.round(lv) + " dB";
+      g.clearRect(0, 0, c.cv.width, c.cv.height);
+      g.fillStyle = c.el.classList.contains("off") ? "#5a4a66" : "#eda4e1";
+      var bw = c.cv.width / VIS_BARS, k;
+      for (k = 0; k < VIS_BARS; k++) {
+        var e0 = dsp * Math.pow(top / dsp, k / VIS_BARS), e1 = dsp * Math.pow(top / dsp, (k + 1) / VIS_BARS);
+        var v = Math.max(0, Math.min(1, (sm(b[0] + k, peak(e0, e1)) - VIS_FLOOR) / -VIS_FLOOR)), ht = Math.round(v * (c.cv.height - 2));
+        g.fillRect(k * bw + 2, c.cv.height - ht, bw - 4, ht);
+      }
+    });
+    visPlayhead();
+    if (visPlaying()) VIS.raf = requestAnimationFrame(visFrame); else VIS.t = null;
+  }
+  function visKick() { if (!VIS.raf && VIS.ctx && VIS.cols.length) VIS.raf = requestAnimationFrame(visFrame); }
+  [PV.audio, TRY.audio].forEach(function (a) { ["play", "playing", "seeked"].forEach(function (ev) { a.addEventListener(ev, visKick); }); });
+  function visPaintStates() {
+    BANDS.forEach(function (b, i) {
+      var c = VIS.cols[i]; if (!c) return;
+      var soloed = BANDS.some(function (x) { return VIS.solo[x[0]]; }), off = soloed ? !VIS.solo[b[0]] : !!VIS.muted[b[0]];
+      c.el.classList.toggle("off", off); c.el.dataset.muted = String(!!VIS.muted[b[0]]); c.el.dataset.solo = String(!!VIS.solo[b[0]]);
+      c.mute.setAttribute("aria-pressed", String(!!VIS.muted[b[0]])); c.soloBtn.setAttribute("aria-pressed", String(!!VIS.solo[b[0]]));
+    });
+    var r = $("ed-vis-reset"); if (r) r.disabled = !Object.keys(VIS.muted).some(function (k) { return VIS.muted[k]; }) && !Object.keys(VIS.solo).some(function (k) { return VIS.solo[k]; });
+  }
+  function edVisualClick(b) {
+    var name = b.dataset.band, what = b.dataset.vis;
+    if (what === "reset") visReset();
+    else if (what === "mute") { if (VIS.muted[name]) delete VIS.muted[name]; else VIS.muted[name] = true; visWire(); }
+    else if (what === "solo") { if (VIS.solo[name]) delete VIS.solo[name]; else VIS.solo[name] = true; visWire(); }
+    visPaintStates(); visResume();
+  }
+  function visDrawWave() {
+    var cv = $("ed-vis-wave"), w = VIS.wave; if (!cv || !w) return;
+    var g = cv.getContext("2d"), n = w.buckets, mid = cv.height / 2;
+    g.clearRect(0, 0, cv.width, cv.height); g.fillStyle = "#b878b6";
+    for (var i = 0; i < n; i++) {
+      var x = Math.floor(i * cv.width / n), y0 = mid - w.max[i] * mid, y1 = mid - w.min[i] * mid;
+      g.fillRect(x, y0, Math.max(1, cv.width / n), Math.max(1, y1 - y0));
+    }
+  }
+  /* built once per revision; edRenderRight's 2 s poll never touches #ed-visual, and this only flips the hint and loads the peaks */
+  function edVisualSync() {
+    var d = E.d, host = $("ed-visual"), k = E.sid + "/" + E.rev; if (!d || !host) return;
+    if (VIS.key !== k) {
+      VIS.key = k; VIS.tok = null; VIS.wave = null; VIS.cols = []; visReset();
+      clear(host);
+      host.appendChild(h("h2", { text: "Spectrum" }));
+      host.appendChild(h("p", { id: "ed-vis-hint", class: "muted", text: "Render to see it" }));
+      var body = h("div", { id: "ed-vis-body", hidden: "" });
+      var wv = h("div", { id: "ed-vis-wavebox", class: "vis-wave", title: "Click to seek", "aria-label": "Waveform of this revision: click to seek" },
+        h("canvas", { id: "ed-vis-wave", width: "1000", height: "80", "aria-hidden": "true" }), h("div", { id: "ed-vis-head", class: "vis-head" }));
+      wv.addEventListener("click", function (e) {
+        var r = wv.getBoundingClientRect(), dur = visDur(); if (!r.width || !dur) return;
+        pvLoad(E.sid, E.rev, E.d && E.d.render_token);
+        seekAudio(PV.audio, Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * dur); edUpdatePlay(); visPlayhead();
+      });
+      body.appendChild(wv);
+      var grid = h("div", { class: "vis-bands" });
+      BANDS.forEach(function (b) {
+        var rng = b[2] == null ? "above " + b[1] / 1000 + " kHz" : b[1] === 0 ? "below " + b[2] + " Hz" : (b[1] >= 1000 ? b[1] / 1000 + "–" + b[2] / 1000 + " kHz" : b[1] + "–" + (b[2] >= 1000 ? b[2] / 1000 + " kHz" : b[2] + " Hz"));
+        var cv = h("canvas", { class: "vis-bars", width: "160", height: "96", "aria-hidden": "true" }), db = h("span", { class: "vis-db time", text: "—" });
+        var mute = h("button", { type: "button", "data-vis": "mute", "data-band": b[0], "aria-pressed": "false", "aria-label": "Mute " + b[0], text: "Mute" });
+        var solo = h("button", { type: "button", "data-vis": "solo", "data-band": b[0], "aria-pressed": "false", "aria-label": "Solo " + b[0], text: "Solo" });
+        var el = h("div", { class: "vis-band", "data-band": b[0], "data-db": "", "data-muted": "false", "data-solo": "false" },
+          cv, h("strong", { text: b[0] }), h("small", { class: "muted", text: rng }), db, h("div", { class: "row" }, mute, solo));
+        grid.appendChild(el);
+        VIS.cols.push({ el: el, cv: cv, db: db, mute: mute, soloBtn: solo });
+      });
+      body.appendChild(grid);
+      body.appendChild(h("div", { class: "row" }, h("button", { id: "ed-vis-reset", type: "button", "data-vis": "reset", class: "quiet", text: "Reset", disabled: "" }),
+        h("span", { id: "ed-vis-note", class: "muted small", text: "Preview only: listening to a band mute changes nothing that is saved." })));
+      host.appendChild(body);
+      visPaintStates();
+    }
+    var has = !!(d.preview_available || d.older_render), tok = has ? (d.render_token || "older") : null;
+    $("ed-vis-hint").hidden = has; $("ed-vis-body").hidden = !has;
+    if (tok !== VIS.tok) {
+      VIS.tok = tok; VIS.wave = null;
+      var cv0 = $("ed-vis-wave"); if (cv0) cv0.getContext("2d").clearRect(0, 0, cv0.width, cv0.height);
+      if (has) {
+        var sid = E.sid, rev = E.rev;
+        api("library/songs/" + encodeURIComponent(sid) + "/revisions/" + rev + "/waveform").then(function (r) {
+          if (!E.open || VIS.key !== sid + "/" + rev || VIS.tok !== tok || !r.ok || !r.data) return;
+          VIS.wave = r.data; visDrawWave(); visPlayhead();
+        }, function () {});
+      }
+    }
+    visPlayhead();
   }
   function edActiveLabels(d) {
     var rows = d.feedback || [], gone = {};
@@ -1447,7 +1643,7 @@
       if (!r.ok) { if (!E.built) { clear($("ed-left")).appendChild(h("p", { class: "bad", text: "Could not load r" + rev + " of " + sid + " (" + r.status + ")." })); } return; }
       E.d = r.data; pvSync(sid, rev, r.data.render_token);
       if (!E.built) edBuild();
-      edRenderRight();
+      edRenderRight(); edVisualSync();
       if (E.diffFor !== sid + "/" + rev) { E.diffFor = sid + "/" + rev; edLoadDiff(); }
     }, function () {});
   }
@@ -1456,7 +1652,8 @@
     edStoreDraft();
     E.open = true; E.sid = sid; E.rev = rev; E.d = null; E.built = false; E.key = ""; E.file = null; E.diffFor = "";
     PV.audio.pause(); edTryReset();
-    ["ed-left", "ed-render", "ed-score", "ed-fb", "ed-hist"].forEach(function (id) { clear($(id)); });
+    ["ed-left", "ed-visual", "ed-render", "ed-score", "ed-fb", "ed-hist"].forEach(function (id) { clear($(id)); });
+    VIS.key = ""; VIS.cols = []; visReset();
     $("ed-diff").hidden = true; edBanner(0);
     if (CH.sid !== sid) { CH.sid = sid; CH.key = ""; CH.seen = null; CH.count = 0; edChatBuild(); }          // same song, other revision: the conversation stays
     $("ed-left").appendChild(h("p", { class: "muted", text: "Loading…" }));
@@ -1467,10 +1664,12 @@
   function closeEditor() {
     if (!E.open) return;
     edStoreDraft(); E.open = false; E.built = false; clearInterval(E.timer); PV.audio.pause(); edTryReset();
+    VIS.key = ""; VIS.cols = []; VIS.tok = null; VIS.wave = null; visReset();     // band state is per song+revision and gone with the view: back to a straight wire
   }
   $("view-edit").addEventListener("input", function (e) { if (e.target.closest("#ed-left")) edStoreDraft(); });
   $("view-edit").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b || b.disabled) return;
+    if (b.dataset.vis) return edVisualClick(b);
     if (b.id === "ed-save") return edSave();
     if (b.id === "ed-try") return edTry();
     if (b.id === "ed-try-play") return edTryPlay();
