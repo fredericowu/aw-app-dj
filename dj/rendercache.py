@@ -87,7 +87,7 @@ class RenderCache:
         self.conn.execute("UPDATE render_cache SET last_used_at=? WHERE song_id=? AND revision=? AND source_sha256=? AND fingerprint=?",
                           (time.time(), song_id, int(revision), sha, self.fingerprint))
         report = json.loads((self.renders / row["path"] / f"{song_id}.render.json").read_text())
-        return {"hit": True, "path": wav, "report": report}
+        return {"hit": True, "path": wav, "report": report, "sha256": row["sha256"]}
 
     def stale_lookup(self, song_id: str, revision: int) -> dict | None:
         """PREVIEW ONLY: the newest cached render of this revision's current source under ANY toolchain fingerprint
@@ -102,7 +102,7 @@ class RenderCache:
         for row in rows:
             wav = self.renders / row["path"] / f"{song_id}.wav"
             if wav.is_file() and file_sha256(wav) == row["sha256"]:
-                return {"hit": True, "path": wav, "fingerprint": row["fingerprint"], "stale": row["fingerprint"] != self.fingerprint}
+                return {"hit": True, "path": wav, "fingerprint": row["fingerprint"], "stale": row["fingerprint"] != self.fingerprint, "sha256": row["sha256"]}
         return None
 
     def has_stale(self, song_id: str, revision: int) -> bool:
