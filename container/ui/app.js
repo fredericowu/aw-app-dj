@@ -1231,10 +1231,14 @@
         h("div", { class: "row spread" }, h("strong", { text: "r" + v.revision + (v.revision === row.current_revision ? " · current" : "") + (cur ? " · editing" : "") }),
           h("span", { class: "status " + st[1], text: st[0] })),
         h("p", { class: "muted small", text: (v.parent ? "from r" + v.parent : "first revision") + " · " + (v.created_at || "") + " · " + who(v.author) + (v.via === "editor" ? " · editor" : "") }));
+      if (v.borrowed_from && v.borrowed_from.length) r.appendChild(h("p", { class: "muted small", "data-borrowed": "1", text: edBorrowedText(v.borrowed_from) }));
       if (!cur) r.appendChild(h("button", { type: "button", "data-ed": "open", "data-value": String(v.revision), text: "Edit r" + v.revision }));
       hist.appendChild(r);
     });
     edUpdatePlay();
+  }
+  function edBorrowedText(b) {
+    return "borrowed: " + b.map(function (x) { return x.element + " from " + x.song_id + " r" + x.revision; }).join(", ");
   }
   function edPostFeedback(body, done) {
     api("library/songs/" + encodeURIComponent(E.sid) + "/revisions/" + E.rev + "/feedback", { method: "POST", body: body }).then(function (r) {
