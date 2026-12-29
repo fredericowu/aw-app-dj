@@ -125,3 +125,18 @@ def test_bands_are_six_contiguous_named_ranges():
     assert bands.BANDS[0][1] == 0 and bands.BANDS[-1][2] is None
     for a, b in zip(bands.BANDS, bands.BANDS[1:]):
         assert a[2] == b[1]
+
+
+def test_peaks_do_not_depend_on_the_block_size(tmp_path, monkeypatch):
+    # the file is read a block at a time: buckets that straddle a block edge must still get the right min/max
+    rng = np.random.default_rng(3)
+    x = (rng.random((5000, 2)).astype("float32") - 0.5)
+    p = tmp_path / "r.wav"
+    sf.write(str(p), x, SR, subtype="FLOAT")
+    whole = waveform.peaks(p, 37)
+    monkeypatch.setattr(waveform, "BLOCK", 101)
+    assert waveform.peaks(p, 37) == whole
+    edges = np.linspace(0, 5000, 38).astype(int)
+    ids = (np.arange(5000) * 37) // 5000
+    want = [round(float(x[ids == i].max()), 3) for i in range(37)]
+    assert whole["max"] == want

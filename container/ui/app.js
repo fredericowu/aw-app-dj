@@ -1384,7 +1384,7 @@
         if (!AC) throw new Error("no AudioContext");
         ctx = new AC();
         var pre = ctx.createGain(), an = ctx.createAnalyser();
-        an.fftSize = 4096; an.smoothingTimeConstant = 0;       // smoothing is done per second in visFrame, so it does not depend on the frame rate an.minDecibels = -100; an.maxDecibels = 0;
+        an.fftSize = 4096; an.smoothingTimeConstant = 0; an.minDecibels = -100; an.maxDecibels = 0;       // smoothing is done per second in visFrame, so it does not depend on the frame rate
         an.connect(ctx.destination);
         var sp = ctx.createMediaElementSource(PV.audio);          // from here PV is heard only through the graph: connect it at once
         sp.connect(pre);
