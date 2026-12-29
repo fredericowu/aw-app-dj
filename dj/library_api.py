@@ -321,25 +321,10 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
             f = previewmod.ensure(found["path"])
         except previewmod.PreviewError as e:
             return req.send_json(503, {"error": str(e)})
-        size = f.stat().st_size
-        rng = previewmod.parse_range(req.h.headers.get("Range"), size)
         # the URL is stable per revision but the audio behind it can change (re-render, new toolchain, older-toolchain
         # fallback replaced by a fresh render): revalidate every time, keyed on the audio hash (+ older-toolchain flag)
         etag = '"' + str(found.get("sha256") or f"{f.stat().st_mtime_ns:x}")[:16] + ("-old" if stale else "") + '"'
-        hdr = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-cache", "ETag": etag}
-        if etag in [t.strip().removeprefix("W/") for t in (req.h.headers.get("If-None-Match") or "").split(",")]:
-            return req.send(304, b"", None, hdr)
-        if stale:
-            hdr["X-Render-Older-Toolchain"] = "1"
-        if rng == "bad":
-            return req.send(416, b"", None, dict(hdr, **{"Content-Range": f"bytes */{size}"}))
-        if rng is None:
-            return req.send(200, f.read_bytes(), "audio/mp4", hdr)
-        a, b = rng
-        with open(f, "rb") as fh:
-            fh.seek(a)
-            data = fh.read(b - a + 1)
-        req.send(206, data, "audio/mp4", dict(hdr, **{"Content-Range": f"bytes {a}-{b}/{size}"}))
+        previewmod.send_ranged(req, f, etag, {"X-Render-Older-Toolchain": "1"} if stale else None)
 
     def clearance(req, action: str):
         who = operator(req)

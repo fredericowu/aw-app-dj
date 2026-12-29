@@ -119,3 +119,20 @@ def test_every_on_demand_player_shares_one_seek_component():
     # the reload logic keeps working: a seek loads through pvLoad, which carries the render token (?v=)
     assert 'pvLoad(E.sid, E.rev, E.d && E.d.render_token); seekAudio(PV.audio' in JS
     assert '"?v=" + encodeURIComponent(tok)' in JS
+
+
+def test_try_it_has_its_own_player_and_a_visible_reason_for_tool_songs():
+    # card 4455bf3b-81de: Try it renders the unsaved text as a draft; own Audio, never PV or RP, the shared seek component
+    assert 'id: "ed-try"' in JS and "▶ Try it" in JS
+    assert "var TRY = { audio: new Audio()" in JS
+    assert 'seekInput("ed-try-seek"' in JS and 'id === "ed-try-seek"' in JS
+    assert "Try is not available for tool songs yet: Save and Render" in JS and '"aria-describedby", "ed-try-why"' in JS
+    assert 'api("drafts", { method: "POST"' in JS and "This try expired: click Try it again" in JS
+    assert "a saved render would fail: " in JS and "Waiting for a library render" in JS and "Rendering your try…" in JS
+    # one sound at a time: starting the try pauses PV and RP, and each of them (and the radio) pauses the try
+    assert "PV.audio.pause(); RP.audio.pause(); var p = TRY.audio.play()" in JS
+    assert JS.count("TRY.audio.pause();") >= 5
+    # the click never touches the browser draft, the built flag, the hash or the Library poll
+    body = JS[JS.index("function edTry() {"):JS.index("function edShowFile(")]
+    for forbidden in ("edStoreDraft", "E.built", "location.hash", "pollLibrary", "localStorage", ".value ="):
+        assert forbidden not in body

@@ -611,6 +611,9 @@
   /* preview: one shared <audio> outside the detail pane, so re-drawing the pane never stops a preview */
   var PV = { audio: new Audio(), key: null, tok: "" };
   PV.audio.preload = "none";
+  /* the editor's "Try it" player: its own element, never PV (Library and saved-revision Play) and never RP (DJ results) */
+  var TRY = { audio: new Audio(), id: null, timer: null, seq: 0, dur: 0 };
+  TRY.audio.preload = "none";
   /* ONE seek control for every on-demand player (Library sample, song editor, request/chat results): a native range input, so it is
      keyboard operable (arrows, Home/End, PgUp/PgDn) and draggable, plus an "elapsed / total" label. The live radio stream is HLS with no
      fixed length and is deliberately not seekable. */
@@ -666,7 +669,7 @@
     if (PV.key !== k || PV.tok !== ((S.detail && S.detail.render_token) || "")) {
       pvLoad(S.sel.sid, S.sel.rev, S.detail && S.detail.render_token);
     }
-    if (PV.audio.paused) { RP.audio.pause(); var p = PV.audio.play(); if (p && p.catch) p.catch(function () {}); } else PV.audio.pause();
+    if (PV.audio.paused) { TRY.audio.pause(); RP.audio.pause(); var p = PV.audio.play(); if (p && p.catch) p.catch(function () {}); } else PV.audio.pause();
   }
 
   function playerHtml(d) {
@@ -978,7 +981,7 @@
     rpLoad(sid, rev);
     if (RP.audio.paused) {
       if (Player.wanted) { Player.stop(); $("play").textContent = "▶ Listen"; }   // never play a result over the live stream
-      PV.audio.pause(); var p = RP.audio.play(); if (p && p.catch) p.catch(function () {});
+      TRY.audio.pause(); PV.audio.pause(); var p = RP.audio.play(); if (p && p.catch) p.catch(function () {});
     } else RP.audio.pause();
   }
   function openInLibrary(sid, rev, section) { location.hash = "library"; showTab("library"); select(sid, rev, section); }
@@ -1228,6 +1231,7 @@
     }, function () { btn.disabled = false; edMsg("bad", "Connection lost: your text is kept in this browser."); });
   }
   function edBuild() {
+    edTryReset();
     var d = E.d, rv = d.revision || {}, left = clear($("ed-left")), draft = edLoadDraft(), tool = edIsTool(d), texts = edTextFiles(d);
     $("ed-title").textContent = "Edit " + (d.song.title || E.sid);
     $("ed-sub").textContent = E.sid + " · r" + E.rev + " · " + d.song.engine + ". Saving never changes r" + E.rev + ": it becomes a new revision, uncleared.";
@@ -1254,9 +1258,20 @@
     form.appendChild(h("textarea", { id: "ed-f-params", class: "small", rows: "2", spellcheck: "false" }));
     form.appendChild(h("label", { for: "ed-f-seed", text: "Seed" })); form.appendChild(h("input", { id: "ed-f-seed", type: "text", inputmode: "numeric" }));
     form.appendChild(h("label", { for: "ed-f-note", text: "Note for this revision (optional)" })); form.appendChild(h("input", { id: "ed-f-note", type: "text", maxlength: "1000" }));
-    form.appendChild(h("div", { class: "row zone" }, h("button", { id: "ed-save", type: "button", class: "primary", text: "Save as new revision" }),
-      h("button", { id: "ed-discard", type: "button", class: "quiet", text: "Discard my changes" })));
+    var tryBtn = h("button", { id: "ed-try", type: "button", text: "▶ Try it" });
+    var row = h("div", { class: "row zone" }, h("button", { id: "ed-save", type: "button", class: "primary", text: "Save as new revision" }), tryBtn,
+      h("button", { id: "ed-discard", type: "button", class: "quiet", text: "Discard my changes" }));
+    if (tool) {
+      tryBtn.disabled = true; tryBtn.setAttribute("aria-describedby", "ed-try-why");
+      row.appendChild(h("span", { id: "ed-try-why", class: "muted small", text: ED_TRY_TOOL }));
+    }
+    form.appendChild(row);
     form.appendChild(h("div", { id: "ed-msg", class: "msg", role: "status" }));
+    var tb = h("div", { id: "ed-try-box", class: "trybox", hidden: "" });
+    tb.appendChild(h("div", { id: "ed-try-status", class: "msg", role: "status" }));
+    var tctl = h("div", { class: "row" }, h("button", { id: "ed-try-play", type: "button", text: "▶ Play" }), h("span", { class: "time", id: "ed-try-time" }));
+    tb.appendChild(h("div", { id: "ed-try-ctl", hidden: "" }, tctl, h("div", { class: "player seekrow" }, seekInput("ed-try-seek", "Seek the try"))));
+    form.appendChild(tb);
     left.appendChild(form);
     $("ed-f-title").value = (draft && draft.title != null) ? draft.title : (d.song.title || "");
     $("ed-f-params").value = (draft && draft.params != null) ? draft.params : JSON.stringify(edOrigParams(d));
@@ -1272,6 +1287,61 @@
     E.built = true;
     E.file = texts.length ? texts[0].name : null;
     if (edDirty()) edMsg("ok", "Restored your unsaved changes from this browser.");
+  }
+  /* ---- Try it: render the CURRENT text as a throwaway draft and play it. It never saves, never touches the textareas, the browser
+     draft, E.built, the hash or the Library poll. ---- */
+  var ED_TRY_TOOL = "Try is not available for tool songs yet: Save and Render";
+  function edTryStatus(kind, text) { var m = $("ed-try-status"), b = $("ed-try-box"); if (!m) return; if (b) b.hidden = false; m.className = "msg " + (kind || ""); m.textContent = text || ""; }
+  function edTryShowPlayer(on) { var c = $("ed-try-ctl"); if (c) c.hidden = !on; }
+  function edTryReset() {
+    TRY.seq++; clearInterval(TRY.timer); TRY.timer = null; TRY.id = null; TRY.dur = 0;
+    TRY.audio.pause(); TRY.audio.removeAttribute("src"); try { TRY.audio.load(); } catch (e) {}
+  }
+  function edTryUpdate() {
+    var b = $("ed-try-play"); if (!b) return;
+    b.textContent = TRY.id && !TRY.audio.paused ? "❚❚ Pause" : "▶ Play";
+    seekSync($("ed-try-seek"), $("ed-try-time"), TRY.audio, !!TRY.id, TRY.dur);
+  }
+  ["timeupdate", "play", "pause", "ended", "loadedmetadata", "durationchange", "seeked"].forEach(function (ev) { TRY.audio.addEventListener(ev, edTryUpdate); });
+  function edTryPlay() {
+    if (!TRY.id) return;
+    if (TRY.audio.paused) { PV.audio.pause(); RP.audio.pause(); var p = TRY.audio.play(); if (p && p.catch) p.catch(function () {}); } else TRY.audio.pause();
+  }
+  function edTry() {
+    var r;
+    try { r = edCollect(false); } catch (e) { edMsg("bad", e.message); return; }
+    var b = r.body, body = { song_id: E.sid, parent: E.rev, files: b.files };
+    if (b.params !== undefined) body.params = b.params;
+    if (b.seed !== undefined) body.seed = b.seed;
+    edMsg("", "");
+    edTryReset();                                  // a second click replaces the pending one
+    var seq = TRY.seq;
+    edTryShowPlayer(false); edTryStatus("", "Sending your text…");
+    api("drafts", { method: "POST", body: body }).then(function (res) {
+      if (seq !== TRY.seq) return;
+      if (!res.ok) { edTryStatus("bad", "Could not try it (" + res.status + "): " + errText(res)); return; }
+      var did = res.data.draft_id;
+      var tick = function () {
+        api("drafts/" + encodeURIComponent(did)).then(function (g) {
+          if (seq !== TRY.seq) return;
+          if (g.status === 404) { edTryReset(); edTryStatus("bad", "This try expired: click Try it again"); return; }
+          if (!g.ok) { return; }
+          var d = g.data;
+          if (d.state === "waiting") edTryStatus("", d.reason ? "Waiting for a library render" : "Waiting for another try");
+          else if (d.state === "rendering") edTryStatus("", "Rendering your try…");
+          else if (d.state === "failed") { clearInterval(TRY.timer); TRY.timer = null; edTryStatus("bad", d.reason || "The try failed"); }
+          else if (d.state === "ready") {
+            clearInterval(TRY.timer); TRY.timer = null;
+            var wf = d.would_fail || [];
+            edTryStatus(wf.length ? "bad" : "ok", wf.length ? "This plays, but a saved render would fail: " + wf.join("; ") : "Ready: this is your current text, nothing is saved.");
+            TRY.id = did; TRY.dur = d.duration_s || 0;
+            TRY.audio.src = API + "drafts/" + encodeURIComponent(did) + "/audio";
+            edTryShowPlayer(true); edTryUpdate(); edTryPlay();
+          }
+        }, function () {});
+      };
+      TRY.timer = setInterval(tick, 1000); tick();
+    }, function () { if (seq === TRY.seq) edTryStatus("bad", "Connection lost: your text is still in the editor."); });
   }
   function edShowFile(name) {
     E.file = name;
@@ -1290,7 +1360,7 @@
   function edTogglePlay() {
     var k = edPlayKey();
     pvLoad(E.sid, E.rev, E.d && E.d.render_token);
-    if (PV.audio.paused) { RP.audio.pause(); var p = PV.audio.play(); if (p && p.catch) p.catch(function () {}); } else PV.audio.pause();
+    if (PV.audio.paused) { TRY.audio.pause(); RP.audio.pause(); var p = PV.audio.play(); if (p && p.catch) p.catch(function () {}); } else PV.audio.pause();
   }
   function edActiveLabels(d) {
     var rows = d.feedback || [], gone = {};
@@ -1385,7 +1455,7 @@
     if (E.open && E.sid === sid && E.rev === rev) return;
     edStoreDraft();
     E.open = true; E.sid = sid; E.rev = rev; E.d = null; E.built = false; E.key = ""; E.file = null; E.diffFor = "";
-    PV.audio.pause();
+    PV.audio.pause(); edTryReset();
     ["ed-left", "ed-render", "ed-score", "ed-fb", "ed-hist"].forEach(function (id) { clear($(id)); });
     $("ed-diff").hidden = true; edBanner(0);
     if (CH.sid !== sid) { CH.sid = sid; CH.key = ""; CH.seen = null; CH.count = 0; edChatBuild(); }          // same song, other revision: the conversation stays
@@ -1396,12 +1466,14 @@
   }
   function closeEditor() {
     if (!E.open) return;
-    edStoreDraft(); E.open = false; E.built = false; clearInterval(E.timer); PV.audio.pause();
+    edStoreDraft(); E.open = false; E.built = false; clearInterval(E.timer); PV.audio.pause(); edTryReset();
   }
   $("view-edit").addEventListener("input", function (e) { if (e.target.closest("#ed-left")) edStoreDraft(); });
   $("view-edit").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b || b.disabled) return;
     if (b.id === "ed-save") return edSave();
+    if (b.id === "ed-try") return edTry();
+    if (b.id === "ed-try-play") return edTryPlay();
     if (b.id === "ed-chat-send") return edChatSend();
     if (b.id === "ed-discard") {
       ask("Discard your changes?", "The editor goes back to r" + E.rev + " as it was saved. Nothing on the server changes.", "Discard", function () {
@@ -1586,7 +1658,7 @@
   }
   window.addEventListener("hashchange", function () { showTab(location.hash.slice(1)); });
   $("play").addEventListener("click", function () {
-    if (Player.wanted) { Player.stop(); $("play").textContent = "▶ Listen"; } else { RP.audio.pause(); PV.audio.pause(); Player.start(); $("play").textContent = "■ Stop stream"; }
+    if (Player.wanted) { Player.stop(); $("play").textContent = "▶ Listen"; } else { TRY.audio.pause(); RP.audio.pause(); PV.audio.pause(); Player.start(); $("play").textContent = "■ Stop stream"; }
     renderNow();
   });
   $("lineups").addEventListener("change", renderLineups);
@@ -1655,6 +1727,7 @@
   document.addEventListener("input", function (e) {
     var t = e.target, id = t && t.id;
     if (id === "pv-seek") { if (S.sel) { pvLoad(S.sel.sid, S.sel.rev, S.detail && S.detail.render_token); seekAudio(PV.audio, t.value); updatePreview(); } }
+    else if (id === "ed-try-seek") { seekAudio(TRY.audio, t.value); edTryUpdate(); }
     else if (id === "ed-seek") { pvLoad(E.sid, E.rev, E.d && E.d.render_token); seekAudio(PV.audio, t.value); edUpdatePlay(); }
     else if (t && t.classList && t.classList.contains("rp-seek")) {
       var parts = String(t.dataset.key).split("/");

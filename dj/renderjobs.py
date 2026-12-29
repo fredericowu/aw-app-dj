@@ -91,6 +91,11 @@ class RenderJobs:
         self._wake.set()
         return self.get(jid)
 
+    def busy(self) -> bool:
+        """True while any job is queued or running. Read only: a draft render (dj.drafts) asks this to yield to the Library."""
+        with self._lock:
+            return self._conn.execute("SELECT 1 FROM render_jobs WHERE state IN ('queued','running') LIMIT 1").fetchone() is not None
+
     def get(self, job_id: int) -> dict | None:
         with self._lock:
             r = self._conn.execute("SELECT * FROM render_jobs WHERE id=?", (job_id,)).fetchone()
