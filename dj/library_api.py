@@ -22,6 +22,7 @@ from dj import autoclear, edits, scorecard, taste
 from dj import library as libmod
 from dj import preview as previewmod
 from dj import rendercache, stationdb
+from dj import waveform as wavemod
 
 NOT_A_PERSON = ("", "unknown", "workspace-api-key")
 TEXT_LIMIT = 256 * 1024
@@ -304,6 +305,35 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
                             "clearance": [e for e in events if e["revision"] == rev]},
                       {"Cache-Control": "no-cache"})
 
+    def waveform(req):
+        """About 1000 min/max buckets of the cached render, computed on the fly (nothing is written). Same lookup as preview."""
+        got = parse(req)
+        if got is None:
+            return
+        sid, rev, tail = got
+        cache = rc()
+        found = cache.lookup(sid, rev) if cache is not None else None
+        stale = False
+        if not found and cache is not None:
+            found = cache.stale_lookup(sid, rev)
+            stale = found is not None
+        if not found or not found.get("path"):
+            return req.send_json(404, {"error": "no cached render for this revision"})
+        wav = found["path"]
+        try:
+            etag = '"' + str(found.get("sha256") or f"{wav.stat().st_mtime_ns:x}")[:16] + ("-old" if stale else "") + '-w"'
+        except OSError:
+            return req.send_json(404, {"error": "no cached render for this revision"})
+        hdr = {"ETag": etag, "Cache-Control": "private, no-cache"}
+        if etag in [t.strip().removeprefix("W/") for t in (req.h.headers.get("If-None-Match") or "").split(",")]:
+            return req.send(304, b"", None, hdr)
+        try:
+            body = wavemod.peaks(wav)
+        except Exception as e:                    # an unreadable WAV is the same answer as no render: the UI shows its hint
+            return req.send_json(503, {"error": f"waveform unavailable: {type(e).__name__}"})
+        body["older_toolchain"] = stale
+        req.send_json(200, body, hdr)
+
     def preview(req):
         got = parse(req)
         if got is None:
@@ -578,6 +608,8 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
         parts = req.rest.strip("/").split("/")
         if len(parts) == 4 and parts[3] == "preview":
             return preview(req)
+        if len(parts) == 4 and parts[3] == "waveform":
+            return waveform(req)
         if len(parts) == 3:
             return revision_detail(req)
         req.send_json(404, {"error": "not found"})

@@ -18,3 +18,5 @@ script, set BASE): the fixture's stand-in platform saves revisions through the r
 (2026-12-28, shared Playwright). The 404s in the console are station routes the fixture does not mount.
 
 `panel_flow.js` also covers the Radio panel like/dislike of the heard track (card 4455bf3b): stubs the station and a fake native HLS player; 7 steps (disabled before Listen, five clicks never five likes, replace, retract, crossfade disables).
+
+`visual_flow.js` (song editor visualizer and band audition, card 4455bf3b slices S1+S2) drives the spectrum, waveform, per-band Mute/Solo/Reset, pause freeze, click-to-seek, the "Render to see it" hint, Try it through the same analyser and Library "Play sample" afterwards, against a FRESH fixture (its "ok-tones" song has one tone at each band centre; set BASE, port 8771 in the script). Levels are read from `data-db` on `.vis-band`. Last run: 22/22 steps passed (2026-12-29, shared Playwright, software rendering at about 3 fps).
