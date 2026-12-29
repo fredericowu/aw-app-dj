@@ -37,6 +37,7 @@ NOW_WINDOW_S = 120.0
 PACER_LEAD_S = 2.0
 BLOCK = 4096
 RECENT_FAMILIES = 3     # fallback avoids the families of this many most recent airs while something else is eligible
+WEIGHT_MIN, WEIGHT_MAX, LIKE_NUDGE = 0.5, 2.0, 0.25   # fallback taste weight: 1 star .. 5 stars, and one whole-revision like/dislike
 
 _FAMILY_SUFFIX = re.compile(r"(?:\s+(?:v?\d+(?:\.\d+)?|tape|mashup|remix|edit|mix|version|test|qa|demo))+$")
 
@@ -71,6 +72,7 @@ class Station:
         self._air_seq: dict[tuple[str, int], int] = {}
         self._n_air = 0
         self.rotation: list[tuple[str, int]] = []
+        self._weights: dict[tuple[str, int], float] = {}   # taste weight per rotation revision, computed in _refresh; absent = 1.0
         self._held: set[tuple[str, int]] = set()     # cleared, cached revisions of songs taken out of rotation
         self._next_refresh = 0.0
         self._retry_at = 0.0
@@ -131,8 +133,42 @@ class Station:
         cleared = [(r["song_id"], r["revision"]) for r in rows if self.lib.is_cleared(r["song_id"], r["revision"])]
         self.rotation = sorted((k for k in cleared if k[0] not in out), key=lambda k: (self._air_seq.get(k, 0), k))
         self._held = {k for k in cleared if k[0] in out}    # kept pinned, so Put back finds the render still cached
+        self._weights = self._taste_weights(self.rotation)
         self._reconcile_pins(self._wanted_pins())
         self._next_refresh = now + (REFRESH_ACTIVE_S if self.rotation else REFRESH_IDLE_S)
+
+    def _taste_weights(self, keys) -> dict[tuple[str, int], float]:
+        """Fallback draw weight per revision, only for those with a human signal (everything else is 1.0, absent here).
+        Stars: the average of the raters' stars maps linearly 1 -> 0.5 ... 5 -> 2.0 (unrated is 1.0). Whole-revision
+        likes/dislikes: one vote per person (their latest label that is not retracted), each nudging by +/-LIKE_NUDGE.
+        Element labels do not count. Clamped to WEIGHT_MIN..WEIGHT_MAX. Read here, never in _fallback_order."""
+        out: dict[tuple[str, int], float] = {}
+        by_song: dict[str, list[int]] = {}
+        for sid, rev in keys:
+            by_song.setdefault(sid, []).append(rev)
+        for sid, revs in by_song.items():
+            try:
+                doc = self.lib.ratings_doc(sid)
+                lines = self.lib.feedback_lines(sid)
+            except Exception:                       # an unreadable file means no signal, never a failed refresh
+                continue
+            retracted = {l.get("ref") for l in lines if l.get("action") == "retract"}
+            for rev in revs:
+                stars = [v["stars"] for v in (doc.get(str(rev)) or {}).values()
+                         if isinstance(v, dict) and isinstance(v.get("stars"), int) and 1 <= v["stars"] <= 5]
+                votes: dict[str, str] = {}
+                for l in lines:                     # file order is oldest first, so the last one per person wins
+                    if (l.get("action") == "label" and l.get("scope") == "revision" and l.get("revision") == rev
+                            and l.get("id") not in retracted and l.get("verdict") in ("like", "dislike")):
+                        votes[str(l.get("by"))] = l["verdict"]
+                if not stars and not votes:
+                    continue
+                w = 1.0 if not stars else WEIGHT_MIN + (sum(stars) / len(stars) - 1) / 4 * (WEIGHT_MAX - WEIGHT_MIN)
+                w += LIKE_NUDGE * sum(1 if v == "like" else -1 for v in votes.values())
+                w = min(WEIGHT_MAX, max(WEIGHT_MIN, w))
+                if w != 1.0:
+                    out[(sid, rev)] = w
+        return out
 
     def _wanted_pins(self) -> set[tuple[str, int]]:
         wanted = set(self.rotation) | self._held
@@ -210,14 +246,24 @@ class Station:
         track never returns before at least half the rotation has aired and the order is not a fixed loop;
         within that half, a track sharing a family with the last RECENT_FAMILIES airs is only drawn when no
         other is eligible. If the draw cannot air, the other family-fresh tracks of that half come next, then
-        the rest least recently aired first."""
+        the rest least recently aired first.
+
+        Taste: when any candidate has a human weight, the draw is weighted (liked airs more, disliked less, nothing
+        is removed) and a track not aired in the last len(rotation) airs is drawn first, so none starves. With no
+        weights it is the plain uniform draw, unchanged."""
         order = sorted(self.rotation, key=lambda k: (self._air_seq.get(k, 0), k))
         if len(order) < 2:
             return order
         pool = order[:(len(order) + 1) // 2]
         avoid = frozenset().union(*(self._families(sid) for sid in self._recent)) if self._recent else frozenset()
         fresh = [k for k in pool if not (self._families(k[0]) & avoid)]
-        pick = self.rng.choice(fresh or pool)
+        cand = fresh or pool
+        ws = [self._weights.get(k, 1.0) for k in cand]
+        if all(w == ws[0] for w in ws):
+            pick = self.rng.choice(cand)
+        else:
+            overdue = [k for k in cand if self._n_air - self._air_seq.get(k, 0) >= len(order)]
+            pick = overdue[0] if overdue else self.rng.choices(cand, weights=ws)[0]
         return [pick] + [k for k in fresh if k != pick] + [k for k in order if k != pick and k not in fresh]
 
     def _next_xf(self) -> float:
@@ -376,8 +422,8 @@ class Station:
         """The revisions the fallback rotation draws from now (least recently aired first) and the songs an operator
         took out of it, with their cleared revisions. Read-only."""
         rot = list(self.rotation)
-        out = [{"song_id": s, "revision": r, "title": self._title(s), "engine": (self.lib.meta(s) or {}).get("engine")}
-               for s, r in rot]
+        out = [{"song_id": s, "revision": r, "title": self._title(s), "engine": (self.lib.meta(s) or {}).get("engine"),
+                "weight": self._weights.get((s, r), 1.0)} for s, r in rot]
         excluded = []
         for sid in self.lib.live_song_ids():
             meta = self.lib.meta(sid) or {}
