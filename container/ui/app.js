@@ -611,6 +611,32 @@
   /* preview: one shared <audio> outside the detail pane, so re-drawing the pane never stops a preview */
   var PV = { audio: new Audio(), key: null, tok: "" };
   PV.audio.preload = "none";
+  /* ONE seek control for every on-demand player (Library sample, song editor, request/chat results): a native range input, so it is
+     keyboard operable (arrows, Home/End, PgUp/PgDn) and draggable, plus an "elapsed / total" label. The live radio stream is HLS with no
+     fixed length and is deliberately not seekable. */
+  function seekInput(id, label, cls, key) {
+    var a = { type: "range", min: "0", max: "1", step: "1", value: "0", disabled: "", "aria-label": label, class: "seek" + (cls ? " " + cls : "") };
+    if (id) a.id = id;
+    if (key) a["data-key"] = key;
+    return h("input", a);
+  }
+  function seekSync(seek, timeEl, audio, mine, fallbackDur) {
+    var d = audio.duration, pos = mine ? audio.currentTime : 0;
+    var dur = mine && isFinite(d) && d > 0 ? d : (fallbackDur || 0);
+    if (timeEl) timeEl.textContent = fmt(pos) + " / " + (dur ? fmt(dur) : "—");
+    if (seek) {
+      seek.max = String(Math.max(1, Math.round(dur))); seek.disabled = !dur;
+      seek.setAttribute("aria-valuetext", fmt(pos) + " of " + (dur ? fmt(dur) : "unknown length"));
+      if (document.activeElement !== seek) seek.value = String(Math.floor(pos));
+    }
+    return dur ? Math.min(1, pos / dur) : 0;
+  }
+  function seekAudio(audio, v) {
+    var t = Number(v), d = audio.duration;
+    if (!isFinite(t)) return;
+    if (isFinite(d) && d > 0) t = Math.min(t, d);
+    audio.currentTime = Math.max(0, t);
+  }
   function pvKey() { return S.sel ? S.sel.sid + "/" + S.sel.rev : null; }
   function stopPreview() { PV.audio.pause(); PV.key = null; PV.tok = ""; PV.audio.removeAttribute("src"); try { PV.audio.load(); } catch (e) {} }
   function pvDuration() {
@@ -619,13 +645,11 @@
   }
   function updatePreview() {
     var btn = $("pv-btn"); if (!btn) return;
-    var mine = PV.key === pvKey(), pos = mine ? PV.audio.currentTime : 0, dur = pvDuration();
+    var mine = PV.key === pvKey();
     btn.textContent = mine && !PV.audio.paused ? "❚❚ Pause sample" : "▶ Play sample";
-    $("pv-time").textContent = fmt(pos) + " / " + fmt(dur);
-    var seek = $("pv-seek"); seek.max = String(Math.max(1, Math.round(dur))); if (document.activeElement !== seek) seek.value = String(Math.floor(pos));
-    setWave($("pv-wave"), dur ? pos / dur : 0);
+    setWave($("pv-wave"), seekSync($("pv-seek"), $("pv-time"), PV.audio, mine, pvDuration()));
   }
-  ["timeupdate", "play", "pause", "ended", "loadedmetadata"].forEach(function (ev) { PV.audio.addEventListener(ev, updatePreview); });
+  ["timeupdate", "play", "pause", "ended", "loadedmetadata", "durationchange", "seeked"].forEach(function (ev) { PV.audio.addEventListener(ev, updatePreview); });
   PV.audio.addEventListener("error", function () { if (PV.key) toast("The preview could not be played."); PV.key = null; PV.tok = ""; });   // a failed load must not stick: the next Play reloads
   /* the URL of a revision's preview is stable but the audio behind it changes on a re-render: the render token (the audio hash from the
      detail) is part of what the <audio> has loaded, and is added to the URL so no cache can answer with the old render */
@@ -655,7 +679,7 @@
       '<div class="fact"><strong class="' + (rs.state === "failed" ? "bad" : "warn") + '">' + esc(RENDER_LABEL[rs.state] || rs.state) + '</strong><p class="muted" id="render-state">' + esc(renderLine(rs)) + '</p></div><div class="zone" id="render-slot"></div>' : "";
     return older + '<div class="player"><div class="wave" id="pv-wave" aria-hidden="true"></div><div class="row spread">' +
       '<button type="button" class="primary" id="pv-btn" data-action="preview">▶ Play sample</button><span class="time" id="pv-time"></span></div>' +
-      '<input id="pv-seek" type="range" min="0" max="1" value="0" step="1" aria-label="Seek preview"></div>' +
+      '<input id="pv-seek" class="seek" type="range" min="0" max="1" value="0" step="1" aria-label="Seek preview"></div>' +
       '<div class="facts">' + fact("Duration", fmt(c.duration_s)) + fact("Loudness", c.loudness_lufs == null ? null : Number(c.loudness_lufs).toFixed(1) + " LUFS") +
       fact("Peak", c.peak_dbfs == null ? null : Number(c.peak_dbfs).toFixed(1) + " dBFS") + fact("Checks", "Passed") + '</div><span class="status good">Duration, loudness and peak checks passed</span>';
   }
@@ -933,12 +957,25 @@
   RP.audio.preload = "none";
   function syncResultButtons() {
     $$(".rp-btn").forEach(function (b) { var on = b.dataset.key === RP.key && !RP.audio.paused; b.textContent = on ? "❚❚ Pause" : "▶ Play result"; });
+    $$(".rp-seek").forEach(function (sk) {
+      seekSync(sk, sk.parentNode.querySelector(".rp-time"), RP.audio, sk.dataset.key === RP.key, Number(sk.dataset.dur) || 0);
+    });
   }
-  ["play", "pause", "ended"].forEach(function (ev) { RP.audio.addEventListener(ev, syncResultButtons); });
-  RP.audio.addEventListener("error", function () { if (RP.key) toast("The preview could not be played."); });
-  function toggleResult(sid, rev) {
+  function rpSeekNode(k, dur, label) {
+    var sk = seekInput(null, label, "rp-seek", k), tm = h("span", { class: "time rp-time" });
+    sk.dataset.dur = String(dur || 0);
+    var n = h("div", { class: "row seekrow" }, sk, tm);
+    seekSync(sk, tm, RP.audio, false, dur || 0);
+    return n;
+  }
+  function rpLoad(sid, rev) {
     var k = sid + "/" + rev;
     if (RP.key !== k) { RP.key = k; RP.audio.src = API + "library/songs/" + encodeURIComponent(sid) + "/revisions/" + rev + "/preview"; }
+  }
+  ["play", "pause", "ended", "timeupdate", "loadedmetadata", "durationchange", "seeked"].forEach(function (ev) { RP.audio.addEventListener(ev, syncResultButtons); });
+  RP.audio.addEventListener("error", function () { if (RP.key) toast("The preview could not be played."); });
+  function toggleResult(sid, rev) {
+    rpLoad(sid, rev);
     if (RP.audio.paused) {
       if (Player.wanted) { Player.stop(); $("play").textContent = "▶ Listen"; }   // never play a result over the live stream
       PV.audio.pause(); var p = RP.audio.play(); if (p && p.catch) p.catch(function () {});
@@ -957,6 +994,7 @@
           onclick: function () { toggleResult(it.song_id, it.revision); } }) : null,
         h("button", { class: "quiet", text: "Open in Library", onclick: function () { openInLibrary(it.song_id, it.revision, "Overview"); } }),
         rv && !rv.rendered ? h("button", { class: "quiet", text: "Render result", onclick: function () { openInLibrary(it.song_id, it.revision, "Preview"); } }) : null));
+      if (rv && rv.rendered) box.appendChild(rpSeekNode(k, 0, "Seek " + songTitle(it.song_id) + " r" + it.revision));
     });
     if (res && res.lineup) box.appendChild(h("p", { class: "small", text: "Lineup · " + (typeof res.lineup === "string" ? res.lineup : JSON.stringify(res.lineup)) }));
     if (res && res.note) box.appendChild(h("p", { class: "muted small", text: res.note }));
@@ -1244,12 +1282,11 @@
   function edPlayKey() { return E.sid + "/" + E.rev; }
   function edUpdatePlay() {
     var btn = $("ed-play"); if (!btn) return;
-    var mine = PV.key === edPlayKey(), pos = mine ? PV.audio.currentTime : 0, d = PV.audio.duration;
-    var dur = isFinite(d) && d > 0 && mine ? d : ((E.d && renderOf(E.d.summary).checks || {}).duration_s || 0);
+    var mine = PV.key === edPlayKey();
     btn.textContent = mine && !PV.audio.paused ? "❚❚ Pause" : "▶ Play";
-    if ($("ed-time")) $("ed-time").textContent = fmt(pos) + " / " + fmt(dur);
+    seekSync($("ed-seek"), $("ed-time"), PV.audio, mine, (E.d && renderOf(E.d.summary).checks || {}).duration_s || 0);
   }
-  ["timeupdate", "play", "pause", "ended", "loadedmetadata"].forEach(function (ev) { PV.audio.addEventListener(ev, edUpdatePlay); });
+  ["timeupdate", "play", "pause", "ended", "loadedmetadata", "durationchange", "seeked"].forEach(function (ev) { PV.audio.addEventListener(ev, edUpdatePlay); });
   function edTogglePlay() {
     var k = edPlayKey();
     pvLoad(E.sid, E.rev, E.d && E.d.render_token);
@@ -1280,6 +1317,7 @@
     }
     ctl.appendChild(renderControl(E.sid, E.rev, rs));
     box.appendChild(ctl);
+    if (canPlay) { box.appendChild(h("div", { class: "player seekrow" }, seekInput("ed-seek", "Seek the revision being played"))); edUpdatePlay(); }
     if (d.older_render && !d.preview_available) box.appendChild(h("p", { class: "muted small", text: "This render is from an earlier toolchain: you can listen, but it needs a fresh render before it can be cleared." }));
     $("ed-score").innerHTML = scorecardHtml(d.scorecard, sm);
     // like / dislike
@@ -1409,6 +1447,7 @@
     if (a.state === "playable" && a.can_play) {
       n.appendChild(document.createTextNode(" · " + fmt(a.duration_s) + " · "));
       n.appendChild(h("button", { type: "button", class: "rp-btn", "data-ed": "att-play", "data-key": sid + "/" + a.revision, "data-sid": sid, "data-rev": String(a.revision), text: "▶ Play result" }));
+      n.appendChild(rpSeekNode(sid + "/" + a.revision, a.duration_s, "Seek r" + a.revision));
       n.appendChild(h("p", { class: "muted small", text: "Not cleared: it airs only after you clear it in Library." }));
     } else if (a.state === "rendering") {
       n.appendChild(h("span", { class: "status warn", "data-att-state": "rendering", text: " rendering…" }));
@@ -1612,8 +1651,15 @@
       try { navigator.clipboard.writeText(f.text).then(done, fail); } catch (err) { fail(); }
     }
   });
-  $("detail").addEventListener("input", function (e) {
-    if (e.target.id === "pv-seek" && PV.key === pvKey()) PV.audio.currentTime = Number(e.target.value);
+  /* every seek bar: dragging or arrow keys move the audio. Seeking a player that has not started loads it first (render_token kept). */
+  document.addEventListener("input", function (e) {
+    var t = e.target, id = t && t.id;
+    if (id === "pv-seek") { if (S.sel) { pvLoad(S.sel.sid, S.sel.rev, S.detail && S.detail.render_token); seekAudio(PV.audio, t.value); updatePreview(); } }
+    else if (id === "ed-seek") { pvLoad(E.sid, E.rev, E.d && E.d.render_token); seekAudio(PV.audio, t.value); edUpdatePlay(); }
+    else if (t && t.classList && t.classList.contains("rp-seek")) {
+      var parts = String(t.dataset.key).split("/");
+      rpLoad(parts[0], parseInt(parts[1], 10)); seekAudio(RP.audio, t.value); syncResultButtons();
+    }
   });
 
   /* auto-clear: off is one click; on asks first (songs may air unheard) */
