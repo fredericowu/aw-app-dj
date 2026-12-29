@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 os.environ.setdefault("DJ_AUTORENDER", "false")
 os.environ.setdefault("DJ_SANDBOX", "off")
 
-from dj import editor, editor_api, httpapi, library, library_api, renderjobs, rendercache, stationdb, ui   # noqa: E402
+from dj import drafts, drafts_api, editor, editor_api, engines, httpapi, library, library_api, renderjobs, rendercache, stationdb, ui   # noqa: E402
 from dj.djtools import Caller   # noqa: E402
 from dj.editortools import EditorTools   # noqa: E402
 
@@ -63,6 +63,23 @@ def render_fn(song_dir, out_dir, assets=None, **_):
     rep["sha256"] = hashlib.sha256(wav.read_bytes()).hexdigest()
     (out_dir / f"{sid}.render.json").write_text(json.dumps(rep))
     return rep
+
+
+def engine_fn(song, staged, work, assets):
+    """Stand-in engine for Try it: a sine at the frequency written in the entry file (440 when it is not a number), 61 s."""
+    import numpy as np
+    import soundfile as sf
+    txt = (staged / song["entry"]).read_text().strip().splitlines()[0:1]
+    try:
+        f = float(txt[0]) if txt else 440.0
+    except ValueError:
+        f = 440.0
+    time.sleep(0.8)
+    t = np.arange(61 * 44100) / 44100
+    x = 0.3 * np.sin(2 * np.pi * f * t) * (0.6 + 0.4 * np.sin(2 * np.pi * 0.5 * t))
+    p = work / "raw.wav"
+    sf.write(p, np.stack([x, x], axis=1), 44100, subtype="FLOAT")
+    return p
 
 
 class Station:
@@ -117,6 +134,9 @@ def build(data: Path):
     box.append(chat)
     chat.start()
     editor_api.register(router, lambda: chat, mcp_probe=lambda: True)
+    engines.ENGINES["python"] = engine_fn                      # Try it renders through the engine table, not render_fn
+    dr = drafts.Drafts(lib, data, jobs, IMAGE_ID, assets=None)
+    drafts_api.register(router, lambda: dr)
     ui.register(router)
     return router
 

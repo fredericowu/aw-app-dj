@@ -67,3 +67,24 @@ def parse_range(header: str | None, size: int):
     if start >= size or end < start:
         return "bad"
     return start, min(end, size - 1)
+
+
+def send_ranged(req, f: Path, etag: str, extra: dict | None = None) -> None:
+    """Send the preview file `f` (audio/mp4) with ETag revalidation and single-range support. `extra` headers are added
+    to the 200, 206 and 416 answers (not to the 304)."""
+    size = f.stat().st_size
+    rng = parse_range(req.h.headers.get("Range"), size)
+    hdr = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-cache", "ETag": etag}
+    if etag in [t.strip().removeprefix("W/") for t in (req.h.headers.get("If-None-Match") or "").split(",")]:
+        return req.send(304, b"", None, hdr)
+    if extra:
+        hdr.update(extra)
+    if rng == "bad":
+        return req.send(416, b"", None, dict(hdr, **{"Content-Range": f"bytes */{size}"}))
+    if rng is None:
+        return req.send(200, f.read_bytes(), "audio/mp4", hdr)
+    a, b = rng
+    with open(f, "rb") as fh:
+        fh.seek(a)
+        data = fh.read(b - a + 1)
+    req.send(206, data, "audio/mp4", dict(hdr, **{"Content-Range": f"bytes {a}-{b}/{size}"}))

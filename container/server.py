@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from dj.reverse import jobs as reverse_jobs
-from dj import reverse_api, autoclear, dj_api, djtools, editor, editor_api, editortools, firstboot, hls, httpapi, library, library_api, mcp_server, mirror, onair, renderjobs, sandbox, station, station_api, stationdb, ui
+from dj import reverse_api, autoclear, dj_api, djtools, drafts, drafts_api, editor, editor_api, editortools, firstboot, hls, httpapi, library, library_api, mcp_server, mirror, onair, renderjobs, sandbox, station, station_api, stationdb, ui
 from dj import requests as djrequests
 
 DATA = firstboot.DEFAULTS["data"]
@@ -77,6 +77,7 @@ station_api.register(ROUTER, lambda: STATE["station"], lambda: STATE["lib"])
 dj_api.register(ROUTER, lambda: STATE["requests"])
 editor_api.register(ROUTER, lambda: STATE["editor"])
 library_api.register(ROUTER, lambda: STATE["lib"], lambda: STATE["station"], lambda: STATE["jobs"])
+drafts_api.register(ROUTER, lambda: STATE.get("drafts"))
 onair.register(ROUTER, onair.OnAir(lambda: STATE["lib"], lambda: STATE["station"], lambda: STATE["requests"]))
 reverse_api.register(ROUTER, lambda: DATA)
 ui.register(ROUTER)
@@ -132,6 +133,8 @@ if __name__ == "__main__":
     STATE["station"].start()
     STATE["jobs"] = renderjobs.RenderJobs(STATE["lib"], DATA / "station.db", image_id=STATE["station"].rc.image_id,
                                           assets=STATE["station"].rc.assets)
+    STATE["drafts"] = drafts.Drafts(STATE["lib"], DATA, STATE["jobs"], image_id=STATE["station"].rc.image_id,
+                                    assets=STATE["station"].rc.assets)
     autoclear.attach(STATE["jobs"], STATE["lib"], log=lambda t: print(t, flush=True))   # off unless the operator turned it on
     STATE["jobs"].start()
     STATE["reverse"] = reverse_jobs.ReverseJobs(STATE["lib"], DATA / "station.db", DATA, render_jobs=STATE["jobs"],

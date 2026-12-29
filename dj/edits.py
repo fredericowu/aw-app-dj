@@ -86,11 +86,11 @@ def _check_name(name) -> str:
     return name
 
 
-def save_edit(lib, jobs, song_id: str, parent: int, files: dict | None, remove: list | None, params: dict | None, seed,
-              title: str | None, note: str, author: dict, borrowed_from=None, tool: dict | None = None,
-              inputs: list | None = None) -> dict:
-    """Save an edit of revision `parent` as a new revision. Raises ValueError for a bad request, LibraryError for a
-    missing song or revision. Returns {song_id, revision, parent, source_sha256, cleared, render}."""
+def overlay(lib, song_id: str, parent, files: dict | None, remove: list | None, params: dict | None, seed,
+            title: str | None = None) -> dict:
+    """Validate an edit request and overlay it on revision `parent`: the half of a save that decides what the new source
+    would be. Raises ValueError for a bad request, LibraryError for a missing song or revision. Takes the library lock
+    itself (re-entrant). Returns {meta, pdoc, pinfo, engine, doc, old, new, pparams, nparams}; nothing is written."""
     files = files if files is not None else {}
     remove = remove if remove is not None else []
     if not isinstance(files, dict) or not isinstance(remove, list):
@@ -101,8 +101,6 @@ def save_edit(lib, jobs, song_id: str, parent: int, files: dict | None, remove: 
         raise ValueError("seed must be an integer")
     if title is not None and (not isinstance(title, str) or not title.strip()):
         raise ValueError("title must be non-empty text")
-    if not isinstance(note, str):
-        raise ValueError("note must be text")
     with lib.lock():
         meta = lib.meta(song_id)
         if meta is None:
@@ -149,6 +147,24 @@ def save_edit(lib, jobs, song_id: str, parent: int, files: dict | None, remove: 
         if engine in STRUDEL_LIKE and "seconds" not in nparams and "seconds" in pparams:
             nparams["seconds"] = pparams["seconds"]
         doc["params"] = nparams
+    return {"meta": meta, "pdoc": pdoc, "pinfo": pinfo, "engine": engine, "doc": doc, "old": old, "new": new,
+            "pparams": pparams, "nparams": nparams}
+
+
+def save_edit(lib, jobs, song_id: str, parent: int, files: dict | None, remove: list | None, params: dict | None, seed,
+              title: str | None, note: str, author: dict, borrowed_from=None, tool: dict | None = None,
+              inputs: list | None = None) -> dict:
+    """Save an edit of revision `parent` as a new revision. Raises ValueError for a bad request, LibraryError for a
+    missing song or revision. Returns {song_id, revision, parent, source_sha256, cleared, render}."""
+    files = files if files is not None else {}
+    remove = remove if remove is not None else []
+    if not isinstance(note, str):
+        raise ValueError("note must be text")
+    with lib.lock():
+        ov = overlay(lib, song_id, parent, files, remove, params, seed, title)
+        pdoc, pinfo, engine, doc, old, new, pparams, nparams = (ov[k] for k in
+                                                                ("pdoc", "pinfo", "engine", "doc", "old", "new", "pparams", "nparams"))
+        parent = int(parent)
         if engine == "tool":
             if files or remove:
                 raise ValueError("a tool song has no source files: edit its tool pin, inputs and params")

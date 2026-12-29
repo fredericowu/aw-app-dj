@@ -17,7 +17,18 @@ async (page) => {
   ok('Edit opens the editor on #edit/ok-aurora/1', /#edit\/ok-aurora\/1$/.test(page.url()) && await page.locator('#view-library').isHidden());
   const orig = await page.locator('textarea.src').first().inputValue();
   ok('source is shown and editable', orig.length > 0);
-  await page.locator('textarea.src').first().fill(orig + '\n# edited in the browser\n');
+  // Try it: hear the unsaved text, nothing is saved, the textarea keeps the text (card 4455bf3b-81de)
+  const tried = orig + '\n# edited in the browser\n';
+  await page.locator('textarea.src').first().fill(tried);
+  const revsBefore = await page.evaluate(async () => (await (await fetch('../library/songs', { cache: 'no-store' })).json()).songs.find((x) => x.id === 'ok-aurora').revisions.length);
+  await page.locator('#ed-try').click();
+  await page.waitForFunction(() => /Ready|plays/.test(document.getElementById('ed-try-status').textContent), null, { timeout: 40000 });
+  ok('Try it renders the unsaved text', true, await page.locator('#ed-try-status').innerText());
+  await page.waitForFunction(() => /^0:0[1-3] \/ 1:0/.test(document.getElementById('ed-try-time').textContent), null, { timeout: 20000 });
+  ok('Try it plays and the clock moves', true, await page.locator('#ed-try-time').innerText());
+  ok('textarea still holds the unsaved text', (await page.locator('textarea.src').first().inputValue()) === tried);
+  ok('hash unchanged and no revision was made', /#edit\/ok-aurora\/1$/.test(page.url()) &&
+     (await page.evaluate(async () => (await (await fetch('../library/songs', { cache: 'no-store' })).json()).songs.find((x) => x.id === 'ok-aurora').revisions.length)) === revsBefore);
   await page.locator('#ed-f-note').fill('e2e edit');
   await page.locator('#ed-save').click();
   await page.waitForFunction(() => /#edit\/ok-aurora\/2$/.test(location.hash), null, { timeout: 15000 });

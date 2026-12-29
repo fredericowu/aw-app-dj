@@ -56,6 +56,7 @@ footer{padding:16px 32px 24px;border-top:1px solid var(--edge);color:var(--sub);
 #fb-radio button[aria-pressed=true]{color:var(--pink);border-color:#63456a;background:#35233e}
 
 /* ---- shared seek bar (Library sample, song editor, request/chat results) ---- */
+#view-edit .trybox{margin-top:8px;padding:8px;border:1px solid var(--line,#444);border-radius:6px}
 input.seek{width:100%;min-height:24px;padding:0;accent-color:var(--pink);cursor:pointer}
 input.seek:disabled{cursor:default}
 .seekrow{margin:8px 0 0}.seekrow input.seek{flex:1 1 160px;width:auto}
