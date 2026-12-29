@@ -81,7 +81,8 @@ def _revision_row(lib, rc, sid: str, rev: int, events: list, job: dict | None = 
     auto = bool(cleared and last and last["by"] == autoclear.ACTOR)
     return {"revision": rev, "created_at": info.get("created_at"), "author": info.get("author"),
             "parent": info.get("parent"), "via": info.get("via"),
-            "provenance_kind": (info.get("provenance") or {}).get("kind"), "source_sha256": info.get("source_sha256"),
+            "provenance_kind": (info.get("provenance") or {}).get("kind"),
+            "borrowed_from": (info.get("provenance") or {}).get("borrowed_from") or [], "source_sha256": info.get("source_sha256"),
             "cleared": cleared, "cleared_by": last["by"] if cleared and last else None,
             "cleared_at": last["at"] if cleared and last else None,
             "revoked": bool(last and last["action"] == "revoke"),

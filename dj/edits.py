@@ -2,7 +2,8 @@
 
 save_edit reads the parent revision's directory, overlays the sent files, drops the removed ones and keeps every other
 file byte for byte (binary and large files included). Params, seed and provenance are inherited from the PARENT, never
-from the song's current revision, and provenance is never improved by an edit. The new revision is uncleared like every
+from the song's current revision, and provenance is never improved by an edit. borrowed_from pins each source revision by source_sha256 into provenance.borrowed_from
+(a source that is not a declared original or CC0 turns the revision into kind adapted with nothing declared). The new revision is uncleared like every
 other one, carries via="editor" in revision.json (not hashed) so auto-clear leaves it to a person, and is queued for
 rendering the way the DJ's own writes are.
 """
@@ -30,6 +31,47 @@ def tripwire(files, meta) -> None:
                          "write your own song instead of copying it (revise the re-creation song itself if you want to edit it)")
 
 
+MAX_BORROWED = 8
+CC0 = ("cc0", "cc0-1.0", "cc0 1.0")
+
+
+def _declared_free(prov: dict) -> bool:
+    """True when a revision's provenance is a declared original or a declared CC0 work (what auto-clear trusts)."""
+    declared = prov.get("declared") if isinstance(prov.get("declared"), list) else []
+    if prov.get("kind") == "original" and "kind" in declared:
+        return True
+    return "licence" in declared and str(prov.get("licence") or "").strip().lower() in CC0
+
+
+def _borrow_pins(lib, song_id: str, borrowed_from) -> tuple[list[dict], bool]:
+    """Validate borrowed_from=[{song_id, revision, element}] and pin each source by its source_sha256.
+    Returns (pins, all_free). Called under the library lock. A re-creation song (meta.reverse) is refused as a source unless
+    it is the edited song itself; the marker is song-level and is never copied onto the edited song."""
+    if not isinstance(borrowed_from, list) or len(borrowed_from) > MAX_BORROWED:
+        raise ValueError(f"borrowed_from must be a list of at most {MAX_BORROWED} {{song_id, revision, element}} objects")
+    pins, free = [], True
+    for b in borrowed_from:
+        if not isinstance(b, dict):
+            raise ValueError("each borrowed_from entry must be an object {song_id, revision, element}")
+        sid, rev, el = b.get("song_id"), b.get("revision"), b.get("element")
+        if not isinstance(sid, str) or not sid or isinstance(rev, bool) or not isinstance(rev, int) \
+                or not isinstance(el, str) or not el.strip():
+            raise ValueError("each borrowed_from entry needs song_id (text), revision (integer) and element (text)")
+        libmod.check_slug(sid, "song id")
+        smeta = lib.meta(sid)
+        if smeta is None or smeta.get("deleted_at"):
+            raise libmod.LibraryError(f"borrowed_from: no such song {sid}")
+        if smeta.get("reverse") is not None and sid != song_id:
+            raise ValueError(f"reverse_source: {sid} re-creates someone else's recording and is private: nothing can be borrowed from it")
+        if rev not in lib.revisions(sid):
+            raise libmod.LibraryError(f"borrowed_from: no live revision {rev} of {sid}")
+        sd = lib.revision_dir(sid, rev)
+        sinfo = lib.revision_info(sid, rev) or {}
+        pins.append({"song_id": sid, "revision": rev, "element": el.strip()[:120], "source_sha256": libmod.dir_source_sha256(sd)})
+        free = free and _declared_free(sinfo.get("provenance") or {})
+    return pins, free
+
+
 def _parent_files(d: Path) -> dict[str, bytes]:
     return {p.relative_to(d).as_posix(): p.read_bytes() for p in sorted(d.rglob("*"))
             if p.is_file() and p.relative_to(d).as_posix() not in SKIP and not p.name.endswith(".tmp")}
@@ -49,8 +91,6 @@ def save_edit(lib, jobs, song_id: str, parent: int, files: dict | None, remove: 
               inputs: list | None = None) -> dict:
     """Save an edit of revision `parent` as a new revision. Raises ValueError for a bad request, LibraryError for a
     missing song or revision. Returns {song_id, revision, parent, source_sha256, cleared, render}."""
-    if borrowed_from:
-        raise ValueError("borrowed_from is not supported yet")
     files = files if files is not None else {}
     remove = remove if remove is not None else []
     if not isinstance(files, dict) or not isinstance(remove, list):
@@ -126,6 +166,11 @@ def save_edit(lib, jobs, song_id: str, parent: int, files: dict | None, remove: 
             if doc == pdoc and new == old and nparams == pparams:
                 raise ValueError("nothing changed: this save is identical to the revision it was made from")
         prov = dict(pinfo.get("provenance") or {"kind": "original", "declared": []})
+        if borrowed_from:
+            pins, free = _borrow_pins(lib, song_id, borrowed_from)
+            if not free:        # provenance never improves by borrowing
+                prov.update(kind="adapted", declared=[])
+            prov["borrowed_from"] = [*(prov.get("borrowed_from") or []), *pins]     # what the parent borrowed is still in the code
         note = note[:1000]
         seed_used = doc["seed"]
         if engine == "tool":
