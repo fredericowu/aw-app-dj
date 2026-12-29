@@ -1,6 +1,6 @@
 // Operator panel browser flow. Run against tests/e2e/fixture_server.py with Playwright (the Kali browser MCP's
 // browser_run_code_unsafe takes this function as is; plain Playwright: `await flow(page, BASE)`).
-// Covers: Library list, render status chips + failure reason, Play sample, Retry render, Render all missing/failed.
+// Covers: Radio panel like/dislike of the heard track (card 4455bf3b), Library list, render status chips + failure reason, Play sample, Retry render, Render all missing/failed.
 async (page) => {
   const BASE = 'http://10.89.0.115:8765/api/apps/dj/panel/';
   const out = [];
@@ -9,7 +9,51 @@ async (page) => {
   const waitCounts = async (re, ms = 90000) => { await page.waitForFunction((s) => new RegExp(s).test(document.getElementById('rb-counts').textContent), re.source, { timeout: ms }); return counts(); };
   const row = (title) => page.locator('#songs .track', { hasText: title });
 
+  // Radio panel stubs: the fixture has no station, so serve a fake on-air entry and a fake native HLS player (#audio only).
+  const entry = (sid, t0, t1) => ({ id: 1, song_id: sid, revision: 1, title: sid, engine: 'strudel', start: t0, end: t1, source: 'rotation' });
+  let heard = [entry('ok-aurora', 0, 1e10)];
+  await page.route('**/api/apps/dj/station', r => r.fulfill({ json: { state: 'on_air', current: heard[0], next: null, queue: [] } }));
+  await page.route('**/now-playing', r => r.fulfill({ json: { clock: 'program-date-time', standby: false, entries: heard } }));
+  await page.route('**/live.m3u8', r => r.abort());
+  await page.addInitScript(() => {
+    const P = HTMLMediaElement.prototype, mine = (e) => e.id === 'audio';
+    const cpt = P.canPlayType; P.canPlayType = function (t) { return mine(this) ? 'probably' : cpt.call(this, t); };
+    P.getStartDate = function () { return new Date(0); };
+    const pd = Object.getOwnPropertyDescriptor(P, 'paused'), ct = Object.getOwnPropertyDescriptor(P, 'currentTime');
+    Object.defineProperty(P, 'paused', { get() { return mine(this) ? false : pd.get.call(this); } });
+    Object.defineProperty(P, 'currentTime', { get() { return mine(this) ? Date.now() / 1000 : ct.get.call(this); }, set(v) { if (!mine(this)) ct.set.call(this, v); } });
+    const pl = P.play; P.play = function () { return mine(this) ? Promise.resolve() : pl.call(this); };
+    Object.defineProperty(window, 'Hls', { get() { return undefined; }, set() {} });
+  });
+  const activeLabels = async () => { const rows = await page.evaluate(async () => (await (await fetch('../library/songs/ok-aurora/revisions/1')).json()).feedback); const gone = new Set(rows.filter(l => l.action === 'retract').map(l => l.ref)); return rows.filter(l => l.action === 'label' && !gone.has(l.id)); };
+
   try {
+  await page.goto(BASE + '#library');
+  await page.waitForSelector('#songs .track');
+  // 8 Radio panel: like / dislike the track being heard
+  await page.goto(BASE + '#onair');
+  await page.waitForSelector('#fb-like');
+  ok('rating is disabled until Listen is pressed', await page.locator('#fb-like').isDisabled() && /Press Listen/.test(await page.locator('#fb-msg').innerText()));
+  await page.locator('#play').click();
+  await page.waitForFunction(() => !document.getElementById('fb-like').disabled, null, { timeout: 15000 });
+  ok('like/dislike enabled and name the heard track', /ok-aurora/.test(await page.locator('#fb-like').getAttribute('aria-label')), await page.locator('#fb-msg').innerText());
+  for (let i = 0; i < 5; i++) await page.locator('#fb-like').click({ force: true });
+  await page.waitForTimeout(1500);
+  let labs = await activeLabels();
+  ok('five like clicks leave at most one active like (toggle), never five', labs.length <= 1 && labs.every(l => l.verdict === 'like' && l.scope === 'revision'), JSON.stringify(labs.map(l => l.verdict)));
+  if (labs.length === 0) { await page.locator('#fb-like').click(); await page.waitForFunction(() => document.getElementById('fb-like').getAttribute('aria-pressed') === 'true'); }
+  ok('pressed state shows my like and the label is whole-revision', (await page.locator('#fb-like').getAttribute('aria-pressed')) === 'true' && (await activeLabels()).length === 1);
+  await page.locator('#fb-dislike').click();
+  await page.waitForFunction(() => document.getElementById('fb-dislike').getAttribute('aria-pressed') === 'true' && document.getElementById('fb-like').getAttribute('aria-pressed') === 'false', null, { timeout: 10000 });
+  labs = await activeLabels();
+  ok('dislike replaces the like (one active label)', labs.length === 1 && labs[0].verdict === 'dislike', JSON.stringify(labs.map(l => l.verdict)));
+  await page.locator('#fb-dislike').click();
+  await page.waitForFunction(() => document.getElementById('fb-dislike').getAttribute('aria-pressed') === 'false', null, { timeout: 10000 });
+  ok('clicking the same verdict again retracts it', (await activeLabels()).length === 0);
+  // crossfade: two entries live at once, the control is disabled
+  heard = [entry('ok-aurora', 0, 1e10), entry('ok-harbour', 0, 1e10)];
+  await page.waitForFunction(() => document.getElementById('fb-like').disabled, null, { timeout: 15000 });
+  ok('crossfade disables the control', /Crossfading/.test(await page.locator('#fb-msg').innerText()), await page.locator('#fb-msg').innerText());
   await page.goto(BASE + '#library');
   await page.waitForSelector('#songs .track');
   // 1 Library list

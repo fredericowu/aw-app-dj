@@ -212,7 +212,57 @@
     var dur = entry ? entry.end - entry.start : 0, pos = entry ? Math.max(0, Math.min(dur, at - entry.start)) : 0;
     setWave($("hero-wave"), dur > 0 ? pos / dur : 0);
     $("live-time").textContent = entry && dur > 0 ? fmt(pos) + " / " + fmt(dur) : "";
+    fbTarget(pd != null && entry && !(live2(pd, entries) >= 2) ? entry : null, pd != null && live2(pd, entries) >= 2 ? "Crossfading: rate it once one track is playing." : "Press Listen to rate what you hear.");
   }
+
+  /* ---- like / dislike the track being HEARD (player programme date), whole-revision labels via the editor's endpoint ---- */
+  function live2(pd, entries) { return entries.filter(function (e) { return e.start <= pd && pd < e.end; }).length; }
+  var FB = { key: null, sid: null, rev: null, me: null, labels: [], busy: false, hint: "" };
+  function fbUrl(sid, rev) { return "library/songs/" + encodeURIComponent(sid) + "/revisions/" + rev; }
+  function fbMine() {
+    var gone = {}, mine = null;
+    FB.labels.forEach(function (l) { if (l.action === "retract") gone[l.ref] = true; });
+    FB.labels.forEach(function (l) { if (l.action === "label" && l.scope === "revision" && !gone[l.id] && l.by === FB.me) mine = l; });
+    return mine;
+  }
+  function fbPaint() {
+    var m = fbMine(), on = !!FB.key && !FB.busy && FB.me != null;
+    $("fb-like").disabled = $("fb-dislike").disabled = !on;
+    $("fb-like").setAttribute("aria-pressed", String(!!m && m.verdict === "like"));
+    $("fb-dislike").setAttribute("aria-pressed", String(!!m && m.verdict === "dislike"));
+    $("fb-like").setAttribute("aria-label", FB.key ? "Like " + FB.title : "Like"); $("fb-dislike").setAttribute("aria-label", FB.key ? "Dislike " + FB.title : "Dislike");
+    var msg = FB.err || (FB.key ? (m ? "You " + m.verdict + "d " + FB.title + " r" + FB.rev : "Rate " + FB.title + " r" + FB.rev) : FB.hint);
+    if ($("fb-msg").textContent !== msg) $("fb-msg").textContent = msg;
+  }
+  function fbLoad(key) {
+    return api(fbUrl(FB.sid, FB.rev)).then(function (r) {
+      if (FB.key !== key) return;
+      if (r.ok && r.data) { FB.labels = r.data.feedback || []; FB.me = r.data.me || null; FB.err = FB.me ? "" : "Sign in as a person to rate."; } else FB.err = "Could not load feedback (" + r.status + ")";
+      fbPaint();
+    }, function () { if (FB.key === key) { FB.err = "Could not load feedback"; fbPaint(); } });
+  }
+  function fbTarget(entry, hint) {
+    var key = entry && entry.song_id != null ? entry.song_id + "#" + entry.revision : null;
+    FB.hint = hint;
+    if (key === FB.key) { if (!key) fbPaint(); return; }
+    FB.key = key; FB.labels = []; FB.err = ""; FB.busy = false;
+    if (key) { FB.sid = entry.song_id; FB.rev = entry.revision; FB.title = fmtTitle(entry); fbPaint(); fbLoad(key); } else fbPaint();
+  }
+  function fbClick(verdict) {
+    if (!FB.key || FB.busy) return;
+    var key = FB.key, m = fbMine(), url = fbUrl(FB.sid, FB.rev) + "/feedback", steps = [];
+    if (m) steps.push({ retract: m.id });
+    if (!m || m.verdict !== verdict) steps.push({ verdict: verdict });
+    FB.busy = true; FB.err = ""; fbPaint();
+    steps.reduce(function (p, body) {
+      return p.then(function (ok) { return ok ? api(url, { method: "POST", body: body }).then(function (r) { if (!r.ok) FB.err = "Refused (" + r.status + "): " + errText(r); return r.ok; }) : false; });
+    }, Promise.resolve(true)).catch(function () { FB.err = "Could not save"; }).then(function () {
+      FB.busy = false;
+      if (FB.key === key) return fbLoad(key);
+    });
+  }
+  $("fb-like").addEventListener("click", function () { fbClick("like"); });
+  $("fb-dislike").addEventListener("click", function () { fbClick("dislike"); });
 
   function onStation(it) {
     var st = S.station; if (!st) return false;

@@ -50,3 +50,7 @@ footer{padding:16px 32px 24px;border-top:1px solid var(--edge);color:var(--sub);
 #view-edit pre.diff{max-height:300px;overflow:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.4;white-space:pre;margin:4px 0}
 #view-edit pre.diff .add{color:var(--green)}#view-edit pre.diff .del{color:var(--bad)}#view-edit pre.diff .gap{color:var(--sub)}
 #ed-banner{margin-bottom:16px;border-color:var(--warn)}
+
+/* ---- radio panel: like / dislike the track being heard ---- */
+#fb-radio{margin-top:12px}
+#fb-radio button[aria-pressed=true]{color:var(--pink);border-color:#63456a;background:#35233e}

@@ -16,3 +16,5 @@ against a FRESH fixture (set BASE to the fixture's address). Last run: 12/12 ste
 `editor_chat_flow.js` (song editor P2, card 4445bf3b) drives the song chat in the Edit view against a FRESH fixture (port 8766 in the
 script, set BASE): the fixture's stand-in platform saves revisions through the real editor tools. Last run: 14/14 steps passed
 (2026-12-28, shared Playwright). The 404s in the console are station routes the fixture does not mount.
+
+`panel_flow.js` also covers the Radio panel like/dislike of the heard track (card 4455bf3b): stubs the station and a fake native HLS player; 7 steps (disabled before Listen, five clicks never five likes, replace, retract, crossfade disables).

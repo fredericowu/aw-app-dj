@@ -292,6 +292,7 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
                             "revision": lib.revision_info(sid, rev), "files": files_of(d),
                             "parent": (lib.revision_info(sid, rev) or {}).get("parent"),
                             "feedback": [l for l in lib.feedback_lines(sid) if l.get("revision") == rev],
+                            "me": operator(req),
                             "renders": lib.renders(sid, rev), "summary": summary,
                             "scorecard": scorecard_of(cache, sid, cached),
                             "preview_available": cached is not None,

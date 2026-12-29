@@ -42,6 +42,11 @@
           <span class="time" id="live-time"></span><span id="player-state" class="muted small">Stopped</span></div>
         <strong id="next">Next · nothing queued</strong>
       </div>
+      <div class="row" id="fb-radio" role="group" aria-label="Rate the track you are hearing">
+        <button id="fb-like" type="button" aria-pressed="false" disabled>👍 Like</button>
+        <button id="fb-dislike" type="button" aria-pressed="false" disabled>👎 Dislike</button>
+        <span id="fb-msg" class="muted small" aria-live="polite">Press Listen to rate what you hear.</span>
+      </div>
       <p class="small muted">The stream is about 15 seconds behind the station clock.</p>
       <audio id="audio" preload="none"></audio>
     </section>
