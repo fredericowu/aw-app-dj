@@ -56,7 +56,7 @@ def _wrap(fn, default_slug: str = "dj"):
 def build(tools, host: str = "0.0.0.0", port: int = PORT, names=TOOLS, server_name: str = "dj",
           instructions: str = DJ_INSTRUCTIONS, default_slug: str = "dj") -> FastMCP:
     """One MCP server over `tools`, registering exactly the methods in `names` (what the server registers IS the
-    permission: the DJ's 27 on 8081, the song editor's eight on 8082)."""
+    permission: the DJ's 28 on 8081, the song editor's nine on 8082)."""
     mcp = FastMCP(server_name, instructions=instructions, host=host, port=port, stateless_http=True, json_response=True,
                   transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
     for name in names:

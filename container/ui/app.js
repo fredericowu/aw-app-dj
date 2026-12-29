@@ -539,6 +539,29 @@
     }, function () { S.renderAllBusy = false; $("rb-msg").textContent = "Connection lost"; renderBar(); });
   }
   /* auto-clear: an operator switch, off by default; turning it on asks first */
+  /* read-only taste profile: counts per engine, tempo, key and element from stars and likes; only a signed-in person gets it */
+  function renderTaste() {
+    var t = S.taste, box = $("taste"), body = $("taste-body");
+    box.hidden = !t;
+    if (!t) return;
+    $("taste-sum").textContent = t.enough ? "Taste profile · " + t.votes + " votes: " + t.liked + " liked, " + t.disliked + " disliked" : "Taste profile · not enough data yet";
+    var key = JSON.stringify(t);
+    if (body.dataset.key === key) return;
+    body.dataset.key = key; body.textContent = "";
+    if (!t.enough) {
+      body.appendChild(h("p", { class: "muted", text: "Not enough data yet: " + t.votes + " of " + t.min_votes + " votes. Rate revisions with stars or like/dislike in Library." }));
+      return;
+    }
+    [["engine", "Engine"], ["tempo", "Tempo (measured)"], ["key", "Key (measured)"], ["element", "Element"]].forEach(function (d) {
+      var rows = t[d[0]] || [];
+      if (!rows.length) return;
+      body.appendChild(h("h3", { text: d[1] }));
+      var ul = h("ul", {});
+      rows.forEach(function (r) { ul.appendChild(h("li", { text: r.value + ": " + r.liked + " liked, " + r.disliked + " disliked" + (r.neutral ? ", " + r.neutral + " neutral" : "") })); });
+      body.appendChild(ul);
+    });
+    body.appendChild(h("p", { class: "muted", text: t.how }));
+  }
   function renderAutoClear() {
     var a = S.autoClear, btn = $("ac-btn");
     $("autoclear").hidden = !a;          // the server sends it only to a signed-in person
@@ -1052,7 +1075,7 @@
     }, function () {});
   }
   function pollLibrary() {
-    return Promise.all([api("library/songs"), api("mirror/status"), api("library/tools"), api("library/notes"), api("library/songs?deleted=1")]).then(function (rs) {
+    return Promise.all([api("library/songs"), api("mirror/status"), api("library/tools"), api("library/notes"), api("library/songs?deleted=1"), api("library/taste")]).then(function (rs) {
       if (rs[0].ok) { S.songs = rs[0].data.songs; S.autoClear = rs[0].data.auto_clear || null; }
       // an automatic render (or one started elsewhere) is tracked like a clicked one, so its state updates every 2 s
       S.songs.forEach(function (s) { s.revisions.forEach(function (r) {
@@ -1064,10 +1087,11 @@
       if (rs[2].ok) S.tools = rs[2].data.tools;
       if (rs[3].ok) S.notes = rs[3].data.notes;
       if (rs[4].ok) S.deleted = rs[4].data.songs;
+      S.taste = rs[5] && rs[5].ok ? rs[5].data : null;
       if (S.sel && !S.songs.some(function (x) { return x.id === S.sel.sid; })) { stopPreview(); S.sel = null; S.detail = null; $("detail").dataset.key = ""; renderDetail(); }
       // first load on a wide screen: open the first revision, as the design shows (a read-only GET)
       if (!S.loaded && rs[0].ok) { S.loaded = true; if (!S.sel && innerWidth > 700 && S.songs.length && S.songs[0].revisions.length) { S.sel = { sid: S.songs[0].id, rev: S.songs[0].revisions[S.songs[0].revisions.length - 1].revision }; } }
-      renderSongs(); renderBar(); renderPick(); renderMirror(); renderAutoClear(); renderTools(); renderNotes(); renderRqPick(); renderRequests(); renderDeleted(); renderActivity();
+      renderSongs(); renderBar(); renderPick(); renderMirror(); renderAutoClear(); renderTaste(); renderTools(); renderNotes(); renderRqPick(); renderRequests(); renderDeleted(); renderActivity();
       if (S.sel) loadDetail(); else renderDetail();
     }, function () {});
   }

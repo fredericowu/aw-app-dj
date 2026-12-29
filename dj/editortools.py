@@ -1,4 +1,4 @@
-"""The song editor agent's tools: exactly eight, served on their own MCP server (port 8082, gateway upstream `dj-editor`).
+"""The song editor agent's tools: exactly nine, served on their own MCP server (port 8082, gateway upstream `dj-editor`).
 
 What this class has is what the editor can do. It is built from the library, the render jobs and the editor chat, and NEVER
 from the station: there is no queue, lineup, delete, clear, revoke or air method here to register, not even by mistake.
@@ -8,12 +8,12 @@ network and the caller headers can be forged there, see dj/djtools.py).
 
 No `from __future__ import annotations` here: the MCP SDK builds each tool's schema from the real annotations.
 """
-from dj import edits, knowledge
+from dj import edits, knowledge, taste
 from dj import library as libmod
 from dj.djtools import DELETED, DELETED_MSG, MAX_SOURCE_BYTES, WAIT_MAX_S, Caller
 
 EDITOR_TOOLS = ("list_songs", "get_song", "save_revision", "render", "wait_render", "get_render", "get_feedback",
-                "get_music_reference")
+                "get_music_reference", "get_taste_profile")
 SLUG = "dj-editor"
 NO_TURN = {"error": "no_editor_turn", "message": "You can only edit the song of the operator message you are answering."}
 
@@ -117,6 +117,12 @@ class EditorTools:
         if self.lib.meta(song_id) is None:
             return {"error": "no_such_song"}
         return {"song_id": song_id, "feedback": self.lib.feedback(song_id)}
+
+    def get_taste_profile(self, caller: Caller) -> dict:
+        """What the operator likes and dislikes, as counts only: per engine, measured tempo band, measured key and element, from
+        their stars and like/dislike labels (one vote per person per revision, retractions netted out). No names, notes or
+        titles. Below a minimum number of votes it answers enough=false: then do not assume a taste. Read-only."""
+        return taste.profile(self.lib)
 
     def get_music_reference(self, caller: Caller, topic: str | None = None, section: str | None = None) -> dict:
         """Read the music reference library. No topic: the index. topic: a style, an engine cookbook (cookbook/strudel,

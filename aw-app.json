@@ -79,7 +79,7 @@
         {
           "slug": "dj-editor-config",
           "name": "DJ song editor",
-          "description": "The song editor's only tools: this app's eight editor MCP tools, through the app-declared 'dj-editor' gateway profile over its own upstream. No workspace, network, docker or GitHub access.",
+          "description": "The song editor's only tools: this app's nine editor MCP tools, through the app-declared 'dj-editor' gateway profile over its own upstream. No workspace, network, docker or GitHub access.",
           "mcp_servers": [
             {
               "name": "dj-editor",
@@ -232,7 +232,8 @@
             "update_request",
             "save_dj_note",
             "get_dj_notes",
-            "get_music_reference"
+            "get_music_reference",
+            "get_taste_profile"
           ]
         },
         "dj-editor": {
@@ -247,7 +248,8 @@
             "wait_render",
             "get_render",
             "get_feedback",
-            "get_music_reference"
+            "get_music_reference",
+            "get_taste_profile"
           ]
         }
       }
