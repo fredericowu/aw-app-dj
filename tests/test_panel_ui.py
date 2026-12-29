@@ -107,3 +107,15 @@ def test_song_editor_is_its_own_view_and_calls_its_endpoints():
     assert 'data-action="edit"' in JS and '"edit/" + S.sel.sid + "/" + S.sel.rev' in JS
     assert '"/revisions", { method: "POST", body: r.body }' in JS and '"/feedback", { method: "POST"' in JS
     assert 'DRAFT_PREFIX = "agentsfm.edit."' in JS and "Save as new revision" in JS
+
+
+def test_every_on_demand_player_shares_one_seek_component():
+    # card 4455bf3b: the editor player had no seek bar; Library, editor and result players use ONE component
+    for fn in ("function seekInput(", "function seekSync(", "function seekAudio("):
+        assert JS.count(fn) == 1
+    assert 'seekInput("ed-seek"' in JS and 'id="pv-seek" class="seek"' in JS and "rpSeekNode(" in JS
+    assert 'document.addEventListener("input"' in JS
+    assert "input.seek" in CSS
+    # the reload logic keeps working: a seek loads through pvLoad, which carries the render token (?v=)
+    assert 'pvLoad(E.sid, E.rev, E.d && E.d.render_token); seekAudio(PV.audio' in JS
+    assert '"?v=" + encodeURIComponent(tok)' in JS
