@@ -601,7 +601,7 @@
     var sel = S.sel;
     api("library/songs/" + encodeURIComponent(sel.sid) + "/revisions/" + sel.rev).then(function (r) {
       if (!S.sel || S.sel.sid !== sel.sid || S.sel.rev !== sel.rev) return;
-      S.detail = r.ok ? r.data : null; renderDetail(r.ok ? null : "Could not load this revision (" + r.status + ")");
+      S.detail = r.ok ? r.data : null; if (r.ok) pvSync(sel.sid, sel.rev, r.data.render_token); renderDetail(r.ok ? null : "Could not load this revision (" + r.status + ")");
     }, function () {});
   }
   function fact(name, value) { return '<div class="fact"><small>' + esc(name) + '</small><strong>' + esc(value == null || value === "" ? "—" : value) + "</strong></div>"; }
@@ -609,10 +609,10 @@
   function songRow(sid) { return S.songs.filter(function (x) { return x.id === sid; })[0]; }
 
   /* preview: one shared <audio> outside the detail pane, so re-drawing the pane never stops a preview */
-  var PV = { audio: new Audio(), key: null };
+  var PV = { audio: new Audio(), key: null, tok: "" };
   PV.audio.preload = "none";
   function pvKey() { return S.sel ? S.sel.sid + "/" + S.sel.rev : null; }
-  function stopPreview() { PV.audio.pause(); PV.key = null; PV.audio.removeAttribute("src"); try { PV.audio.load(); } catch (e) {} }
+  function stopPreview() { PV.audio.pause(); PV.key = null; PV.tok = ""; PV.audio.removeAttribute("src"); try { PV.audio.load(); } catch (e) {} }
   function pvDuration() {
     var d = PV.audio.duration, c = S.detail && renderOf(S.detail.summary).checks;
     return isFinite(d) && d > 0 ? d : (c && c.duration_s) || (S.detail && S.detail.summary.duration_s) || 0;
@@ -626,11 +626,21 @@
     setWave($("pv-wave"), dur ? pos / dur : 0);
   }
   ["timeupdate", "play", "pause", "ended", "loadedmetadata"].forEach(function (ev) { PV.audio.addEventListener(ev, updatePreview); });
-  PV.audio.addEventListener("error", function () { if (PV.key) toast("The preview could not be played."); });
+  PV.audio.addEventListener("error", function () { if (PV.key) toast("The preview could not be played."); PV.key = null; PV.tok = ""; });   // a failed load must not stick: the next Play reloads
+  /* the URL of a revision's preview is stable but the audio behind it changes on a re-render: the render token (the audio hash from the
+     detail) is part of what the <audio> has loaded, and is added to the URL so no cache can answer with the old render */
+  function pvUrl(sid, rev, tok) { return API + "library/songs/" + encodeURIComponent(sid) + "/revisions/" + rev + "/preview" + (tok ? "?v=" + encodeURIComponent(tok) : ""); }
+  function pvLoad(sid, rev, tok) {
+    var k = sid + "/" + rev;
+    if (PV.key === k && PV.tok === (tok || "")) return;
+    PV.key = k; PV.tok = tok || ""; PV.audio.src = pvUrl(sid, rev, tok);
+  }
+  // the open revision got a different render: drop what is loaded so the next Play fetches the new audio
+  function pvSync(sid, rev, tok) { if (PV.key === sid + "/" + rev && PV.tok !== (tok || "")) stopPreview(); }
   function togglePreview() {
     var k = pvKey(); if (!k) return;
-    if (PV.key !== k) {
-      PV.key = k; PV.audio.src = API + "library/songs/" + encodeURIComponent(S.sel.sid) + "/revisions/" + S.sel.rev + "/preview";
+    if (PV.key !== k || PV.tok !== ((S.detail && S.detail.render_token) || "")) {
+      pvLoad(S.sel.sid, S.sel.rev, S.detail && S.detail.render_token);
     }
     if (PV.audio.paused) { RP.audio.pause(); var p = PV.audio.play(); if (p && p.catch) p.catch(function () {}); } else PV.audio.pause();
   }
@@ -1242,7 +1252,7 @@
   ["timeupdate", "play", "pause", "ended", "loadedmetadata"].forEach(function (ev) { PV.audio.addEventListener(ev, edUpdatePlay); });
   function edTogglePlay() {
     var k = edPlayKey();
-    if (PV.key !== k) { PV.key = k; PV.audio.src = API + "library/songs/" + encodeURIComponent(E.sid) + "/revisions/" + E.rev + "/preview"; }
+    pvLoad(E.sid, E.rev, E.d && E.d.render_token);
     if (PV.audio.paused) { RP.audio.pause(); var p = PV.audio.play(); if (p && p.catch) p.catch(function () {}); } else PV.audio.pause();
   }
   function edActiveLabels(d) {
@@ -1327,7 +1337,7 @@
     return api("library/songs/" + encodeURIComponent(sid) + "/revisions/" + rev).then(function (r) {
       if (!E.open || E.sid !== sid || E.rev !== rev) return;
       if (!r.ok) { if (!E.built) { clear($("ed-left")).appendChild(h("p", { class: "bad", text: "Could not load r" + rev + " of " + sid + " (" + r.status + ")." })); } return; }
-      E.d = r.data;
+      E.d = r.data; pvSync(sid, rev, r.data.render_token);
       if (!E.built) edBuild();
       edRenderRight();
       if (E.diffFor !== sid + "/" + rev) { E.diffFor = sid + "/" + rev; edLoadDiff(); }

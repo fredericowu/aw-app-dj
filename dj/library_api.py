@@ -297,6 +297,8 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
                             "renders": lib.renders(sid, rev), "summary": summary,
                             "scorecard": scorecard_of(cache, sid, cached),
                             "preview_available": cached is not None,
+                            # identifies the audio behind Play: the UI reloads its <audio> when this changes
+                            "render_token": str(cached.get("sha256") or "")[:16] if cached is not None else "",
                             # an older-toolchain render can be PLAYED but never counts for clearance or air
                             "older_render": bool(cached is None and cache is not None and cache.has_stale(sid, rev)),
                             "clearance": [e for e in events if e["revision"] == rev]},
@@ -321,7 +323,12 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
             return req.send_json(503, {"error": str(e)})
         size = f.stat().st_size
         rng = previewmod.parse_range(req.h.headers.get("Range"), size)
-        hdr = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=300"}
+        # the URL is stable per revision but the audio behind it can change (re-render, new toolchain, older-toolchain
+        # fallback replaced by a fresh render): revalidate every time, keyed on the audio hash (+ older-toolchain flag)
+        etag = '"' + str(found.get("sha256") or f"{f.stat().st_mtime_ns:x}")[:16] + ("-old" if stale else "") + '"'
+        hdr = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-cache", "ETag": etag}
+        if etag in [t.strip().removeprefix("W/") for t in (req.h.headers.get("If-None-Match") or "").split(",")]:
+            return req.send(304, b"", None, hdr)
         if stale:
             hdr["X-Render-Older-Toolchain"] = "1"
         if rng == "bad":

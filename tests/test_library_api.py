@@ -418,3 +418,41 @@ def test_rating_is_per_person_persisted_and_aggregated(env):
     code, body, _ = call(url, "POST", {"stars": None}, who("1"))
     assert json.loads(body)["rating"]["count"] == 1
     assert call(base + "/library/songs/a/revisions/9/rating", "POST", {"stars": 3}, who("1"))[0] == 404
+
+
+def test_preview_revalidates_and_its_etag_follows_the_render(env):
+    # 4455bf3b: the preview URL is stable per revision, so a browser cache keyed on it served the OLD audio after a re-render
+    lib, rc, base = env
+    url = base + "/library/songs/a/revisions/1"
+    rc.get_or_render("a", 1)
+    code, _, h = call(url + "/preview")
+    assert code == 200 and h["Cache-Control"] == "private, no-cache" and h["ETag"]
+    first, tok1 = h["ETag"], json.loads(call(url)[1])["render_token"]
+    assert tok1 and first.strip('"').startswith(tok1)
+    assert call(url + "/preview", headers={"If-None-Match": first})[0] == 304
+    assert call(url + "/preview", headers={"If-None-Match": first, "Range": "bytes=0-9"})[0] == 304
+    rc.fingerprint = "e" * 16                                                     # new toolchain: the re-render makes different audio
+    rc.get_or_render("a", 1)
+    code, _, h2 = call(url + "/preview", headers={"If-None-Match": first})
+    assert code == 200 and h2["ETag"] != first                                    # the old validator no longer matches
+    assert json.loads(call(url)[1])["render_token"] != tok1
+
+
+def test_older_toolchain_preview_has_its_own_validator(env):
+    lib, rc, base = env
+    url = base + "/library/songs/a/revisions/1"
+    rc.get_or_render("a", 1)
+    fresh = call(url + "/preview")[2]["ETag"]
+    rc.fingerprint = "f" * 16
+    code, _, h = call(url + "/preview")
+    assert code == 200 and h["X-Render-Older-Toolchain"] == "1" and h["ETag"] != fresh and h["ETag"].endswith('-old"')
+    assert json.loads(call(url)[1])["render_token"] == ""
+
+
+def test_ui_reloads_the_audio_when_the_render_changes():
+    js = (UI / "app.js").read_text()
+    assert 'pvLoad(E.sid, E.rev, E.d && E.d.render_token);' in js            # editor Play
+    assert 'pvLoad(S.sel.sid, S.sel.rev, S.detail && S.detail.render_token);' in js
+    assert "pvSync(sid, rev, r.data.render_token)" in js and "pvSync(sel.sid, sel.rev, r.data.render_token)" in js
+    assert '"?v=" + encodeURIComponent(tok)' in js                           # cache-busting token in the URL
+    assert 'PV.key = null; PV.tok = ""; });' in js                           # a failed load does not stick
