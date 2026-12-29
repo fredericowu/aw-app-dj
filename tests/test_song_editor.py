@@ -139,6 +139,9 @@ def test_http_feedback_dataset_both_formats_and_retraction(env):
     sha = lib.revision_info("a", 1)["source_sha256"]
     for c in (c1, c2):
         assert c["by"] == "user:7" and c["song_id"] == "a" and c["revision"] == 1 and c["source_sha256"] == sha and c["at"] and c["action"] == "label"
+    rev = base + "/library/songs/a/revisions/1"                                                   # the Radio panel reads "me" from here
+    assert json.loads(call(rev, headers=who("7"))[1])["me"] == "user:7"
+    assert json.loads(call(rev, headers=who("workspace-api-key"))[1])["me"] is None
     assert call(fb, "POST", {"retract": c2["id"]}, who("8"))[0] == 400                          # not yours
     code, raw, _ = call(fb, "POST", {"retract": c2["id"]}, who("7"))
     ret = json.loads(raw)["feedback"]
