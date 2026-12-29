@@ -253,3 +253,88 @@ def test_a_retitled_revision_changes_the_family(env):
     assert st._families("t") == {"old title"}
     lib.add_revision("t", song_json("t", title="Glass Tide"), {"song.py": b"r2"}, AUTHOR, PROV)
     assert st._families("t") == {"glass tide"}
+
+
+# -- taste-weighted fallback (card 4455bf3b): liked airs more, nothing is removed ------------------------------
+TASTE = {"aa": "Alpha", "bb": "Bravo", "cc": "Charlie", "dd": "Delta", "ee": "Echo", "ff": "Foxtrot"}
+
+
+def _taste_station(env, seed=1):
+    st = titled(env, TASTE, seed)
+    return st
+
+
+def test_taste_weights_from_stars_and_whole_revision_votes(env):
+    lib = env[0]
+    st = _taste_station(env)
+    lib.rate("aa", 1, "user:x", 5)
+    lib.rate("bb", 1, "user:x", 1)
+    lib.rate("cc", 1, "user:x", 3)
+    lib.feedback_append("dd", 1, "user:x", "like")
+    lib.feedback_append("ee", 1, "user:x", "dislike")
+    lib.feedback_append("ff", 1, "user:x", "like", element="bass")          # an element label does not count
+    w = st._taste_weights(st.rotation)
+    assert w[("aa", 1)] == 2.0 and w[("bb", 1)] == 0.5 and w[("cc", 1)] == 1.25
+    assert w[("dd", 1)] == 1.25 and w[("ee", 1)] == 0.75 and ("ff", 1) not in w
+
+
+def test_one_vote_per_person_and_retraction(env):
+    lib = env[0]
+    st = _taste_station(env)
+    for _ in range(3):                                                       # repeated clicks do not stack
+        lib.feedback_append("aa", 1, "user:x", "like")
+    assert st._taste_weights(st.rotation)[("aa", 1)] == 1.25
+    lib.feedback_append("aa", 1, "user:x", "dislike")                        # latest verdict wins
+    assert st._taste_weights(st.rotation)[("aa", 1)] == 0.75
+    lab = lib.feedback_append("bb", 1, "user:x", "like")
+    lib.feedback_retract("bb", lab["id"], "user:x")
+    assert ("bb", 1) not in st._taste_weights(st.rotation)
+    lib.feedback_append("cc", 1, "user:x", "like")
+    lib.feedback_append("cc", 1, "user:y", "like")
+    lib.rate("cc", 1, "user:x", 5)
+    assert st._taste_weights(st.rotation)[("cc", 1)] == 2.0                  # clamped
+
+
+def test_weighting_skews_the_draw_and_nothing_starves(env):
+    lib = env[0]
+    big = {**TASTE, **{f"s{i}": f"Song {chr(97 + i)}{i}" for i in range(10)}}   # a rotation of 16, closer to the live one
+    st = titled(env, big, 1)
+    loved, hated = ["aa", "bb", "cc", "dd"], ["ee", "ff", "s0", "s1"]
+    for sid in loved:
+        lib.rate(sid, 1, "user:x", 5)
+    for sid in hated:
+        lib.rate(sid, 1, "user:x", 1)
+    st._weights = st._taste_weights(st.rotation)
+    seq = []
+    for _ in range(4000):
+        k = st._fallback_order()[0]
+        air(st, k[0])
+        seq.append(k[0])
+    n_loved, n_hated = sum(seq.count(s) for s in loved), sum(seq.count(s) for s in hated)
+    assert n_loved > n_hated * 1.05            # modest by design: the half-rotation wait and the overdue rule bound the skew
+    assert set(seq) == set(big)                                            # the disliked one still airs
+    last: dict[str, int] = {}
+    for i, sid in enumerate(seq):
+        if sid in last:
+            assert i - last[sid] <= len(big) * 2, f"{sid} starved for {i - last[sid]}"
+        last[sid] = i
+
+
+def test_overdue_revision_is_picked_first(env):
+    st = _taste_station(env)
+    st._weights = {("aa", 1): 2.0, ("bb", 1): 0.5}
+    for sid in ("aa", "cc", "dd", "ee", "ff"):                               # bb never airs
+        air(st, sid)
+    for _ in range(2):
+        for sid in ("aa", "cc", "dd", "ee", "ff"):
+            air(st, sid)
+    assert st._fallback_order()[0] == ("bb", 1)
+
+
+def test_equal_weights_draw_is_the_unweighted_one(env):
+    a, b = _taste_station(env, seed=7), _taste_station(env, seed=7)
+    b._weights = {("aa", 1): 1.0}
+    for _ in range(50):
+        ka, kb = a._fallback_order()[0], b._fallback_order()[0]
+        assert ka == kb
+        air(a, ka[0]); air(b, kb[0])
