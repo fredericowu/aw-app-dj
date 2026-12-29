@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from dj import edits, knowledge
+from dj import edits, knowledge, taste
 from dj import library as libmod
 from dj.engines import DEFAULT_STRUDEL_SECONDS
 
@@ -408,6 +408,12 @@ class DjTools:
         return {"sessions": sorted(p.stem for p in d.glob("*.md")) if d.is_dir() else []}
 
     # -- the music reference library (read-only, ships in the image) -------------------------------
+    def get_taste_profile(self, caller: Caller) -> dict:
+        """What the operator likes and dislikes, as counts only: per engine, measured tempo band, measured key and element, from
+        their stars and like/dislike labels (one vote per person per revision, retractions netted out). No names, notes or
+        titles. Below a minimum number of votes it answers enough=false: then do not assume a taste. Read-only."""
+        return taste.profile(self.lib)
+
     def get_music_reference(self, caller: Caller, topic: str | None = None, section: str | None = None) -> dict:
         """Read the music reference library. No topic: the index (rules, how to use it, every topic). topic: a style
         (deep-house, trap, ... or styles/<name>), an engine cookbook (cookbook/strudel|python|csound|scsynth|sonicpi), a style's
@@ -419,4 +425,4 @@ class DjTools:
 TOOLS = ("submit_audio_analysis", "get_audio_analysis", "list_audio_analyses", "get_station", "get_activity", "queue_song", "queue_lineup", "save_lineup", "remove_from_queue", "list_songs",
          "get_song", "delete_song", "delete_revision", "create_song", "add_revision", "list_tools", "get_tool", "create_tool", "add_tool_revision", "render",
          "wait_render", "get_render", "post_activity", "update_request", "save_dj_note", "get_dj_notes",
-         "get_music_reference")
+         "get_music_reference", "get_taste_profile")

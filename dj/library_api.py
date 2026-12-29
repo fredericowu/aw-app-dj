@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import threading
 
-from dj import autoclear, edits, scorecard
+from dj import autoclear, edits, scorecard, taste
 from dj import library as libmod
 from dj import preview as previewmod
 from dj import rendercache, stationdb
@@ -456,6 +456,12 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
                             {"Cache-Control": "no-cache"})
         req.send_json(200, {"feedback": rows}, {"Cache-Control": "no-cache"})
 
+    def taste_get(req):
+        """GET /library/taste: what the operator likes, as counts only (no names, notes or titles). Read-only."""
+        if operator(req) is None:
+            return req.send_json(403, {"error": "the taste profile is an operator view: it needs a signed-in person, not an API key"})
+        req.send_json(200, taste.profile(get_lib()), {"Cache-Control": "no-cache"})
+
     def render(req):
         got = parse(req)
         if got is None:
@@ -590,6 +596,7 @@ def register(router, get_lib, get_station, get_jobs=None) -> None:
     router.add(("GET", "HEAD"), "/library/songs/", get, prefix=True)
     router.add("POST", "/library/songs/", post, prefix=True)
     router.add("GET", "/library/feedback", feedback_get)
+    router.add("GET", "/library/taste", taste_get)
     router.add("GET", "/library/tools", tools)
     router.add("GET", "/library/tools/", tools, prefix=True)
     router.add("GET", "/library/notes", notes)

@@ -1,4 +1,4 @@
-"""Song editor P2 (card 4445bf3b): the restricted dj-editor agent, its eight-tool MCP server, the song-scoped chat and the
+"""Song editor P2 (card 4445bf3b): the restricted dj-editor agent, its nine-tool MCP server, the song-scoped chat and the
 audio replies the app (not the agent) decides."""
 import inspect
 import io
@@ -46,7 +46,7 @@ def wait_state(chat, mid, want, t=5.0):
     raise AssertionError(f"message {mid} stuck in {got['state']}")
 
 
-# -- (a) the editor MCP server registers exactly the eight ---------------------------------------
+# -- (a) the editor MCP server registers exactly the nine ---------------------------------------
 def _rpc_client(tools):
     pytest.importorskip("mcp")
     from starlette.testclient import TestClient
@@ -55,7 +55,7 @@ def _rpc_client(tools):
     return TestClient(app, base_url="http://aw-app-dj:8082")
 
 
-def test_a_mcp_lists_exactly_the_eight_and_a_forbidden_call_is_rejected(lib, tmp_path):
+def test_a_mcp_lists_exactly_the_nine_and_a_forbidden_call_is_rejected(lib, tmp_path):
     chat = chat_of(lib, tmp_path)
     H = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json", "x-aw-caller-run-id": "run-5"}
     with _rpc_client(EditorTools(lib, None, chat)) as c:
@@ -65,7 +65,7 @@ def test_a_mcp_lists_exactly_the_eight_and_a_forbidden_call_is_rejected(lib, tmp
             return r.json()
         names = [t["name"] for t in rpc("tools/list", {})["result"]["tools"]]
         assert sorted(names) == sorted(["list_songs", "get_song", "save_revision", "render", "wait_render", "get_render",
-                                        "get_feedback", "get_music_reference"]) == sorted(EDITOR_TOOLS)
+                                        "get_feedback", "get_music_reference", "get_taste_profile"]) == sorted(EDITOR_TOOLS)
         bad = rpc("tools/call", {"name": "queue_song", "arguments": {"song_id": "s1"}}, 2)
         assert "error" in bad or bad["result"].get("isError")          # not registered: a protocol error or an error result
         out = rpc("tools/call", {"name": "save_revision", "arguments": {"song_id": "s1", "base_revision": 1, "note": "n"}}, 3)["result"]
@@ -77,7 +77,7 @@ def manifest():
     return json.loads((ROOT / "aw-app.json").read_text())
 
 
-def test_b_profile_is_the_exact_eight_with_no_glob():
+def test_b_profile_is_the_exact_nine_with_no_glob():
     prof = manifest()["contributes"]["mcp"]["profiles"]["dj-editor"]
     assert prof["upstreams"] == ["dj-editor"]
     assert prof["tools_allow"] and sorted(prof["tools_allow"]) == sorted(EDITOR_TOOLS)
@@ -111,7 +111,8 @@ def test_c_no_forbidden_tool_anywhere():
     for surface in (set(EDITOR_TOOLS), prof, {n for n in dir(EditorTools) if not n.startswith("_")}):
         assert not surface & FORBIDDEN
         assert not {n for n in surface if any(w in n for w in FORBIDDEN_WORDS)}
-    assert not set(EDITOR_TOOLS) & set(djtools.TOOLS) - {"list_songs", "get_song", "render", "wait_render", "get_render", "get_music_reference"}
+    assert not set(EDITOR_TOOLS) & set(djtools.TOOLS) - {"list_songs", "get_song", "render", "wait_render", "get_render", "get_music_reference",
+                                                                       "get_taste_profile"}
     assert "save_revision" not in djtools.TOOLS and "get_feedback" not in djtools.TOOLS      # the DJ surface is untouched
     assert set(EDITOR_TOOLS) == {n for n in dir(EditorTools) if not n.startswith("_") and callable(getattr(EditorTools, n))}
 
