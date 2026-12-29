@@ -8,11 +8,11 @@ What it will not say (the same refusal as dj/editortools.py for a re-creation of
   their stars (4-5 like, 3 neutral, 1-2 dislike). A retracted label is as if it was never made.
 Element votes (a like/dislike of one element, e.g. "bass") are counted per person per revision per element, the same way.
 
-Below MIN_VOTES revision votes the answer is `{"enough": false, ...}`, never a profile built from a handful of clicks.
+Below MIN_VOTES like/dislike votes (neutral ones do not count toward it) the answer is `{"enough": false, ...}`, never a profile built from a handful of clicks.
 """
 from dj import library as libmod
 
-MIN_VOTES = 5            # revision votes (people x revisions) needed before any profile is shown
+MIN_VOTES = 5            # like/dislike revision votes (people x revisions) needed before any profile is shown
 TOP_ELEMENTS = 10        # element labels are free text: only the most voted ones are listed
 TEMPO_BANDS = ((90, "under 90 BPM"), (110, "90-109 BPM"), (130, "110-129 BPM"), (150, "130-149 BPM"), (None, "150 BPM and up"))
 NOT_ENOUGH = "not enough data yet"
@@ -92,10 +92,10 @@ def profile(lib) -> dict:
                     _add(key, key_name, verdict)
             for (_, name), verdict in el_votes.items():
                 _add(element, name, verdict)
-    n = sum(total.values())
+    n = total["like"] + total["dislike"]                        # a 3-star shrug is no taste signal: it does not open the gate
     if n < MIN_VOTES:
         return {"enough": False, "message": NOT_ENOUGH, "votes": n, "min_votes": MIN_VOTES}
-    return {"enough": True, "votes": n, "min_votes": MIN_VOTES, "liked": total["like"], "disliked": total["dislike"],
+    return {"enough": True, "votes": n + total["neutral"], "min_votes": MIN_VOTES, "liked": total["like"], "disliked": total["dislike"],
             "neutral": total["neutral"],
             "engine": _rows(engine), "tempo": _rows(tempo), "key": _rows(key), "element": _rows(element, TOP_ELEMENTS),
             "how": ("One vote per person per revision: their like/dislike of the whole revision if they gave one, else their "
