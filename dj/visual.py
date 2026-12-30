@@ -361,3 +361,257 @@ def transform(engine: str, entry: str, text: str, bands) -> str:
         body = _cs_block(names, ind, left, right)
     block = [_header(cc, names, ind, cr)] + [l + cr for l in body] + [_footer(cc, ind, cr)]
     return "\n".join(base[:at] + block + base[at:])
+
+
+# ---- loop lanes (card 4455bf3b, slice S4) --------------------------------------------------------------------------------------
+# A lane is one top-level loop of the song's own code: a sonicpi `live_loop :name`, a strudel `const name = <pattern>`. Muting a lane
+# rewrites only that lane's lines, under one marker line that names it; the code is the state, and unmuting is the exact reverse.
+#
+#   sonicpi  marker `# dj-lane-mute: name`, then every line of the block prefixed with "# " (live_loops are independent threads with
+#            name-seeded randomness and this dialect has no sync/cue, so a missing loop cannot stall another)
+#   strudel  marker `// dj-lane-mute: name`, `const name = silence;`, and the original declaration kept as `const name__muted = ...`
+#            so later uses (name.gain(...), name.struct(...), stack(name, ...)) stay valid and just play silence
+#   others   python, csound, scsynth and tool songs have no loops the editor can name (LANE_REASONS)
+
+LANE_MARK = "dj-lane-mute"
+LANE_ENGINES = ("sonicpi", "strudel")
+LANE_REASONS = {
+    "python": "A Python song is one script with no named loops the editor can mute; use the band mutes.",
+    "csound": "A Csound song is one score of instrument events with no named loops the editor can mute; use the band mutes.",
+    "scsynth": "A scsynth song builds an OSC score with no named loops the editor can mute.",
+    "tool": "A tool song's sound comes from a stored music tool, not from text in this revision.",
+}
+_SP_LANE = re.compile(r"^live_loop\s+:(\w+)")
+_SP_MUTED_HEAD = re.compile(r"^# live_loop\s+:(\w+)")
+_SP_MARKER = re.compile(r"^# " + LANE_MARK + r": (\w+)\s*$")
+_JS_MARKER = re.compile(r"^// " + LANE_MARK + r": ([A-Za-z_$][\w$]*)\s*$")
+_JS_DECL = re.compile(r"const[ \t]+([A-Za-z_$][\w$]*)([ \t]*=)")
+_JS_LITERAL = re.compile(r"^\s*(?:-?[\d.]+|\w+\.\.\.)?\s*;?\s*$")
+
+
+def _lane_refuse(engine: str) -> None:
+    if engine in LANE_REASONS:
+        raise Unsupported(LANE_REASONS[engine])
+    if engine not in LANE_ENGINES:
+        raise Unsupported(f"Loop lanes are not available for the {engine} engine.")
+
+
+def _lane_names(muted) -> list[str]:
+    if isinstance(muted, (str, bytes)) or not hasattr(muted, "__iter__"):
+        raise Unsupported("muted must be a list of lane names")
+    out = []
+    for n in muted:
+        if not isinstance(n, str):
+            raise Unsupported("muted must be a list of lane names")
+        if n not in out:
+            out.append(n)
+    return out
+
+
+def _sp_lanes(lines: list[str]) -> list[dict]:
+    """Lanes of a sonicpi text, in source order: {name, muted, start, end (inclusive line indexes), reason}; reason set = cannot be toggled."""
+    out, i, n = [], 0, len(lines)
+    while i < n:
+        s = lines[i].rstrip("\r")
+        mk = _SP_MARKER.match(s)
+        if mk:
+            name = mk.group(1)
+            head = _SP_MUTED_HEAD.match(lines[i + 1].rstrip("\r")) if i + 1 < n else None
+            j = next((k for k in range(i + 2, n) if re.match(r"^# end\s*$", lines[k].rstrip("\r"))), None)
+            if not head or head.group(1) != name or j is None:
+                out.append({"name": name, "muted": True, "start": i, "end": i, "reason": "The muted block of this loop was edited by hand: restore its `# live_loop` ... `# end` lines or delete it."})
+                i += 1
+                continue
+            out.append({"name": name, "muted": True, "start": i, "end": j, "reason": None})
+            i = j + 1
+            continue
+        m = _SP_LANE.match(s)
+        if m:
+            name, reason = m.group(1), None
+            j = i + 1
+            while j < n and (not lines[j].strip() or lines[j][0] in " \t" or lines[j].lstrip().startswith("#")):
+                j += 1
+            if not _LOOP.match(s):
+                reason, j = "This live_loop is written in a form the editor cannot place a mute in (its first line must end with `do`).", i
+            elif j >= n or not re.match(r"^end\b", lines[j]):
+                reason, j = "The extent of this live_loop is ambiguous (its closing `end` is not at the left margin).", i
+            out.append({"name": name, "muted": False, "start": i, "end": j, "reason": reason})
+            i = j + 1
+            continue
+        i += 1
+    dup = {l["name"] for l in out if sum(1 for o in out if o["name"] == l["name"]) > 1}
+    for l in out:
+        if l["name"] in dup:
+            l["reason"] = l["reason"] or "Two live_loops share this name."
+    return out
+
+
+def _js_blank(text: str) -> str:
+    """text with every string, template, and comment replaced by spaces (newlines kept), so structure scans see only code."""
+    out, i, n = list(text), 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "\"'`":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if text[j] == "\\" else 1
+            if j >= n:
+                raise Unsupported("A string in the Strudel source is never closed, so the loops cannot be told apart.")
+            for k in range(i, j + 1):
+                if text[k] != "\n":
+                    out[k] = " "
+            i = j + 1
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = " "
+            i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            if j < 0:
+                raise Unsupported("A comment in the Strudel source is never closed, so the loops cannot be told apart.")
+            for k in range(i, j + 2):
+                if text[k] != "\n":
+                    out[k] = " "
+            i = j + 2
+        else:
+            i += 1
+    return "".join(out)
+
+
+def _js_statements(blank: str) -> list[tuple[int, int]]:
+    """Top-level statements of blanked code as (start, end): up to the `;` or the newline at depth 0 (a next line that starts with `.` continues it)."""
+    out, i, n = [], 0, len(blank)
+    while i < n:
+        while i < n and blank[i] in " \t\r\n;":
+            i += 1
+        if i >= n:
+            break
+        start, depth = i, 0
+        while i < n:
+            c = blank[i]
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+                if depth < 0:
+                    raise Unsupported("The Strudel source has an unbalanced bracket, so the loops cannot be told apart.")
+            elif depth == 0 and c == ";":
+                break
+            elif depth == 0 and c == "\n":
+                k = i + 1
+                while k < n and blank[k] in " \t\r\n":
+                    k += 1
+                if not (k < n and blank[k] == "."):
+                    break
+            i += 1
+        if depth:
+            raise Unsupported("The Strudel source has an unclosed bracket, so the loops cannot be told apart.")
+        out.append((start, i))
+        i += 1
+    return out
+
+
+def _js_lanes(text: str) -> list[dict]:
+    """{name, muted, start (statement start; for a muted lane the marker line), decl (start of the kept declaration), end, expr, reason}."""
+    blank = _js_blank(text)
+    out = []
+    for s, e in _js_statements(blank):
+        m = _JS_DECL.match(blank, s)
+        if not m or (s and blank[s - 1] != "\n") or _JS_LITERAL.match(blank[m.end():e + 1]):
+            continue
+        name = m.group(1)
+        expr = blank[m.end():e]
+        if name.endswith("__muted"):
+            base = name[:-len("__muted")]
+            # the two lines before the kept declaration must be the marker and the silence line, exactly
+            mk = re.search(r"([^\n]*)\n([^\n]*)\n$", text[:s])
+            ok = (mk and _JS_MARKER.match(mk.group(1).rstrip("\r")) and _JS_MARKER.match(mk.group(1).rstrip("\r")).group(1) == base
+                  and mk.group(2).rstrip("\r") == f"const {base} = silence;")
+            out.append({"name": base, "muted": True, "start": s - len(mk.group(0)) if ok else s, "decl": s, "end": e, "expr": expr,
+                        "reason": None if ok else "The muted lines of this lane were edited by hand: restore the marker and `const " + base + " = silence;` above it, or rename it back."})
+            continue
+        out.append({"name": name, "muted": False, "start": s, "decl": s, "end": e, "expr": expr, "reason": None})
+    # the `const name = silence;` line that stands in for a muted lane is a lane of its own to the scan above: drop it
+    muted = {l["name"] for l in out if l["muted"]}
+    out = [l for l in out if l["muted"] or not (l["name"] in muted and l["expr"].strip() == "silence")]
+    names = [l["name"] for l in out]
+    for l in out:
+        if names.count(l["name"]) > 1:
+            l["reason"] = l["reason"] or "Two declarations share this name."
+    return out
+
+
+def _js_also(lanes: list[dict]) -> dict[str, list[str]]:
+    """For each muted lane, the other lanes whose code uses it (directly or through another lane): those play silence too."""
+    uses = {l["name"]: {o["name"] for o in lanes if o is not l and re.search(r"(?<![\w$.])" + re.escape(o["name"]) + r"(?![\w$])(?!\s*:)", l["expr"])} for l in lanes}
+    out = {}
+    for l in lanes:
+        if not l["muted"]:
+            continue
+        seen, todo = set(), [l["name"]]
+        while todo:
+            cur = todo.pop()
+            for o in lanes:
+                if o["name"] not in seen and cur in uses[o["name"]] and o["name"] != l["name"]:
+                    seen.add(o["name"])
+                    todo.append(o["name"])
+        out[l["name"]] = [o["name"] for o in lanes if o["name"] in seen]
+    return out
+
+
+def _lanes_of(engine: str, text: str) -> list[dict]:
+    return _sp_lanes(text.split("\n")) if engine == "sonicpi" else _js_lanes(text)
+
+
+def lanes_inspect(engine: str, entry: str, text: str) -> dict:
+    """{"supported", "reason", "lanes": [{name, muted, toggle, reason, also_silences}]}: the lanes the code has now; never raises."""
+    try:
+        _lane_refuse(engine)
+        lanes = _lanes_of(engine, text)
+    except Unsupported as e:
+        return {"supported": False, "reason": str(e), "lanes": []}
+    if not lanes:
+        return {"supported": False, "reason": "No named loops found in this song: " + ("a top-level `live_loop :name do` ... `end`." if engine == "sonicpi" else "a top-level `const name = pattern`."), "lanes": []}
+    also = _js_also(lanes) if engine == "strudel" else {}
+    return {"supported": True, "reason": None, "lanes": [
+        {"name": l["name"], "muted": l["muted"], "toggle": l["reason"] is None, "reason": l["reason"], "also_silences": also.get(l["name"], [])} for l in lanes]}
+
+
+def lanes_transform(engine: str, entry: str, text: str, muted) -> str:
+    """The text with exactly the lanes named in `muted` muted. Raises Unsupported (unknown lane, one that cannot be toggled, or no lane left on)."""
+    want = _lane_names(muted)
+    _lane_refuse(engine)
+    lanes = _lanes_of(engine, text)
+    by = {l["name"]: l for l in lanes}
+    unknown = [n for n in want if n not in by]
+    if unknown:
+        raise Unsupported(f"unknown lane {unknown[0]!r}: the lanes are {', '.join(by) or 'none'}")
+    if lanes and all(l["name"] in want for l in lanes):
+        raise Unsupported("Muting every lane leaves silence: leave at least one lane on.")
+    changing = [l for l in lanes if (l["name"] in want) != l["muted"]]
+    bad = next((l for l in changing if l["reason"]), None)
+    if bad:
+        raise Unsupported(f"lane {bad['name']!r} cannot be changed: {bad['reason']}")
+    cr = _nl(text)
+    if engine == "sonicpi":
+        out = text.split("\n")
+        for l in sorted(changing, key=lambda l: -l["start"]):
+            if l["muted"]:                                                       # unmute: drop the marker, strip "# " from the block
+                out[l["start"]:l["end"] + 1] = [x[2:] for x in out[l["start"] + 1:l["end"] + 1]]
+            else:
+                out[l["start"]:l["end"] + 1] = [f"# {LANE_MARK}: {l['name']}{cr}"] + ["# " + x for x in out[l["start"]:l["end"] + 1]]
+        return "\n".join(out)
+    edits = []                                                                   # (position, chars to delete, text to insert)
+    for l in changing:
+        name = l["name"]
+        if l["muted"]:
+            edits.append((l["start"], l["decl"] - l["start"], ""))
+            edits.append((l["decl"] + len("const") + len(re.match(r"const([ \t]+)", text[l["decl"]:]).group(1)) + len(name), len("__muted"), ""))
+        else:
+            edits.append((l["decl"], 0, f"// {LANE_MARK}: {name}{cr}\nconst {name} = silence;{cr}\n"))
+            edits.append((l["decl"] + len("const") + len(re.match(r"const([ \t]+)", text[l["decl"]:]).group(1)) + len(name), 0, "__muted"))
+    for pos, cut, ins in sorted(edits, key=lambda e: -e[0]):
+        text = text[:pos] + ins + text[pos + cut:]
+    return text
