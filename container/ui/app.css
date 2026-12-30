@@ -76,3 +76,4 @@ input.seek:disabled{cursor:default}
 .vis-band button[aria-pressed=true]{color:var(--pink);border-color:#63456a;background:#35233e}
 .vis-db{text-align:center}
 @media(max-width:700px){.vis-bands{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.vis-band[data-coded=true]{border-color:#9a6aa0}

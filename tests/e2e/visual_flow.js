@@ -1,5 +1,5 @@
 // Song editor visualizer + band audition browser flow (card 4455bf3b, slices S1+S2). Same way of running as editor_flow.js, against a
-// FRESH tests/e2e/fixture_server.py (its "ok-tones" song has one tone at the centre of each of the six bands: 30, 122, 354, 1000, 3464, 10000 Hz).
+// FRESH tests/e2e/fixture_server.py (S3 at the end saves new revisions of ok-tones, so restart the fixture between runs) (its "ok-tones" song has one tone at the centre of each of the six bands: 30, 122, 354, 1000, 3464, 10000 Hz).
 // Needs a browser that lets a click start audio (Playwright clicks are gestures) and a running AudioContext.
 async (page) => {
   const BASE = 'http://10.89.0.84:8771/api/apps/dj/panel/';
@@ -110,6 +110,42 @@ async (page) => {
   await page.locator('#ed-play').click(); await settle(2000);
   l = await levels();
   ok('and the band stage is a straight wire again (all six within 1 dB of the first reading)', NAMES.every((n) => Math.abs(l[n] - base[n]) <= 1), JSON.stringify(l));
+
+  // S3: band mutes written into the code and saved as a new revision (card 4455bf3b 2/3)
+  const SRC = "import soundfile as sf\nmix = [0.0] * 100\nsf.write('out.wav', mix, 44100)\n";
+  await nav('edit/ok-tones/1');
+  await page.waitForSelector('#ed-vis-save');
+  await page.waitForFunction(() => /soundfile write/.test(document.getElementById('ed-vis-code-note').textContent), null, { timeout: 10000 });
+  ok('an unsupported source disables the control and shows the reason', await page.locator('#ed-vis-save').isDisabled() && /no soundfile write/.test(await page.locator('#ed-vis-code-note').innerText()));
+  await page.locator('#ed-left textarea.src').first().fill(SRC);
+  await page.locator('#ed-save').click();
+  await page.waitForFunction(() => location.hash === '#edit/ok-tones/2', null, { timeout: 15000 });
+  await page.waitForFunction(() => /Mute bands above/.test((document.getElementById('ed-vis-code-note') || {}).textContent || ''), null, { timeout: 15000 });
+  ok('a supported source enables nothing until a band is muted', await page.locator('#ed-vis-save').isDisabled());
+  await page.getByRole('button', { name: 'Render preview' }).click();
+  await page.waitForFunction(() => document.getElementById('ed-vis-body') && !document.getElementById('ed-vis-body').hidden, null, { timeout: 60000 });
+  await page.evaluate(() => { window.__noReload = 1; });
+  await page.locator('button[data-vis="mute"][data-band="bass"]').click();
+  ok('muting a band enables the save control', await page.locator('#ed-vis-save').isEnabled());
+  const r2 = await page.evaluate(() => document.querySelector('#ed-left textarea.src').value);
+  await page.locator('#ed-vis-save').click();
+  await page.waitForFunction(() => location.hash === '#edit/ok-tones/3', null, { timeout: 20000 });
+  await page.waitForFunction(() => /dj-band-mute: bass/.test((document.querySelector('#ed-left textarea.src') || {}).value || ''), null, { timeout: 15000 });
+  const r3 = await page.evaluate(() => document.querySelector('#ed-left textarea.src').value);
+  ok('the new revision (r3) carries the marker block before the single sf.write', /# >>> dj-band-mute: bass[\s\S]*# <<< dj-band-mute\nsf\.write\(/.test(r3) && r3.length > r2.length);
+  ok('it was saved without a page reload', await page.evaluate(() => window.__noReload === 1));
+  await page.waitForFunction(() => /Changes from r2/.test(document.getElementById('ed-diff').textContent), null, { timeout: 15000 });
+  ok('"Changes from r2" shows the block', /dj-band-mute: bass/.test(await page.locator('#ed-diff').innerText()));
+  await page.waitForFunction(() => document.querySelector('.vis-band[data-band="bass"]').dataset.coded === 'true', null, { timeout: 15000 });
+  ok('inspect marks the bass band as muted in the code', (await page.locator('.vis-band[data-band="bass"]').getAttribute('data-muted')) === 'true' && await page.locator('#ed-vis-save').isDisabled());
+  const info = await page.evaluate(async () => (await (await fetch('../library/songs', { cache: 'no-store' })).json()));
+  const revs = info.songs.find((x) => x.id === 'ok-tones').revisions;
+  ok('three revisions now; r3 is uncleared, parent r2, made via the editor', revs.length === 3 && revs.some((r) => r.revision === 3 && r.parent === 2 && r.via === 'editor' && !r.cleared), JSON.stringify(revs.map((r) => [r.revision, r.parent, r.via, r.cleared])));
+  await page.getByRole('button', { name: 'Render preview' }).click();
+  await page.waitForFunction(() => document.getElementById('ed-vis-body') && !document.getElementById('ed-vis-body').hidden, null, { timeout: 60000 });
+  ok('the muted band is marked in code once r3 is rendered', (await page.locator('.vis-band[data-band="bass"]').getAttribute('data-coded')) === 'true');
+  await page.locator('button[data-vis="reset"]').click();
+  ok('Reset then enables the save control (to remove the block)', await page.locator('#ed-vis-save').isEnabled());
   await page.screenshot({ path: '/opt/aw-workspace/.tmp/playwright/visual-editor.png' });
   return out.join('\n');
   } catch (e) { try { await page.screenshot({ path: '/opt/aw-workspace/.tmp/playwright/visual-editor-fail.png' }); } catch (_) {} throw new Error(String(e.message) + '\n--- so far ---\n' + out.join('\n')); }

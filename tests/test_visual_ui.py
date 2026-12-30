@@ -39,6 +39,7 @@ def test_band_state_is_in_memory_only_and_cleared_on_leaving():
 
 def test_visualizer_is_read_only_and_leaves_the_on_air_player_alone():
     vis = JS[JS.index("var VIS ="):JS.index("function edActiveLabels")]
+    vis = vis.replace(vis[vis.index("/* ---- band mutes written into"):vis.index("function edVisualClick")], "")    # the code-mute section saves; this one never does
     assert 'method: "POST"' not in vis and "method:" not in vis                    # one GET, no write path
     assert "Player." not in vis and "RP." not in vis
     assert "/waveform" in vis

@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from dj.reverse import jobs as reverse_jobs
-from dj import reverse_api, autoclear, dj_api, djtools, drafts, drafts_api, editor, editor_api, editortools, firstboot, hls, httpapi, library, library_api, mcp_server, mirror, onair, renderjobs, sandbox, station, station_api, stationdb, ui
+from dj import reverse_api, autoclear, dj_api, djtools, drafts, drafts_api, editor, editor_api, editortools, firstboot, hls, httpapi, library, library_api, mcp_server, mirror, onair, renderjobs, sandbox, station, station_api, stationdb, ui, visual_api
 from dj import requests as djrequests
 
 DATA = firstboot.DEFAULTS["data"]
@@ -78,6 +78,7 @@ dj_api.register(ROUTER, lambda: STATE["requests"])
 editor_api.register(ROUTER, lambda: STATE["editor"])
 library_api.register(ROUTER, lambda: STATE["lib"], lambda: STATE["station"], lambda: STATE["jobs"])
 drafts_api.register(ROUTER, lambda: STATE.get("drafts"))
+visual_api.register(ROUTER)
 onair.register(ROUTER, onair.OnAir(lambda: STATE["lib"], lambda: STATE["station"], lambda: STATE["requests"]))
 reverse_api.register(ROUTER, lambda: DATA)
 ui.register(ROUTER)

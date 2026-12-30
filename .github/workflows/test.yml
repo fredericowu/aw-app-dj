@@ -20,10 +20,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0          # tests/test_visual.py compares this branch with master (the fingerprint input files are unchanged)
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install numpy==2.5.5 soundfile==0.14.0 pyloudnorm==0.2.0 pytest
+      - run: pip install numpy==2.5.5 scipy==1.18.1 soundfile==0.14.0 pyloudnorm==0.2.0 pytest
       - run: pip install -r requirements-server.txt
       # library, station.db, render cache, mirror (against local bare repos) and restore
       - run: python -m pytest tests -q
