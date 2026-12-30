@@ -93,6 +93,22 @@ async (page) => {
   await settle(1500);
   l = await levels();
   ok('the Try-it draft (440 Hz) shows in the low-mid bar through the same analyser', l['low-mid'] > -45 && l.bass < -70, JSON.stringify(l));
+  // 3a/3: the draft's own waveform and playhead while it plays, click-to-seek on the draft, back to the saved waveform when it closes
+  await page.waitForFunction(() => document.getElementById('ed-vis-wave').dataset.src === 'draft', null, { timeout: 10000 });
+  ok('the waveform shows the Try-it draft while it plays', true);
+  const hd1 = await page.evaluate(() => parseFloat(document.getElementById('ed-vis-head').style.left));
+  await settle(2000);
+  const hd2 = await page.evaluate(() => parseFloat(document.getElementById('ed-vis-head').style.left));
+  ok('the playhead follows the draft audio', hd2 > hd1, hd1 + ' -> ' + hd2);
+  const dbox = await page.locator('#ed-vis-wavebox').boundingBox();
+  await page.mouse.click(dbox.x + dbox.width * 0.5, dbox.y + dbox.height / 2);
+  await page.waitForFunction(() => { const v = parseFloat(document.getElementById('ed-vis-head').style.left); return v > 45 && v < 56; }, null, { timeout: 5000 });
+  ok('clicking the waveform seeks the draft, not the saved revision', !/^0:0[0-4] \//.test(await page.locator('#ed-try-time').innerText()), await page.locator('#ed-try-time').innerText());
+  await page.locator('#ed-try-play').click();
+  await page.locator('#ed-try').click();                // a second Try replaces the draft: the waveform goes back to the saved revision until the new one is ready
+  await page.waitForFunction(() => document.getElementById('ed-vis-wave').dataset.src === 'saved', null, { timeout: 10000 });
+  ok('closing the draft returns to the saved-revision waveform', true);
+  await page.waitForFunction(() => /Ready|plays/.test(document.getElementById('ed-try-status').textContent), null, { timeout: 40000 });
   await page.locator('#ed-try-play').click();
 
   // (c) nothing is written, (d) leaving clears the state, Library Play sample still plays after the graph exists
