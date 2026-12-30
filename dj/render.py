@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from dj import checks, engines, library, sandbox, scorecard
+from dj import checks, engines, library, peaklimit, sandbox, scorecard
 
 DEFAULT_ASSETS = Path("/opt/dj/assets")
 REQUIRED = ("id", "title", "engine", "entry", "seed")
@@ -116,7 +116,16 @@ def render(song_dir: Path, out_dir: Path, assets: Path = DEFAULT_ASSETS, tool_di
             pcm = checks.to_pcm16(x * 10 ** (gain_db / 20))
             stats = checks.analyse(pcm, sr)
             stats["gain_db_applied"] = round(gain_db, 3)
-            if checks.peak_overshoot_db(stats["peak_dbfs"]) > 0:
+            if checks.peak_overshoot_db(stats["peak_dbfs"]) > 0 and peaklimit.carries_band_mute((staged / song["entry"]).read_text(errors="replace")):
+                # a band-mute revision: limit the peaks the mute left standing and normalise again, instead of the cut that would
+                # leave the loudness out of tolerance (dj/peaklimit.py). gain_db_applied is the gain before limiting.
+                first_peak = round(checks.to_db(float(np.max(np.abs(x))) * 10 ** (gain_db / 20)), 3)
+                y, gain_db, info = peaklimit.normalise_limited(x, sr, gain_db)
+                pcm = checks.to_pcm16(y)
+                stats = checks.analyse(pcm, sr)
+                stats["gain_db_applied"] = round(gain_db, 3)
+                report["peak_limiter"] = {**info, "first_peak_dbfs": first_peak}
+            elif checks.peak_overshoot_db(stats["peak_dbfs"]) > 0:
                 # One measured retry: scale down by the overshoot (plus a small margin) and judge again with the
                 # same, unchanged checks. The overshoot is measured on the float signal, because the 16-bit
                 # conversion saturates at full scale and would hide how far over the peak really was.

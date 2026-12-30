@@ -1593,10 +1593,10 @@
       visPaintStates();
     }, function () { if (VIS.key === k) { VIS.code = { supported: false, reason: "Connection lost while checking the code." }; visCodePaint(); } });
   }
-  function visSaveCode() {
+  function visSaveCode(clear) {
     var d = E.d, ta = visEntryArea(); if (!d || !ta || !VIS.code || !VIS.code.supported) return;
     var btn = $("ed-vis-save"); btn.disabled = true; edMsg("", "Writing the band mutes into the code…");
-    api("visual/transform", { method: "POST", body: { engine: d.song.engine, entry: d.song.entry, text: ta.value, bands: visMutedList() } }).then(function (r) {
+    api("visual/transform", { method: "POST", body: { engine: d.song.engine, entry: d.song.entry, text: ta.value, bands: clear === true ? [] : visMutedList() } }).then(function (r) {
       if (!r.ok || !r.data || typeof r.data.text !== "string") { edMsg("bad", "Band mutes not written: " + errText(r)); visCodePaint(); return; }
       ta.value = r.data.text; edStoreDraft(); edSave();
     }, function () { edMsg("bad", "Connection lost: nothing was changed."); visCodePaint(); });
@@ -1604,6 +1604,7 @@
   function edVisualClick(b) {
     var name = b.dataset.band, what = b.dataset.vis;
     if (what === "save-code") return visSaveCode();
+    if (what === "reset-code") return visSaveCode(true);
     if (what === "reset") visReset();
     else if (what === "mute") { if (VIS.muted[name]) delete VIS.muted[name]; else VIS.muted[name] = true; visWire(); }
     else if (what === "solo") { if (VIS.solo[name]) delete VIS.solo[name]; else VIS.solo[name] = true; visWire(); }
@@ -1685,7 +1686,7 @@
   function edRenderRight() {
     var d = E.d; if (!d) return;
     var sm = d.summary, rs = renderOf(sm), row = songRow(E.sid), jb = S.jobs[jobKey(E.sid, E.rev)];
-    var key = JSON.stringify([E.sid, E.rev, rs, d.preview_available, d.older_render, d.scorecard, d.feedback, row && row.revisions, row && row.current_revision, jb && jb.state]);
+    var key = JSON.stringify([E.sid, E.rev, rs, d.preview_available, d.older_render, d.scorecard, d.feedback, row && row.revisions, row && row.current_revision, jb && jb.state, VIS.code && VIS.code.supported, VIS.coded.join(",")]);
     if (key === E.key) { edUpdatePlay(); return; }
     E.key = key;
     var box = clear($("ed-render")), canPlay = d.preview_available || d.older_render;
@@ -1698,6 +1699,12 @@
     }
     ctl.appendChild(renderControl(E.sid, E.rev, rs));
     box.appendChild(ctl);
+    if (rs.state === "failed" && d.parent) {         // a revision that cannot render must never be a dead end: back to the parent, or the band mutes out of the code
+      var rec = h("div", { class: "row", id: "ed-recover" }, h("span", { class: "muted small", text: "This revision did not render, so it cannot be played or cleared." }),
+        h("button", { type: "button", "data-ed": "open", "data-value": String(d.parent), id: "ed-recover-back", text: "Back to r" + d.parent }));
+      if (VIS.code && VIS.code.supported && VIS.coded.length) rec.appendChild(h("button", { type: "button", id: "ed-recover-reset", "data-vis": "reset-code", text: "Take the band mutes out (new revision)" }));
+      box.appendChild(rec);
+    }
     if (canPlay) { box.appendChild(h("div", { class: "player seekrow" }, seekInput("ed-seek", "Seek the revision being played"))); edUpdatePlay(); }
     if (d.older_render && !d.preview_available) box.appendChild(h("p", { class: "muted small", text: "This render is from an earlier toolchain: you can listen, but it needs a fresh render before it can be cleared." }));
     $("ed-score").innerHTML = scorecardHtml(d.scorecard, sm);
