@@ -157,3 +157,11 @@ def test_routes_need_a_person_and_answer_422_with_the_reason():
     assert _post(r, "/visual/lanes/transform", {**body, "muted": ["zzz"]}, "7")[0] == 422
     st, out = _post(r, "/visual/lanes/inspect", {**body, "engine": "python"}, "7")
     assert st == 200 and out["supported"] is False
+
+
+@pytest.mark.parametrize("fn", ['(n) => note(n).s("sawtooth")', 'n => note(n)', 'async (a, b) => note(a)', 'function (n) { return note(n) }'])
+def test_a_function_valued_const_is_not_a_lane(fn):
+    src = f'const lead = {fn};\nconst kick = s("bd");\nconst pad = s("pad");\n$: lead("c3")\n'
+    assert [l["name"] for l in visual.lanes_inspect("strudel", "s.js", src)["lanes"]] == ["kick", "pad"]
+    with pytest.raises(visual.Unsupported, match="unknown lane"):
+        visual.lanes_transform("strudel", "s.js", src, ["lead"])

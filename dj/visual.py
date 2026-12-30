@@ -386,6 +386,7 @@ _SP_MUTED_HEAD = re.compile(r"^# live_loop\s+:(\w+)")
 _SP_MARKER = re.compile(r"^# " + LANE_MARK + r": (\w+)\s*$")
 _JS_MARKER = re.compile(r"^// " + LANE_MARK + r": ([A-Za-z_$][\w$]*)\s*$")
 _JS_DECL = re.compile(r"const[ \t]+([A-Za-z_$][\w$]*)([ \t]*=)")
+_JS_FUNC = re.compile(r"^\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[\w$]+\s*=>)")     # a helper function is not a pattern: silence would not be callable
 _JS_LITERAL = re.compile(r"^\s*(?:-?[\d.]+|\w+\.\.\.)?\s*;?\s*$")
 
 
@@ -519,7 +520,7 @@ def _js_lanes(text: str) -> list[dict]:
     out = []
     for s, e in _js_statements(blank):
         m = _JS_DECL.match(blank, s)
-        if not m or (s and blank[s - 1] != "\n") or _JS_LITERAL.match(blank[m.end():e + 1]):
+        if not m or (s and blank[s - 1] != "\n") or _JS_LITERAL.match(blank[m.end():e + 1]) or _JS_FUNC.match(blank[m.end():e]):
             continue
         name = m.group(1)
         expr = blank[m.end():e]
