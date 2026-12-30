@@ -1,4 +1,4 @@
-"""Browser contract of the song editor's band mutes (card 4455bf3b S3). Both routes are pure text transforms (dj.visual): no library,
+"""Browser contract of the song editor's band mutes (card 4455bf3b S3). The routes are pure text transforms (dj.visual): no library,
 no job, no disk. Signed-in person only; saving the result is the ordinary POST /library/songs/<id>/revisions."""
 from __future__ import annotations
 
@@ -41,5 +41,23 @@ def register(router) -> None:
             return req.send_json(422, {"error": str(e)})
         req.send_json(200, {"text": out, **visual.inspect(engine, entry, out)}, {"Cache-Control": "no-store"})
 
+    def lanes_inspect(req):
+        p = parse(req)
+        if p:
+            req.send_json(200, visual.lanes_inspect(p[0], p[1], p[2]), {"Cache-Control": "no-store"})
+
+    def lanes_transform(req):
+        p = parse(req)
+        if not p:
+            return
+        engine, entry, text, body = p
+        try:
+            out = visual.lanes_transform(engine, entry, text, body.get("muted"))
+        except visual.Unsupported as e:
+            return req.send_json(422, {"error": str(e)})
+        req.send_json(200, {"text": out, **visual.lanes_inspect(engine, entry, out)}, {"Cache-Control": "no-store"})
+
     router.add("POST", "/visual/inspect", inspect)
+    router.add("POST", "/visual/lanes/inspect", lanes_inspect)
+    router.add("POST", "/visual/lanes/transform", lanes_transform)
     router.add("POST", "/visual/transform", transform)

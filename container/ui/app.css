@@ -77,3 +77,6 @@ input.seek:disabled{cursor:default}
 .vis-db{text-align:center}
 @media(max-width:700px){.vis-bands{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .vis-band[data-coded=true]{border-color:#9a6aa0}
+.lane{gap:6px;align-items:center;padding:4px 0}
+.lane.off strong{text-decoration:line-through;opacity:.6}
+.lane button[aria-pressed="true"]{background:#eda4e1;color:#15101c}

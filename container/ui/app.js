@@ -1379,6 +1379,73 @@
   var VIS_Q = [0.5098, 0.6013, 0.9, 2.5629];       // the four sections of an 8th-order Butterworth filter: 48 dB/octave per edge
   var VIS_BARS = 8, VIS_FLOOR = -90;
   var VIS_FALL = 60;        // dB per second a bar or level may fall
+  /* ---- loop lanes (card 4455bf3b S4): one lane per live_loop (Sonic Pi) or const pattern (Strudel). The server only rewrites text; the result
+     goes into the entry textarea (the code is the state) and is previewed with Try it and saved with edSave(), the one save path. ---- */
+  var LN = { key: "", info: null, first: "", seq: 0 };
+  function lnArea() { return E.d && E.d.song ? document.querySelector('#ed-left textarea.src[data-file="' + String(E.d.song.entry).replace(/"/g, '\\"') + '"]') : null; }
+  function lnMuted() { return LN.info && LN.info.supported ? LN.info.lanes.filter(function (l) { return l.muted; }).map(function (l) { return l.name; }) : []; }
+  function lnPaint() {
+    var box = $("ed-lanes-list"), note = $("ed-lanes-note"), pv = $("ed-lanes-preview"), sv = $("ed-lanes-save"); if (!box) return;
+    clear(box);
+    var i = LN.info;
+    if (!i) { note.textContent = "Checking this song's loops…"; pv.disabled = sv.disabled = true; return; }
+    if (!i.supported) { note.textContent = i.reason; pv.disabled = sv.disabled = true; return; }
+    var on = i.lanes.filter(function (l) { return !l.muted; });
+    i.lanes.forEach(function (l) {
+      var soloed = on.length === 1 && i.lanes.length > 1 && !l.muted;
+      var also = l.also_silences && l.also_silences.length ? " Also silences: " + l.also_silences.join(", ") + "." : "";
+      var mute = h("button", { type: "button", "data-lane": "mute", "data-name": l.name, "aria-pressed": String(l.muted), "aria-label": "Mute " + l.name, text: "Mute" });
+      var solo = h("button", { type: "button", "data-lane": "solo", "data-name": l.name, "aria-pressed": String(soloed), "aria-label": "Solo " + l.name, text: "Solo" });
+      if (!l.toggle) { mute.disabled = solo.disabled = true; }
+      box.appendChild(h("div", { class: "lane row" + (l.muted ? " off" : ""), "data-lane-name": l.name, "data-muted": String(l.muted) },
+        h("strong", { text: l.name }), mute, solo, h("span", { class: "muted small", text: (l.reason || "") + also })));
+    });
+    note.textContent = lnMuted().length ? "Muted in the code now: " + lnMuted().join(", ") + ". Preview it, then save." : "Mute or solo a loop to write it into the code.";
+    pv.disabled = false; sv.disabled = lnMuted().join(",") === LN.first;
+  }
+  function lnInspect(first) {
+    var d = E.d, ta = lnArea(), k = LN.key, n = ++LN.seq; if (!d || !ta) return;
+    api("visual/lanes/inspect", { method: "POST", body: { engine: d.song.engine, entry: d.song.entry, text: ta.value } }).then(function (r) {
+      if (!E.open || LN.key !== k || n !== LN.seq) return;
+      LN.info = r.ok && r.data ? r.data : { supported: false, reason: "Could not check this song's loops (" + r.status + ")." };
+      if (first) LN.first = lnMuted().join(",");
+      lnPaint();
+    }, function () { if (LN.key === k) { LN.info = { supported: false, reason: "Connection lost while checking the loops." }; lnPaint(); } });
+  }
+  function lnApply(muted) {
+    var d = E.d, ta = lnArea(); if (!d || !ta) return;
+    edMsg("", "Writing the loop mutes into the code…");
+    api("visual/lanes/transform", { method: "POST", body: { engine: d.song.engine, entry: d.song.entry, text: ta.value, muted: muted } }).then(function (r) {
+      if (!r.ok || !r.data || typeof r.data.text !== "string") { edMsg("bad", "Not changed: " + errText(r)); return; }
+      ta.value = r.data.text; edStoreDraft(); LN.seq++; LN.info = { supported: r.data.supported, reason: r.data.reason, lanes: r.data.lanes }; edMsg("", ""); lnPaint();
+    }, function () { edMsg("bad", "Connection lost: nothing was changed."); });
+  }
+  function lnClick(b) {
+    if (b.dataset.lane === "preview") return edTry();
+    if (b.dataset.lane === "save") return edSave();
+    var name = b.dataset.name, i = LN.info; if (!i || !i.supported) return;
+    var muted = lnMuted();
+    if (b.dataset.lane === "mute") muted = muted.indexOf(name) >= 0 ? muted.filter(function (n) { return n !== name; }) : muted.concat(name);
+    else {
+      var others = i.lanes.map(function (l) { return l.name; }).filter(function (n) { return n !== name; });
+      var soloed = others.length && others.every(function (n) { return muted.indexOf(n) >= 0; }) && muted.indexOf(name) < 0;
+      muted = soloed ? [] : others;                                  // solo = every other lane muted; solo again = back to nothing muted
+    }
+    lnApply(muted);
+  }
+  function lnSync() {
+    var d = E.d, host = $("ed-visual"), k = E.sid + "/" + E.rev; if (!d || !host) return;
+    if (!$("ed-lanes") || LN.key !== k) {
+      LN.key = k; LN.info = null; LN.seq++;
+      var old = $("ed-lanes"); if (old) old.remove();
+      host.appendChild(h("div", { id: "ed-lanes" }, h("h2", { text: "Loops" }), h("div", { id: "ed-lanes-list" }),
+        h("div", { class: "row zone" }, h("button", { id: "ed-lanes-preview", type: "button", "data-lane": "preview", text: "Preview unsaved code", disabled: "" }),
+          h("button", { id: "ed-lanes-save", type: "button", "data-lane": "save", class: "primary", text: "Save loop mutes as new revision", disabled: "" }),
+          h("span", { id: "ed-lanes-note", class: "muted small", role: "status" }))));
+      lnPaint(); lnInspect(true);
+    }
+  }
+  document.addEventListener("focusout", function (e) { if (E.open && LN.info && e.target.matches && e.target.matches("#ed-left textarea.src")) lnInspect(false); });
   var VIS = { t: null, prev: {}, ctx: null, pre: null, an: null, buf: null, nodes: [], muted: {}, solo: {}, key: "", tok: null, wave: null, draft: null, raf: 0, cols: [], bad: false, coded: [], code: null };
   function visEnsure() {
     if (VIS.bad) return false;
@@ -1691,7 +1758,7 @@
       if (!r.ok) { if (!E.built) { clear($("ed-left")).appendChild(h("p", { class: "bad", text: "Could not load r" + rev + " of " + sid + " (" + r.status + ")." })); } return; }
       E.d = r.data; pvSync(sid, rev, r.data.render_token);
       if (!E.built) edBuild();
-      edRenderRight(); edVisualSync();
+      edRenderRight(); edVisualSync(); lnSync();
       if (E.diffFor !== sid + "/" + rev) { E.diffFor = sid + "/" + rev; edLoadDiff(); }
     }, function () {});
   }
@@ -1718,6 +1785,7 @@
   $("view-edit").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b || b.disabled) return;
     if (b.dataset.vis) return edVisualClick(b);
+    if (b.dataset.lane) return lnClick(b);
     if (b.id === "ed-save") return edSave();
     if (b.id === "ed-try") return edTry();
     if (b.id === "ed-try-play") return edTryPlay();
