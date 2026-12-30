@@ -1297,6 +1297,7 @@
   function edTryReset() {
     TRY.seq++; clearInterval(TRY.timer); TRY.timer = null; TRY.id = null; TRY.dur = 0;
     TRY.audio.pause(); TRY.audio.removeAttribute("src"); try { TRY.audio.load(); } catch (e) {}
+    if (VIS.draft) { VIS.draft = null; visDrawWave(); visPlayhead(); }        // the draft closed or expired: back to the saved revision's waveform
   }
   function edTryUpdate() {
     var b = $("ed-try-play"); if (!b) return;
@@ -1340,6 +1341,10 @@
             TRY.id = did; TRY.dur = d.duration_s || 0;
             TRY.audio.src = API + "drafts/" + encodeURIComponent(did) + "/audio";
             edTryShowPlayer(true); edTryUpdate(); edTryPlay();
+            api("drafts/" + encodeURIComponent(did) + "/waveform").then(function (w) {
+              if (seq !== TRY.seq || !w.ok || !w.data) return;
+              VIS.draft = { id: did, wave: w.data }; visDrawWave(); visPlayhead();
+            }, function () {});
           }
         }, function () {});
       };
@@ -1374,7 +1379,7 @@
   var VIS_Q = [0.5098, 0.6013, 0.9, 2.5629];       // the four sections of an 8th-order Butterworth filter: 48 dB/octave per edge
   var VIS_BARS = 8, VIS_FLOOR = -90;
   var VIS_FALL = 60;        // dB per second a bar or level may fall
-  var VIS = { t: null, prev: {}, ctx: null, pre: null, an: null, buf: null, nodes: [], muted: {}, solo: {}, key: "", tok: null, wave: null, raf: 0, cols: [], bad: false, coded: [], code: null };
+  var VIS = { t: null, prev: {}, ctx: null, pre: null, an: null, buf: null, nodes: [], muted: {}, solo: {}, key: "", tok: null, wave: null, draft: null, raf: 0, cols: [], bad: false, coded: [], code: null };
   function visEnsure() {
     if (VIS.bad) return false;
     if (!VIS.ctx) {
@@ -1439,15 +1444,16 @@
     if (VIS.ctx) visWire();
   }
   function visDur() {
-    var d = PV.audio.duration;
+    var d = VIS.draft ? TRY.audio.duration : PV.audio.duration;
+    if (VIS.draft) return isFinite(d) && d > 0 ? d : TRY.dur || VIS.draft.wave.duration_s || 0;
     return PV.key === edPlayKey() && isFinite(d) && d > 0 ? d : (VIS.wave && VIS.wave.duration_s) || (E.d && renderOf(E.d.summary).checks || {}).duration_s || 0;
   }
   function visPlayhead() {
     var ph = $("ed-vis-head"); if (!ph) return;
-    var dur = visDur(), pos = PV.key === edPlayKey() ? PV.audio.currentTime : 0;
+    var dur = visDur(), pos = VIS.draft ? TRY.audio.currentTime : PV.key === edPlayKey() ? PV.audio.currentTime : 0;
     ph.style.left = (dur ? Math.max(0, Math.min(1, pos / dur)) * 100 : 0) + "%";
   }
-  ["timeupdate", "play", "pause", "ended", "loadedmetadata", "durationchange", "seeked"].forEach(function (ev) { PV.audio.addEventListener(ev, visPlayhead); });
+  ["timeupdate", "play", "pause", "ended", "loadedmetadata", "durationchange", "seeked"].forEach(function (ev) { PV.audio.addEventListener(ev, visPlayhead); TRY.audio.addEventListener(ev, visPlayhead); });
   function visPlaying() { return !PV.audio.paused || !TRY.audio.paused; }
   /* one animation frame: the loudest bin of each band is its level, the bars show eight slices of it. The loop runs only while audio plays,
      so pausing freezes the bars where they were. */
@@ -1537,7 +1543,8 @@
     visPaintStates(); visResume();
   }
   function visDrawWave() {
-    var cv = $("ed-vis-wave"), w = VIS.wave; if (!cv || !w) return;
+    var cv = $("ed-vis-wave"), w = VIS.draft ? VIS.draft.wave : VIS.wave; if (!cv || !w) return;
+    cv.dataset.src = VIS.draft ? "draft" : "saved";
     var g = cv.getContext("2d"), n = w.buckets, mid = cv.height / 2;
     g.clearRect(0, 0, cv.width, cv.height); g.fillStyle = "#b878b6";
     for (var i = 0; i < n; i++) {
@@ -1558,8 +1565,10 @@
         h("canvas", { id: "ed-vis-wave", width: "1000", height: "80", "aria-hidden": "true" }), h("div", { id: "ed-vis-head", class: "vis-head" }));
       wv.addEventListener("click", function (e) {
         var r = wv.getBoundingClientRect(), dur = visDur(); if (!r.width || !dur) return;
+        var at = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * dur;
+        if (VIS.draft) { seekAudio(TRY.audio, at); edTryUpdate(); visPlayhead(); return; }
         pvLoad(E.sid, E.rev, E.d && E.d.render_token);
-        seekAudio(PV.audio, Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * dur); edUpdatePlay(); visPlayhead();
+        seekAudio(PV.audio, at); edUpdatePlay(); visPlayhead();
       });
       body.appendChild(wv);
       var grid = h("div", { class: "vis-bands" });

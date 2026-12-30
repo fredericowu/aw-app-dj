@@ -115,6 +115,15 @@ class Drafts:
                 return None
             return self.root / did / "draft.preview.m4a"
 
+    def wav_path(self, did: str) -> Path | None:
+        """The ready draft's WAV (what the waveform route reads), or None for an unknown, expired or unfinished draft."""
+        with self._lock:
+            self._sweep()
+            item = self._items.get(did)
+            if item is None or item["state"] != "ready":
+                return None
+            return self.root / did / "draft.wav"
+
     # -- internals ------------------------------------------------------------
     @staticmethod
     def _view(did: str, item: dict) -> dict:

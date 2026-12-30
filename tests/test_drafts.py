@@ -244,3 +244,22 @@ def test_routes(server, env):
     lib.create_tool_song({"id": "ts", "title": "TS", "seed": 3}, {"id": "t1", "revision": 1}, [], {"k": 1}, AUTHOR, PROV)
     code, raw, _ = call(base + "/drafts", "POST", {"song_id": "ts", "parent": 1}, who())
     assert code == 400 and json.loads(raw)["error"] == "Try is not available for tool songs yet: Save and Render"
+
+
+def test_draft_waveform_route(server, env):
+    """GET /drafts/<id>/waveform: the library's ~1000-bucket min/max format, its own ETag, 404 when unknown/expired/unfinished, read-only."""
+    base, (lib, jobs, dr, eng, clock) = server, env
+    assert call(base + "/drafts/x/waveform", headers=who("workspace-api-key"))[0] == 403
+    assert call(base + "/drafts/0000000000000000/waveform", headers=who())[0] == 404
+    did = submit(dr, "440")["draft_id"]
+    wait_state(dr, did)
+    before = snapshot(lib)
+    code, raw, h = call(base + f"/drafts/{did}/waveform", headers=who())
+    w = json.loads(raw)
+    assert code == 200 and w["buckets"] == 1000 and len(w["min"]) == len(w["max"]) == 1000 and w["duration_s"] > 60 and w["sample_rate"] == SR
+    assert max(w["max"]) > 0.1 and min(w["min"]) < -0.1 and h["Cache-Control"] == "private, no-cache"
+    assert call(base + f"/drafts/{did}/waveform", headers={**who(), "If-None-Match": h["ETag"]})[0] == 304
+    assert call(base + f"/drafts/{did}/waveform/x", headers=who())[0] == 404
+    assert snapshot(lib) == before                                    # nothing written, the library untouched
+    clock.t += 10_000                                                 # expired: swept
+    assert call(base + f"/drafts/{did}/waveform", headers=who())[0] == 404

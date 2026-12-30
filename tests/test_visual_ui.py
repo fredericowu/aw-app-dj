@@ -43,3 +43,10 @@ def test_visualizer_is_read_only_and_leaves_the_on_air_player_alone():
     assert 'method: "POST"' not in vis and "method:" not in vis                    # one GET, no write path
     assert "Player." not in vis and "RP." not in vis
     assert "/waveform" in vis
+
+
+def test_draft_waveform_replaces_the_saved_one_while_a_try_is_open():
+    vis = JS[JS.index("var VIS ="):JS.index("function edActiveLabels")]
+    assert "drafts/" in JS[JS.index("function edTry()"):JS.index("function edShowFile")] and '"/waveform"' in JS[JS.index("function edTry()"):JS.index("function edShowFile")]
+    assert "VIS.draft ? VIS.draft.wave : VIS.wave" in vis and "seekAudio(TRY.audio, at)" in vis
+    assert re.search(r"function edTryReset\(\) \{.*?VIS\.draft = null; visDrawWave\(\)", JS, re.S)       # closing/expiring goes back to the saved waveform
