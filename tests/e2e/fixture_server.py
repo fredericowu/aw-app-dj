@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 os.environ.setdefault("DJ_AUTORENDER", "false")
 os.environ.setdefault("DJ_SANDBOX", "off")
 
-from dj import drafts, drafts_api, editor, editor_api, engines, httpapi, library, library_api, renderjobs, rendercache, stationdb, ui   # noqa: E402
+from dj import drafts, drafts_api, editor, editor_api, engines, httpapi, library, library_api, renderjobs, rendercache, stationdb, ui, visual_api   # noqa: E402
 from dj.djtools import Caller   # noqa: E402
 from dj.editortools import EditorTools   # noqa: E402
 
@@ -147,6 +147,7 @@ def build(data: Path):
     engines.ENGINES["python"] = engine_fn                      # Try it renders through the engine table, not render_fn
     dr = drafts.Drafts(lib, data, jobs, IMAGE_ID, assets=None)
     drafts_api.register(router, lambda: dr)
+    visual_api.register(router)
     ui.register(router)
     return router
 

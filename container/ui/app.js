@@ -1374,7 +1374,7 @@
   var VIS_Q = [0.5098, 0.6013, 0.9, 2.5629];       // the four sections of an 8th-order Butterworth filter: 48 dB/octave per edge
   var VIS_BARS = 8, VIS_FLOOR = -90;
   var VIS_FALL = 60;        // dB per second a bar or level may fall
-  var VIS = { t: null, prev: {}, ctx: null, pre: null, an: null, buf: null, nodes: [], muted: {}, solo: {}, key: "", tok: null, wave: null, raf: 0, cols: [], bad: false };
+  var VIS = { t: null, prev: {}, ctx: null, pre: null, an: null, buf: null, nodes: [], muted: {}, solo: {}, key: "", tok: null, wave: null, raf: 0, cols: [], bad: false, coded: [], code: null };
   function visEnsure() {
     if (VIS.bad) return false;
     if (!VIS.ctx) {
@@ -1491,10 +1491,46 @@
       c.el.classList.toggle("off", off); c.el.dataset.muted = String(!!VIS.muted[b[0]]); c.el.dataset.solo = String(!!VIS.solo[b[0]]);
       c.mute.setAttribute("aria-pressed", String(!!VIS.muted[b[0]])); c.soloBtn.setAttribute("aria-pressed", String(!!VIS.solo[b[0]]));
     });
+    visCodePaint();
     var r = $("ed-vis-reset"); if (r) r.disabled = !Object.keys(VIS.muted).some(function (k) { return VIS.muted[k]; }) && !Object.keys(VIS.solo).some(function (k) { return VIS.solo[k]; });
+  }
+  /* ---- band mutes written into the song's code (card 4455bf3b S3): the server only transforms text; the result goes into the entry
+     textarea and is saved by edSave(), the one save path. VIS.coded is what the code says now, VIS.muted what the buttons say. ---- */
+  function visEntryArea() { return E.d && E.d.song ? document.querySelector('#ed-left textarea.src[data-file="' + String(E.d.song.entry).replace(/"/g, '\\"') + '"]') : null; }
+  function visMutedList() { return BANDS.map(function (b) { return b[0]; }).filter(function (n) { return VIS.muted[n]; }); }
+  function visCodePaint() {
+    var btn = $("ed-vis-save"), note = $("ed-vis-code-note"); if (!btn || !note) return;
+    var c = VIS.code, now = visMutedList().join(","), was = VIS.coded.join(",");
+    btn.disabled = !(c && c.supported) || now === was;
+    note.textContent = !c ? "Checking whether this song's code can take a band mute…" : !c.supported ? c.reason
+      : VIS.coded.length ? "In the code now: " + VIS.coded.join(", ") + ". Change the muted bands, then save." : "Mute bands above, then write them into the code.";
+    BANDS.forEach(function (b, i) { if (VIS.cols[i]) VIS.cols[i].el.dataset.coded = String(VIS.coded.indexOf(b[0]) >= 0); });
+  }
+  function visInspect() {
+    var d = E.d, ta = visEntryArea(), k = VIS.key; if (!d) return;
+    VIS.code = null; visCodePaint();
+    var body = { engine: d.song.engine, entry: d.song.entry, text: ta ? ta.value : "" };
+    api("visual/inspect", { method: "POST", body: body }).then(function (r) {
+      if (!E.open || VIS.key !== k) return;
+      VIS.code = r.ok && r.data ? r.data : { supported: false, reason: "Could not check this song's code (" + r.status + ")." };
+      if (!ta && VIS.code.supported) VIS.code = { supported: false, reason: "This revision has no editable entry file." };
+      VIS.coded = VIS.code.supported ? VIS.code.muted || [] : [];
+      VIS.muted = {}; VIS.coded.forEach(function (n) { VIS.muted[n] = true; });
+      if (VIS.ctx) visWire();
+      visPaintStates();
+    }, function () { if (VIS.key === k) { VIS.code = { supported: false, reason: "Connection lost while checking the code." }; visCodePaint(); } });
+  }
+  function visSaveCode() {
+    var d = E.d, ta = visEntryArea(); if (!d || !ta || !VIS.code || !VIS.code.supported) return;
+    var btn = $("ed-vis-save"); btn.disabled = true; edMsg("", "Writing the band mutes into the code…");
+    api("visual/transform", { method: "POST", body: { engine: d.song.engine, entry: d.song.entry, text: ta.value, bands: visMutedList() } }).then(function (r) {
+      if (!r.ok || !r.data || typeof r.data.text !== "string") { edMsg("bad", "Band mutes not written: " + errText(r)); visCodePaint(); return; }
+      ta.value = r.data.text; edStoreDraft(); edSave();
+    }, function () { edMsg("bad", "Connection lost: nothing was changed."); visCodePaint(); });
   }
   function edVisualClick(b) {
     var name = b.dataset.band, what = b.dataset.vis;
+    if (what === "save-code") return visSaveCode();
     if (what === "reset") visReset();
     else if (what === "mute") { if (VIS.muted[name]) delete VIS.muted[name]; else VIS.muted[name] = true; visWire(); }
     else if (what === "solo") { if (VIS.solo[name]) delete VIS.solo[name]; else VIS.solo[name] = true; visWire(); }
@@ -1539,9 +1575,12 @@
       });
       body.appendChild(grid);
       body.appendChild(h("div", { class: "row" }, h("button", { id: "ed-vis-reset", type: "button", "data-vis": "reset", class: "quiet", text: "Reset", disabled: "" }),
-        h("span", { id: "ed-vis-note", class: "muted small", text: "Preview only: listening to a band mute changes nothing that is saved." })));
+        h("span", { id: "ed-vis-note", class: "muted small", text: "Listening to a band mute is an approximate browser audition: it changes nothing that is saved." })));
+      body.appendChild(h("div", { class: "row zone" }, h("button", { id: "ed-vis-save", type: "button", "data-vis": "save-code", class: "primary", disabled: "", text: "Save band mutes as new revision" }),
+        h("span", { id: "ed-vis-code-note", class: "muted small", role: "status" })));
       host.appendChild(body);
       visPaintStates();
+      visInspect();
     }
     var has = !!(d.preview_available || d.older_render), tok = has ? (d.render_token || "older") : null;
     $("ed-vis-hint").hidden = has; $("ed-vis-body").hidden = !has;
