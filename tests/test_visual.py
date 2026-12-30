@@ -257,3 +257,14 @@ def test_no_second_save_route():
     ui = (ROOT / "container" / "ui" / "app.js").read_text()
     save = ui[ui.index("function visSaveCode"):ui.index("function edVisualClick")]
     assert "edSave();" in save and "revisions" not in save                                                # the existing save, nothing of its own
+
+
+def test_sonicpi_a_loop_without_the_mute_means_not_muted_and_the_next_transform_fixes_it():
+    muted = visual.transform("sonicpi", "song.rb", SP, ["bass"])
+    lines = muted.split("\n")
+    i = lines.index("live_loop :b, sync: :a do |i|")
+    j = next(k for k, l in enumerate(lines) if k > i and "dj-band-mute-end" in l)
+    partial = "\n".join([l for k, l in enumerate(lines) if k != i + 1 and k != j])        # loop :b loses its mute lines
+    assert visual.inspect("sonicpi", "song.rb", partial)["muted"] == []
+    fixed = visual.transform("sonicpi", "song.rb", partial, ["bass"])
+    assert visual.inspect("sonicpi", "song.rb", fixed)["muted"] == ["bass"] and fixed.count("dj-band-mute:") == 2

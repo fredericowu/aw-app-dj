@@ -314,7 +314,9 @@ def _analyse(engine: str, text: str):
     if engine == "sonicpi":
         base, sets = _sp_strip(lines)
         loops = _sp_loops(base)
-        muted = sorted(set.intersection(*map(set, sets)) if sets else set(), key=bandmod.BAND_NAMES.index)
+        # a band counts as muted only when EVERY live_loop carries it: a loop added or pasted in later without the mute makes the code
+        # state 'partly muted', which the editor reports as nothing muted so the next save writes the block into all loops
+        muted = [] if len(sets) != len(loops) else sorted(set.intersection(*map(set, sets)), key=bandmod.BAND_NAMES.index)
         return base, muted, loops
     cc = ";" if engine == "csound" else "#"
     base, muted = _strip_block(lines, cc)
