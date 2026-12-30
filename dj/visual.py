@@ -27,10 +27,12 @@ REASONS = {
     "strudel": "A Strudel song renders through a web-audio graph that has no single final output the editor can filter.",
     "tool": "A tool song's sound comes from a stored music tool, not from text in this revision.",
 }
-CSOUND_POLES = 8                      # clfilt poles per edge of a band that stays
+CSOUND_POLES = 24                     # clfilt poles per edge of a band that stays
+CSOUND_PAD = 1.08                     # the corner of a band that stays moves this factor into the muted band (1 = on the band edge)
 PY_ORDER = 8                          # per-direction order; sosfiltfilt runs it forwards and backwards
-SONICPI_DB = -40                      # band_eq notch depth at its centre (rq 0.6, so about 0.6 of an octave wide)
-SONICPI_EQ_OCTAVES = 0.25             # one notch per started quarter octave of a muted middle band: each notch is only about +-0.15 octave wide
+SONICPI_DB = -40                      # band_eq notch depth at its centre
+SONICPI_RES = 0.7                     # band_eq rq of each notch: 0.6 cuts the neighbouring band a lot, 1.0 and above is unstable in the pinned Sonic Pi
+SONICPI_EQ_OCTAVES = 0.2             # one notch per started 0.2 octave of a muted middle band
 SONICPI_PASS_STAGES = 2               # fx hpf / lpf are 2nd order (12 dB/oct): two in a row to put a tone an octave away 18 dB down
 SONICPI_ENABLED = True
 
@@ -204,6 +206,10 @@ def _passbands(names: list[str]) -> list[tuple[int, int | None]]:
     return out
 
 
+def _fc(hz: float):
+    return int(hz) if float(hz).is_integer() else round(hz, 1)
+
+
 def _cs_block(names: list[str], ind: str, left: str, right: str) -> list[str]:
     """What stays is summed from steep band-passes (clfilt: Butterworth, CSOUND_POLES poles, so the neighbouring bands keep their
     level); a cascade of the 2-pole butterbr / butterhp / butterlp droops in the pass bands by several dB."""
@@ -213,10 +219,10 @@ def _cs_block(names: list[str], ind: str, left: str, right: str) -> list[str]:
         for t, (lo, hi) in zip(tmp, keep):
             src = v
             if lo:
-                out.append(f"{t} clfilt {src}, {lo}, 1, {CSOUND_POLES}")
+                out.append(f"{t} clfilt {src}, {_fc(lo * CSOUND_PAD)}, 1, {CSOUND_POLES}")
                 src = t
             if hi is not None:
-                out.append(f"{t} clfilt {src}, {hi}, 0, {CSOUND_POLES}")
+                out.append(f"{t} clfilt {src}, {_fc(hi / CSOUND_PAD)}, 0, {CSOUND_POLES}")
         out.append(f"{v} = " + " + ".join(tmp))
     return [ind + l for l in out]
 
@@ -291,9 +297,10 @@ def _sp_open(names: list[str], cr: str) -> tuple[str, int]:
         elif hi is None:
             parts += [f"with_fx :lpf, cutoff: {_midi(lo)} do"] * SONICPI_PASS_STAGES
         else:
-            k = max(1, math.ceil(math.log2(hi / lo) / SONICPI_EQ_OCTAVES - 1e-9))
+            span = math.log2(hi / lo)
+            k = max(1, math.ceil(span / SONICPI_EQ_OCTAVES - 1e-9))
             for n in range(k):
-                parts.append(f"with_fx :band_eq, freq: {_midi(lo * (hi / lo) ** ((n + 0.5) / k))}, res: 0.6, db: {SONICPI_DB} do")
+                parts.append(f"with_fx :band_eq, freq: {_midi(lo * (hi / lo) ** ((n + 0.5) / k))}, res: {SONICPI_RES}, db: {SONICPI_DB} do")
     return "  " + "; ".join(parts) + f" # {MARK}: {','.join(names)}{cr}", len(parts)
 
 

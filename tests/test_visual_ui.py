@@ -50,3 +50,13 @@ def test_draft_waveform_replaces_the_saved_one_while_a_try_is_open():
     assert "drafts/" in JS[JS.index("function edTry()"):JS.index("function edShowFile")] and '"/waveform"' in JS[JS.index("function edTry()"):JS.index("function edShowFile")]
     assert "VIS.draft ? VIS.draft.wave : VIS.wave" in vis and "seekAudio(TRY.audio, at)" in vis
     assert re.search(r"function edTryReset\(\) \{.*?VIS\.draft = null; visDrawWave\(\)", JS, re.S)       # closing/expiring goes back to the saved waveform
+
+
+def test_a_failed_render_is_never_a_dead_end():
+    """QA on v0.48.0: a muted revision that failed to render showed no way back (the band panel, with its Reset, only shows with audio)."""
+    body = JS[JS.index("function edRenderRight()"):JS.index("// like / dislike")]
+    assert 'rs.state === "failed" && d.parent' in body
+    assert 'id: "ed-recover-back"' in body and '"data-value": String(d.parent)' in body          # opens the parent revision
+    assert 'id: "ed-recover-reset"' in body and '"data-vis": "reset-code"' in body                # or saves the code without its mutes
+    assert 'if (what === "reset-code") return visSaveCode(true);' in JS
+    assert "clear === true ? [] : visMutedList()" in JS

@@ -142,7 +142,7 @@ def test_sonicpi_is_two_added_lines_per_loop_and_nothing_re_indented():
     a, b = SP.split("\n"), out.split("\n")
     assert len(b) == len(a) + 4                                                             # two loops, two lines each (however many effects they hold)
     assert [l for l in b if "dj-band-mute" not in l] == a
-    assert out.count("with_fx :band_eq") == 32 and "# dj-band-mute: bass,presence" in out
+    assert out.count("with_fx :band_eq") == 38 and "# dj-band-mute: bass,presence" in out
     assert out.split("\n")[b.index("live_loop :a do") + 1].startswith("  with_fx")
 
 
