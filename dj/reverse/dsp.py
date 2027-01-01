@@ -3,6 +3,8 @@ Tempo and key come from the scorecard's own estimators (imported, not copied: sa
 4/4 and a constant tempo are assumed."""
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from dj import scorecard
@@ -192,7 +194,7 @@ def analyse(mono: np.ndarray, sr: int, melody_fn=None) -> dict:
     if bpm0 is None:
         raise ValueError("no tempo found")
     bpm, phase = refine_tempo(flux, sr, bpm0)
-    key = scorecard_key = scorecard._key(scorecard._power_frames(ex), sr)
+    key = scorecard_key = scorecard._key(ex, sr)
     beat = 60.0 / bpm
     dur = len(mono) / sr
     # chroma per beat (4096 window centred on the beat's middle)
@@ -230,10 +232,18 @@ def analyse(mono: np.ndarray, sr: int, melody_fn=None) -> dict:
     key = _key_from_chords(chords, key)
     sections = _sections(mono, sr, bar_t, 4 * beat, bc)
     drums = drum_pattern(mono, sr, first, beat, n_bars)
-    return {"drums": drums, "duration_s": round(dur, 2), "bpm": round(bpm, 2), "scorecard_bpm": round(bpm0, 2), "key": key, "scorecard_key": scorecard_key, "downbeat_s": round(first, 4), "n_bars": n_bars,
+    bar_energy_db = [_rms_db(mono[int(t * sr):int((t + 4 * beat) * sr)]) for t in bar_t]
+    return {"drums": drums, "bar_energy_db": bar_energy_db, "duration_s": round(dur, 2), "bpm": round(bpm, 2), "scorecard_bpm": round(bpm0, 2), "key": key, "scorecard_key": scorecard_key, "downbeat_s": round(first, 4), "n_bars": n_bars,
             "chords": [f"{NOTES[r]}{'m' if q == 'min' else ''}" for r, q in chords],
             "chord_roots": [r for r, _ in chords], "bass_roots": bass_roots, "section_starts": sections,
             "melody": (melody_fn or melody_dsp)(mono, sr)}
+
+
+def _rms_db(x: np.ndarray) -> float:
+    """RMS level of a bar in dB (rounded, floored at -90): the per-bar energy the generated song's sections follow."""
+    if len(x) == 0:
+        return -90.0
+    return round(max(-90.0, 20.0 * math.log10(max(float(np.sqrt(np.mean(x.astype(np.float64) ** 2))), 1e-5))), 1)
 
 
 def drum_pattern(mono: np.ndarray, sr: int, first: float, beat: float, n_bars: int) -> dict:
