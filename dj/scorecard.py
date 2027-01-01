@@ -16,7 +16,7 @@ import numpy as np
 
 from dj import checks
 
-ANALYZER_VERSION = 3
+ANALYZER_VERSION = 4
 
 # -- hard gates ---------------------------------------------------------------------------------------------
 GATE_MIN_DURATION_S = checks.MIN_DURATION_S    # aligned with the render contract (60-300 s) so no revision the station
@@ -34,6 +34,8 @@ MIN_LOUD_FRACTION = 0.5           # share of frames above QUIET_DBFS for "not si
 
 # -- analysis parameters ------------------------------------------------------------------------------------
 NFFT = 4096
+KEY_NFFT = 1 << 16               # chroma FFT: ~0.67 Hz bins, so bass notes (65-130 Hz, 4-8 Hz per semitone) land on their own pitch class
+KEY_MAX_SEGMENTS = 24            # evenly spaced KEY_NFFT windows averaged (bounds the cost on a long track)
 BAND_EDGES_HZ = np.geomspace(50.0, 16000.0, 13)         # 12 log-spaced bands
 ACTIVE_BELOW_MAX_DB = 30.0
 LOOP_DECIMATE = 4
@@ -42,8 +44,9 @@ LOOP_R = 0.98
 HOOK_MIN_LAG_S, HOOK_MAX_LAG_S = 4.0, 32.0
 HOOK_SIM = 0.6
 TEMPO_TOL = 0.05
+TEMPO_TIE = 0.98                 # a higher multiple (x2, x3) of the best tempo wins when its comb score is within this share of it
 TEMPO_COMB_K = 8                 # lag multiples summed per candidate tempo (a beat grid repeats; a subdivision does not)
-TEMPO_FIT_RATIOS = (1.0, 2.0, 0.5, 1.5, 2.0 / 3.0)   # declared tempo read at another metrical level still fits
+TEMPO_FIT_RATIOS = (1.0, 2.0, 0.5, 1.5, 2.0 / 3.0, 3.0, 1.0 / 3.0)   # declared tempo read at another metrical level still fits
 SCORE_CAP_ON_GATE_FAIL = 39
 
 WEIGHTS = {"contrast": 20, "balance": 15, "layers": 15, "hook": 15, "not_loop": 15, "tempo": 10, "key": 10}
@@ -242,7 +245,7 @@ def _tempo(mono: np.ndarray, sr: int) -> float | None:
     # Comb over candidate tempos: the mean autocorrelation at 1..K multiples of the candidate's period. A single-lag
     # argmax locks onto a strong subdivision (a dotted pattern gives 4/3 of the tempo); the true beat also scores at
     # its multiples, a subdivision does not.
-    best, best_bpm = -np.inf, None
+    scores: dict[float, float] = {}
     for bpm in np.arange(60.0, 180.0 + 0.125, 0.25):
         lag = fps * 60.0 / bpm
         tot = cnt = 0
@@ -253,19 +256,45 @@ def _tempo(mono: np.ndarray, sr: int) -> float | None:
                 break
             tot += ac[i] * (1 - (pos - i)) + ac[i + 1] * (pos - i)
             cnt += 1
-        if cnt == TEMPO_COMB_K and tot / cnt > best:
-            best, best_bpm = tot / cnt, bpm
-    return None if best_bpm is None else float(best_bpm)
+        if cnt == TEMPO_COMB_K:
+            scores[float(bpm)] = tot / cnt
+    return _pick_tempo(scores)
 
 
-def _key(power: np.ndarray, sr: int) -> str | None:
-    if not len(power):
+def _pick_tempo(scores: dict[float, float]) -> float | None:
+    """Best comb score, except that a steady grid at 3x (or 2x) the tempo is also a grid at the tempo itself (every 3rd
+    beat), so the comb is a near-tie between a tempo and its multiples and a strict '>' keeps the lowest (60 for a
+    180 BPM song). The highest multiple whose score is within TEMPO_TIE of the best wins; a clearly weaker multiple
+    (a real half-time feel) does not."""
+    if not scores:
         return None
-    freqs = np.fft.rfftfreq(NFFT, 1.0 / sr)
+    best_bpm = max(scores, key=lambda b: (scores[b], -b))
+    best = scores[best_bpm]
+    pick = best_bpm
+    for mult in (2, 3):
+        cand = round(best_bpm * mult * 4) / 4
+        if cand in scores and scores[cand] >= TEMPO_TIE * best and cand > pick:
+            pick = cand
+    return float(pick)
+
+
+def _key(mono: np.ndarray, sr: int) -> str | None:
+    """Tonic and mode from a chroma of a long-window spectrum (KEY_NFFT): the 4096-point frames of the band metrics are
+    too coarse below ~250 Hz, so a bass-heavy track put its pitch classes in the wrong bins and read as another key."""
+    n = len(mono)
+    if n < sr:
+        return None
+    seg = min(KEY_NFFT, n)
+    k = max(1, min(KEY_MAX_SEGMENTS, n // seg))
+    starts = np.linspace(0, n - seg, k).astype(int) if k > 1 else [(n - seg) // 2]
+    win = np.hanning(seg)
+    mean = np.zeros(seg // 2 + 1)
+    for a in starts:
+        mean += np.abs(np.fft.rfft(mono[a:a + seg] * win)) ** 2
+    freqs = np.fft.rfftfreq(seg, 1.0 / sr)
     m = (freqs >= 65.0) & (freqs <= 2000.0)
-    mean = power.mean(axis=0)[m]
     pc = np.round(12 * np.log2(freqs[m] / 440.0) + 69).astype(int) % 12
-    chroma = np.bincount(pc, weights=np.sqrt(mean), minlength=12)
+    chroma = np.bincount(pc, weights=np.sqrt(mean[m]), minlength=12)
     if chroma.std() == 0:
         return None
     best, name = -2.0, None
@@ -332,7 +361,7 @@ def analyse(pcm16: np.ndarray, sr: int, declared: dict | None = None, stats: dic
     bands = _band_matrix(power, sr)
     contrast, balance, layers = _contrast(fdb), _balance(power, sr), _layers(bands)
     loop, hook = _exact_loop(mono, sr), _hook(bands, sr)
-    bpm, key = _tempo(mono, sr), _key(power, sr)
+    bpm, key = _tempo(mono, sr), _key(mono, sr)
     tfit, kfit = _tempo_fit(bpm, declared.get("bpm")), _key_fit(key, declared.get("key"))
     parts = {"contrast": contrast["score"], "balance": balance["score"], "layers": layers["score"], "hook": hook["score"],
              "not_loop": 0.0 if loop["is_loop"] else 1.0, "tempo": tfit, "key": kfit}

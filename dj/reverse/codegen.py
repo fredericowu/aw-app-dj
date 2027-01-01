@@ -7,6 +7,7 @@ import json
 NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 MAX_SONG_S = 280.0          # checks.MAX_DURATION_S is 300 s: leave room for the tail
 LEAD_PROG, PAD_PROG, BASS_PROG = 4, 89, 33
+MIN_SPREAD_DB = 1.5         # sections closer than this in level stay at one level
 
 
 def plan(a: dict) -> dict:
@@ -21,9 +22,29 @@ def plan(a: dict) -> dict:
         if 0 <= bar < bars and n["p"] % 12 in scale and 55 <= n["p"] <= 91:
             s = (step - int(round(a["downbeat_s"] / (beat / 4)))) % 16
             mel.append([bar, s, max(1, min(8, int(round(n["d"] / (beat / 4))))), n["p"]])
-    return {"bpm": a["bpm"], "bars": bars, "chords": a["chords"][:bars], "chord_roots": a["chord_roots"][:bars],
-            "bass": a["bass_roots"][:bars * 4], "sections": [b for b in a["section_starts"] if b < bars],
+    sections = [b for b in a["section_starts"] if b < bars]
+    return {"bpm": a["bpm"], "bars": bars, "energy": _energy(a.get("bar_energy_db"), sections, bars), "chords": a["chords"][:bars], "chord_roots": a["chord_roots"][:bars],
+            "bass": a["bass_roots"][:bars * 4], "sections": sections,
             "drums": a["drums"], "melody": mel, "truncated": a["n_bars"] > bars}
+
+
+def _energy(bar_db: list | None, sections: list[int], bars: int) -> list[float]:
+    """Per-bar level 0..1 that follows the source's section energy: the mean bar level of each section, scaled so the
+    quietest section is 0 and the loudest 1. Empty (the song plays at full level, as before) when the analysis has no
+    bar levels or the sections do not differ by at least MIN_SPREAD_DB."""
+    if not bar_db or bars <= 0:
+        return []
+    db = [float(x) for x in bar_db[:bars]]
+    db += [db[-1]] * (bars - len(db))
+    edges = sorted({0, *[b for b in sections if 0 <= b < bars]}) + [bars]
+    means = [sum(db[a:b]) / (b - a) for a, b in zip(edges[:-1], edges[1:])]
+    lo, hi = min(means), max(means)
+    if hi - lo < MIN_SPREAD_DB:
+        return []
+    out = [0.0] * bars
+    for (a, b), m in zip(zip(edges[:-1], edges[1:]), means):
+        out[a:b] = [round((m - lo) / (hi - lo), 2)] * (b - a)
+    return out
 
 
 def _scale(key: str | None) -> set[int]:
@@ -79,25 +100,33 @@ def add(inst, pitch, t, ln, vel):
     inst.notes.append(pretty_midi.Note(int(vel), int(pitch), t, t + ln))
 
 
+ENERGY = PLAN.get("energy") or []
+
+
+def gain(b):
+    """Velocity scale of bar b: the quietest section plays at 45 % of full velocity, the loudest at 100 %."""
+    return 0.45 + 0.55 * ENERGY[b] if b < len(ENERGY) else 1.0
+
+
 NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 for b in range(PLAN["bars"]):
     t0 = b * BAR
     root = PLAN["chord_roots"][b]
     minor = PLAN["chords"][b].endswith("m")
     for iv in (0, 3 if minor else 4, 7):
-        add(pad, 60 + ((root + iv) % 12), t0, BAR - 0.05, 52)
+        add(pad, 60 + ((root + iv) % 12), t0, BAR - 0.05, 52 * gain(b))
     for k in range(4):
         r = PLAN["bass"][b * 4 + k]
         r = root if r is None else r
         p = 36 + r % 12
-        add(bass, p - 12 if p > 47 else p, t0 + k * BEAT, BEAT * 0.9, 96)
+        add(bass, p - 12 if p > 47 else p, t0 + k * BEAT, BEAT * 0.9, 96 * gain(b))
     if PLAN["drums"]["bars_on"][b] if b < len(PLAN["drums"]["bars_on"]) else True:
         for name, note, vel, ln in (("kick", 36, 100, 0.12), ("snare", 38, 100, 0.12), ("hat", 42, 64, 0.05)):
             for s in range(16):
                 if PLAN["drums"][name][s]:
-                    add(drums, note, t0 + s * STEP, ln, vel)
+                    add(drums, note, t0 + s * STEP, ln, vel * gain(b))
 for bar, s, d, p in PLAN["melody"]:
-    add(lead, p, bar * BAR + s * STEP, d * STEP * 0.92, 72)
+    add(lead, p, bar * BAR + s * STEP, d * STEP * 0.92, 72 * gain(bar))
 
 TOTAL = int((PLAN["bars"] * BAR + TAIL) * SR)
 

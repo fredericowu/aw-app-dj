@@ -287,3 +287,68 @@ def test_tempo_fit_accepts_metrical_ratios(measured, want, fit):
 
 def test_analyzer_version_bumped_so_old_scorecards_are_outdated():
     assert scorecard.ANALYZER_VERSION >= 3 and not scorecard.current({"analyzer_version": 2})
+
+
+# -- reverse draft regression (card 4485bf3b): a 180 BPM F# major draft measured 60 BPM / D minor ------------------
+_PCS = {"C": 0, "C#": 1, "D": 2, "D#": 3, "E": 4, "F": 5, "F#": 6, "G": 7, "G#": 8, "A": 9, "A#": 10, "B": 11}
+
+
+def _key_track(bpm, tonic, mode, seconds=60.0):
+    """Bass-heavy i-i-VI-VII (minor) / I-I-V-IV (major) loop: a root bass on every beat, a quiet triad above, a click
+    on the beat. The bass sits at 65-125 Hz, where a 4096-point FFT cannot tell the semitones apart."""
+    rng = np.random.default_rng(7)
+    t0 = _PCS[tonic]
+    steps = (0, 0, 8, 10) if mode == "minor" else (0, 0, 7, 5)
+    third = 3 if mode == "minor" else 4
+    beat = 60.0 / bpm
+    n = int(seconds * SR)
+    out = np.zeros(n)
+    for k in range(int(seconds / beat)):
+        i = int(k * beat * SR)
+        m = min(int(beat * SR), n - i)
+        root = (t0 + steps[(k // 4) % 4]) % 12
+        f = 440.0 * 2 ** ((36 + root - 69) / 12)
+        out[i:i + m] += _tone(f, m, 0.8, 3)
+        for iv in (0, third, 7):
+            out[i:i + m] += _tone(440.0 * 2 ** ((60 + (root + iv) % 12 - 69) / 12), m, 0.04, 1)
+        c = min(int(0.04 * SR), n - i)
+        out[i:i + c] += rng.standard_normal(c) * 0.5 * np.exp(-np.arange(c) / 300)
+    return out
+
+
+# (bpm, tonic, mode): dotted-lanterns, fx-amber-steps, fx-slow-tide, fx-glass-orchard, the fast case and the failing draft
+REVERSE_CASES = [(96, "A", "minor"), (120, "D", "major"), (78, "F#", "minor"), (104, "E", "major"), (176, "B", "minor"),
+                 (180, "F#", "major")]
+
+
+@pytest.mark.parametrize("bpm,tonic,mode", REVERSE_CASES)
+def test_reverse_fixtures_measure_their_declared_tempo_and_key(bpm, tonic, mode):
+    x = _key_track(bpm, tonic, mode)
+    assert scorecard._tempo_fit(scorecard._tempo(x, SR), bpm) == 1.0
+    assert scorecard._tempo(x, SR) >= 0.98 * bpm, "a steady grid must not collapse onto its 1/3 subharmonic"
+    assert scorecard._key(x, SR) == f"{tonic} {mode}"
+
+
+def test_comb_near_tie_resolves_to_the_higher_multiple(monkeypatch):
+    """The comb scores measured on the failing render (60 0.7022, 180 0.6964, 90 0.6813, 120 0.5588)."""
+    scores = {60.0: 0.7022, 90.0: 0.6813, 120.0: 0.5588, 180.0: 0.6964}
+    assert scorecard._pick_tempo(scores) == 180.0
+    monkeypatch.setattr(scorecard, "TEMPO_TIE", 2.0)         # tie-break off: the old strict-'>' behaviour
+    assert scorecard._pick_tempo(scores) == 60.0
+
+
+def test_a_clearly_weaker_multiple_does_not_win():
+    assert scorecard._pick_tempo({60.0: 0.70, 120.0: 0.56, 180.0: 0.50}) == 60.0      # half-time feel stays
+    assert scorecard._pick_tempo({}) is None
+
+
+def test_key_needs_the_long_chroma_window(monkeypatch):
+    x = _key_track(180, "F#", "major")
+    assert scorecard._key(x, SR) == "F# major"
+    monkeypatch.setattr(scorecard, "KEY_NFFT", 4096)          # the old resolution
+    assert scorecard._key(x, SR) != "F# major"
+
+
+def test_declared_tempo_read_a_third_off_still_fits():
+    assert scorecard._tempo_fit(60.0, 180) == 1.0 and scorecard._tempo_fit(180.0, 60) == 1.0
+    assert scorecard._tempo_fit(75.0, 180) == 0.0
